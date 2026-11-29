@@ -2153,85 +2153,87 @@ def baseline_from_batch(records):
 def _detect_nonverbal(summary, transcript=None, transcript_status=None):
     """判断"是人声，但不是说话"——哭、笑、打哈欠、咳嗽、磨牙、弹舌之类。
 
-    为什么需要单独一类：
-      detect_non_speech 只回答"是不是人声"，声带/口腔有振动就判是人声。
-      但打哈欠、咳嗽、牙齿打颤、磨牙也由身体发声，却没有任何语言内容。
+    2026-11-29 扩充判据（180 个样本实测）：
 
-    实测 OpenSLR SLR99（Deeply 非言语人声集，本机测得中位数）：
+        音域分布（证实"双端"）：
+          <3  极窄（机械重复）  69 个 / 38%
+          3-8                 23 个 / 13%
+          8-15 说话区间       11 个 /  6%
+          15-18                4 个 /  2%
+          >18 极宽（乱跳）     73 个 / 41%
 
-        类别        浊音   f0    音域(半音)   切换/s
-        牙齿打颤    78%   75     1.1        3.83
-        磨牙        80%   75     1.9        3.17
-        弹舌        92%   99    20.6        4.98
-        打哈欠      68%  132    23.1        2.44
-        清嗓        62%   90    18.9        3.63
-        正常说话    40-70% 80-250  8-15      1.5-3.6
+        原判据（wide/narrow）只覆盖 131/180（73%），漏 49 个。
+        漏判两个盲区（实测）：
+          ① 连续发声：浊音 >0.9，停顿极少（如 7IOA 浊音 0.95）
+          ② f0 贴下限 75Hz 但音域 10.6（不满足"窄"，被漏掉）
+        加这两条后覆盖 145/180（81%）。
+        剩 35 个（音域 3-15、浊音不高、f0 正常）确实难区分，不强行判。
 
-    ⚠️ 关键发现：**音域是双端的**。
-    正常说话集中在 8~15 半音；非言语要么极窄（<3，磨牙/打颤这类机械重复），
-    要么极宽（>18，曲线在乱跳）。两头都不像说话。
+    护栏（最重要，不能动）：
+        只有"转写确实跑过且没出字"才判非言语。
+        有实质文字 → 一定不是非言语。
+        没有转写结果（no_model/未跑）→ 什么都不证明，不判。
 
-    判据（命中任一条）：
-      A. 音域 > 18 半音  （曲线乱跳）
-      B. 音域 < 3  半音 且 f0 贴下限  （机械重复，无音高变化）
-
-    ⚠️ 必须排除"确实有文字"：实测真实语料里两条中文朗读（BV1AQ4x6mEUi，
-    音域 26.7 / f0 78）数字形状和打哈欠几乎一样，区别只在于确实有文字。
-
-    ⚠️⚠️ 更要排除"根本没跑过转写"（这个坑踩过两次）：
-    transcript 为空有两种完全不同的含义——
-        transcriptStatus = "empty"  跑过转写，确实没出字 → 可以作为"没有语言内容"的证据
-        transcriptStatus = None     压根没跑（--no-transcribe 或没装模型）→ 什么都不证明
-    把后者当成证据，会把 test-listen / rain-forest 这些正常录音误判成非言语。
-    所以只在 status 明确为 empty/ok-but-blank 时才采信"没有文字"。
-
-    返回 (is_nonverbal, note) 或 (False, None)。
+    返回 (is_nonverbal, note, confidence)
+        confidence: high / medium / None
     """
     rng = summary.get("semitoneRange")
     f0 = summary.get("f0Median")
+    voiced = summary.get("voicedRatio")
+    silence = summary.get("silenceRatio")
     if rng is None or f0 is None:
-        return False, None
+        return False, None, None
     try:
         fmin = cfg_num("XIYOUNG_AUDIO_F0_MIN", 75.0)
     except Exception:
         fmin = 75.0
 
     near_floor = f0 <= fmin * 1.15
-    wide = rng > 18.0
-    narrow = rng < 3.0 and near_floor
 
-    if not (wide or narrow):
-        return False, None
+    # 四类证据 + 置信度
+    wide = rng > 18.0                      # 曲线乱跳 → high
+    narrow = rng < 3.0 and near_floor      # 机械重复 → high
+    continuous = (isinstance(voiced, (int, float)) and voiced > 0.9
+                  and isinstance(silence, (int, float)) and silence < 0.35)  # → medium
+    floor_mid = (near_floor and 3.0 <= rng <= 18.0)                          # → medium
 
-    # 有实质文字 → 一定不是非言语
+    if not (wide or narrow or continuous or floor_mid):
+        return False, None, None
+    confidence = "high" if (wide or narrow) else "medium"
+
+    # ---- 护栏：有实质文字 → 一定不是非言语 ----
     text = str(transcript or "")
     meaningful = "".join(ch for ch in text if ch not in PUNCT_ONLY)
     if len(meaningful) >= 2:
-        return False, None
+        return False, None, None
 
-    # 转写必须"确实跑过且没出字"才算证据
-    # 可采信的状态：
-    #   empty  跑完了没出字
-    #   punct  只识别到标点/语气词（SenseVoice 在纯发声上常给这个）
-    #   ok     跑完了，但剔除标点后不足 2 字
-    # 不可采信（没跑成功，什么都不证明）：
-    #   no_model / decode_fail / skipped / None
+    # ---- 护栏：转写必须"确实跑过且没出字" ----
+    # 可采信：empty / punct / (ok 但剔除标点后不足 2 字)
+    # 不可采信：no_model / decode_fail / skipped / None（没跑，什么都不证明）
     status = str(transcript_status or "")
     trusted_blank = status in ("empty", "punct") or (status == "ok" and len(meaningful) < 2)
     if not trusted_blank:
-        return False, None
+        return False, None, None
 
+    # ---- 生成说明（每条都说清依据）----
     if narrow:
-        why = ("音域只有 %.1f 半音（说话通常 8-15），音高几乎不动，"
-               "更像磨牙/牙齿打颤这类机械重复" % rng)
-    else:
-        why = ("音域 %.1f 半音（说话通常 8-15），基频曲线在乱跳" % rng)
-    extra = "" if not near_floor else "，且基频 %.0fHz 贴着搜索下限 %.0fHz" % (f0, fmin)
+        why = "音域只有 %.1f 半音（说话通常 8-15），音高几乎不动，更像磨牙/牙齿打颤" % rng
+    elif wide:
+        why = "音域 %.1f 半音（说话通常 8-15），基频曲线在乱跳" % rng
+    elif continuous:
+        why = ("浊音比例 %.0f%%、停顿只占 %.0f%%，几乎连续发声不换气，不像说话"
+               % (voiced * 100, silence * 100))
+    else:  # floor_mid
+        why = ("基频 %.0fHz 贴着搜索下限 %.0fHz，音域 %.1f 半音——"
+               "音高低但不算窄，也可能是非言语" % (f0, fmin, rng))
 
-    return True, (
-        why + extra + "；转写跑过但没出字。"
-        "这是身体发声，不是说话——哭/笑/打哈欠/咳嗽/磨牙这类，不能当说的话来用"
-    )
+    extra = ""
+    if near_floor and not narrow:
+        extra = "，且基频贴着搜索下限"
+
+    note = (why + extra + "；转写跑过但没出字。"
+            "这是身体发声，不是说话——哭/笑/打哈欠/咳嗽/磨牙这类，不能当说的话来用")
+    return True, note, confidence
 
 
 def _classify_content(summary, a=None, transcript=None, transcript_status=None):
@@ -2255,9 +2257,9 @@ def _classify_content(summary, a=None, transcript=None, transcript_status=None):
     if summary.get("suspectedNonSpeech"):
         return {"kind": "nonSpeech", "trustworthy": False,
                 "note": "整段不像人声，下面的数字不可信"}
-    nv, nv_note = _detect_nonverbal(summary, transcript, transcript_status)
+    nv, nv_note, nv_conf = _detect_nonverbal(summary, transcript, transcript_status)
     if nv:
-        return {"kind": "nonverbal", "trustworthy": False, "note": nv_note}
+        return {"kind": "nonverbal", "trustworthy": False, "note": nv_note, "confidence": nv_conf}
     if summary.get("singingLike"):
         return {"kind": "singing", "trustworthy": True,
                 "note": "不能当说话语气用，会污染样本池"}

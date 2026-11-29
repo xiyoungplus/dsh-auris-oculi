@@ -610,18 +610,30 @@ def t_semantic_default_off():
     return True if not loose else "这些地方用了宽松判断：" + " | ".join(loose[:2])
 
 
-def t_semantic_no_emotion():
-    """语义分析的 prompt 必须明确禁止输出情绪词。"""
+def t_semantic_features_not_emotion():
+    """语义产出 = 带原文依据的语言特征，不是情绪标签。
+
+    2026-11-29 方向定稿：旧的「严格禁止情绪词」长 prompt 已废弃——
+    实测它让模型疯狂思考、正文出不来。改成极简 prompt 后，
+    模型输出的是「语气词（"啊"）；状语后置（"现在在深圳"）」这类
+    带原文依据的语言特征，正好符合"给可核对依据、情绪由读者判断"。
+    """
     src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
     i = src.find("async function analyzeSemantics(")
     seg = src[i:i + 3000]
-    if "严格禁止" not in seg:
-        return "prompt 里没有「严格禁止」"
-    if "愤怒" not in seg:
-        return "没列举禁止的情绪词"
-    if "不要判断情绪" not in seg:
-        return "没说清不要判断情绪"
-    return True
+
+    bad = []
+    # 1. prompt 必须是极简版（不能退回冗长的"严格禁止"段）
+    if "严格禁止" in seg:
+        bad.append("prompt 退回了冗长的「严格禁止」版（实测会让思考爆炸）")
+    if "逐句标出语言特征" not in seg and "逐句标" not in seg:
+        bad.append("prompt 没要求标语言特征")
+    # 2. 输出必须是 sentences + facts（带依据）
+    if "facts:" not in seg:
+        bad.append("输出没有 facts（原文依据）")
+    if "sentences:" not in seg:
+        bad.append("输出没有 sentences")
+    return True if not bad else "; ".join(bad)
 
 
 def t_two_tiers_in_doctor():
@@ -686,7 +698,7 @@ def t_health_reports_dsh():
 check("llm 是 optional 不是硬依赖", t_llm_optional)
 check("dsh 调用前有可用性判断", t_dsh_guards)
 check("语义分析默认关闭", t_semantic_default_off)
-check("语义 prompt 禁止输出情绪词", t_semantic_no_emotion)
+check("语义产出是带原文依据的语言特征", t_semantic_features_not_emotion)
 check("doctor 里两档并列且写清时间成本", t_two_tiers_in_doctor)
 check("配置里有 dsh 字段", t_config_has_dsh)
 check("health 返回 dsh 字段", t_health_reports_dsh)

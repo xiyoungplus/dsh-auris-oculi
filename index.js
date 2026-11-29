@@ -4576,19 +4576,60 @@ const prosodyAnalyzeTool = {
           const sem = value.semantic
           lines.push('')
           if (sem.ok && Array.isArray(sem.sentences) && sem.sentences.length) {
-            lines.push('【每句说了什么】')
-            for (const s2 of sem.sentences.slice(0, 12)) {
-              const t0 = (s2.start || 0).toFixed(1)
-              const t1 = (s2.end || 0).toFixed(1)
-              lines.push('  ' + t0 + '-' + t1 + 's  ' + String(s2.text || '').slice(0, 40))
-              if (Array.isArray(s2.facts) && s2.facts.length) {
-                lines.push('       ' + s2.facts.join('；'))
+              // 时间轴对齐（2026-11-29）：给每句标出它所在时段的声音类型。
+              // 读者能同时看到「这句说了什么」和「这段是不是人声」——
+              // 策划案 3.5 的核心，信息量比单独任何一半都大。
+              const kindLabel = { speech: '人声', background: '背景', mixed: '交织' }
+              const acousticSegs = Array.isArray(value.segmentsByKind) ? value.segmentsByKind : []
+              const wholeClass = (value.contentClass && value.contentClass.kind) || null
+
+              // 找某一句最匹配的声学段（时间重叠最大）
+              function kindOfTime(s0, s1) {
+                if (!acousticSegs.length) return null
+                let best = null
+                let bestOverlap = 0
+                for (const sg of acousticSegs) {
+                  const a = Math.max(s0, sg.start || 0)
+                  const b = Math.min(s1, sg.end || 0)
+                  const ov = Math.max(0, b - a)
+                  if (ov > bestOverlap) {
+                    bestOverlap = ov
+                    best = sg.kind
+                  }
+                }
+                return best
               }
-            }
-            if (sem.note) {
-              lines.push('')
-              lines.push('  ' + sem.note)
-            }
+
+              lines.push('【每句说了什么】')
+              for (const s2 of sem.sentences.slice(0, 12)) {
+                const t0 = (s2.start || 0).toFixed(1)
+                const t1 = (s2.end || 0).toFixed(1)
+                const segKind = kindOfTime(s2.start || 0, s2.end || 0)
+                const voiceTag = segKind
+                  ? (kindLabel[segKind] || segKind)
+                  : (wholeClass && wholeClass !== 'speech'
+                      ? (kindLabel[wholeClass] || wholeClass) : '人声')
+                lines.push('  ' + t0 + '-' + t1 + 's [' + voiceTag + ']  '
+                  + String(s2.text || '').slice(0, 40))
+                if (Array.isArray(s2.facts) && s2.facts.length) {
+                  lines.push('       ' + s2.facts.join('；'))
+                }
+              }
+              // 整段不是纯说话时说清楚，否则读者会把音乐/笑声当"说的话"
+              if (wholeClass && wholeClass !== 'speech') {
+                const clsNote = {
+                  nonverbal: '这段是人声但不是说话（哭/笑/咳嗽这类），上面的字可能不是语言',
+                  music: '这段更像音乐/旋律，转写出来的字可能不准',
+                  singing: '这段是唱，不能当说话语气用',
+                  nonSpeech: '这段不像人声，下面的数字不可信',
+                }
+                lines.push('')
+                lines.push('⚠ ' + (clsNote[wholeClass] || ('这段类型：' + wholeClass)))
+              }
+              if (sem.note) {
+                lines.push('')
+                lines.push('  ' + sem.note)
+              }
           } else if (sem.error) {
             lines.push('⚠️ 语义分析没跑成：' + sem.error)
           }
