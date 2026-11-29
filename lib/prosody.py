@@ -829,7 +829,8 @@ def decode_to_wav(source, outdir, start=None, duration=None):
     if not ff:
         raise SystemExit(
             "视频和音频功能需要一个叫 ffmpeg 的小工具，现在还没装。\n"
-            "对 DSH 说一句「帮我装 ffmpeg」就行，它会处理好。"
+            "对 DSH 说一句「帮我装 ffmpeg」就行，它会处理好。\n"
+            "（完整依赖状态见 toolbox_doctor）"
         )
 
     # 链接先落地：ffmpeg 只会读文件，读不了网页。
@@ -3485,6 +3486,18 @@ def write_markdown(path, summary, curves, meta):
         L.append("- 基频：中位 %.1f Hz，P5–P95 %.1f–%.1f Hz" % (
             summary["f0Median"], summary["f0P5"], summary["f0P95"]))
         L.append("- 音域跨度：%.1f 个半音" % summary.get("semitoneRange", 0))
+    # 语速（2026-11-29 加）。
+    # 反馈者说「缺转写时语速静默消失」，实际是**从来没有这一行**。
+    # 两种情况都要写清，不能让人以为「这段没有语速」。
+    _cps = summary.get("charsPerSec")
+    if isinstance(_cps, (int, float)) and _cps > 0:
+        L.append("- 语速：%.1f 字/秒" % _cps)
+    else:
+        _ts = summary.get("transcriptStatus")
+        if _ts in ("no_model", "decode_fail"):
+            L.append("- 语速：需要转写，本次未生成（转写没跑成：%s）" % _ts)
+        else:
+            L.append("- 语速：需要转写，本次未生成")
         trend = summary.get("trendSemitone", 0)
         if trend > 0.5:
             L.append("- 走向：后半段比前半段高 %.1f 个半音（往上走）" % trend)

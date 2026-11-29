@@ -2355,7 +2355,11 @@ const toolboxJobTool = {
         status: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         stage: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         progress: { oneOf: [{ type: 'object' }, { type: 'null' }] },
-        jobs: { type: 'array' },
+        // 2026-11-29 修：原来声明 array，但按 id 查询时返回 null，
+        // 宿主按 schema 校验直接拦下 -> 这条调用 100% 失败。
+        // 而每个工具的回执都写「用 toolbox_job({id}) 查进度」，
+        // 等于工具在教用户一个错的用法。
+        jobs: { oneOf: [{ type: 'array' }, { type: 'null' }] },
         result: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         error: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         note: { oneOf: [{ type: 'string' }, { type: 'null' }] },

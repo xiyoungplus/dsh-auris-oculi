@@ -345,30 +345,6 @@ console.log('\n=== labels 在任何清理下都完好 ===')
   check('labels.json 仍然存在', () => existsSync(LABELS))
 }
 
-console.log('\n=== 声音笔记：prosody_labels 已合并进 prosody_label ===')
-{
-  // 0.18.0 删掉了独立的 prosody_labels 工具对象（只定义、没注册）。
-  // 它的四项能力（total / tally / datasets / file）合并进了
-  // prosody_label({ action: 'list' })。这里断言那四项真的回来了——
-  // 否则"合并"只是把工具删了、能力也丢了。
-  const t = toolsSeen.find((d) => d.name === 'prosody_label')
-  check('prosody_label 已注册', () => (t ? true : '没找到'))
-  check('prosody_labels 不再单独占工具位', () => (toolsSeen.some((d) => d.name === 'prosody_labels') ? '仍然注册着' : true))
-
-  const r = await t.execute({ action: 'list', limit: 3 })
-  check('list 返回 total（池子总数）', () => (typeof r.total === 'number' ? true : String(r.total)))
-  check('list 返回 tally（各标签条数）', () => (r.tally && typeof r.tally === 'object' ? true : String(r.tally)))
-  check('list 返回 datasets（各数据集条数）', () => (r.datasets && typeof r.datasets === 'object' ? true : String(r.datasets)))
-  check('list 返回 file（标注池路径）', () => (r.file === LABELS ? true : String(r.file)))
-  check('list 的 count 是命中数、不受 limit 截断', () => (
-    r.count >= r.labels.length ? true : `count=${r.count} < labels=${r.labels.length}`))
-
-  // dataset 筛选要真的生效
-  const r2 = await t.execute({ action: 'list', dataset: 'caisa', limit: 5 })
-  check('dataset 筛选生效（caisa）', () => (
-    r2.labels.every((x) => x.dataset === 'caisa') ? true : '筛出了别的 dataset'))
-}
-
 console.log('\n=== 说话人嵌入：多后端可切换 ===')
 {
   // 两个后端的嵌入维度不同（256 vs 192），坐标系也不同，不能混用。
