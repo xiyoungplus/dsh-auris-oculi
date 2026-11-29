@@ -2427,7 +2427,44 @@ window.__ModuleLoader__.load({
           hint ? h('span', { style: { fontSize: 11, color: C.faint } }, hint) : null
         )
 
-      const select = (value, options, onChange, width) =>
+      // 下拉框。options 里如果带 group 字段，就按 group 分到 <optgroup> 里。
+      //
+      // 2026-11-29：DSH 后端有 171 个模型（10 个 provider），
+      // 平铺在一个 select 里根本没法选。分组后每组 2-40 个，能找了。
+      const select = (value, options, onChange, width) => {
+        // 按 group 分桶，保持首次出现顺序
+        const order = []
+        const buckets = new Map()
+        for (const o of options) {
+          const g = o.group || ''
+          if (!buckets.has(g)) {
+            buckets.set(g, [])
+            order.push(g)
+          }
+          buckets.get(g).push(o)
+        }
+        const hasGroups = order.some((g) => g)
+        const renderOption = (o) => h('option', {
+          key: String(o.value),
+          value: String(o.value),
+          selected: String(o.value) === String(value)
+        }, o.label)
+
+        const children = hasGroups
+          ? order.map((g) => (g
+              ? h('optgroup', { key: 'g:' + g, label: g }, buckets.get(g).map(renderOption))
+              : buckets.get(g).map(renderOption)))
+          : options.map(renderOption)
+
+        return h('select', {
+          style: Object.assign({}, S.select, { width: width || 200 }),
+          value: String(value),
+          disabled: busy,
+          onChange: (event) => onChange(event.target.value)
+        }, children)
+      }
+
+      const _unusedSelectLegacy = (value, options, onChange, width) =>
         h('select', {
           style: Object.assign({}, S.select, { width: width || 200 }),
           value: String(value),
@@ -2470,14 +2507,34 @@ window.__ModuleLoader__.load({
       // m 可能为 null（config 还没加载完）——不能直接取 m.provider。
       // 实测：tab=config 一进去就崩在 m.provider 上。
       const providerNow = (m && m.provider) || 'ollama'
+      // DSH 后端的模型：按 provider 分组（2026-11-29）。
+      //
+      // 实测 171 个模型 / 10 个 provider（workbuddy 40、trae 38、buddy 25…），
+      // 平铺在一个 select 里根本没法选。
+      //
+      // provider 提到 optgroup 当分组标题，模型行里只留差异信息。
       const modelOptions = providerNow === 'dsh'
-        ? dshModels.map((x) => ({
-            value: x.model,
-            label: x.model
-              + (x.provider ? ' · ' + x.provider : '')
-              + (x.canSeeImage === true ? ' · 可看图片'
-                 : x.canSeeImage === false ? ' · 仅文字' : '')
-          }))
+        ? dshModels.map((x) => {
+            // 上下文大小：1048576 → 1M，131072 → 128K
+            let ctxLabel = ''
+            const cw = x.contextWindow
+            if (cw) {
+              ctxLabel = cw >= 1048576
+                ? (' · ' + Math.round(cw / 1048576) + 'M上下文')
+                : cw >= 1024
+                  ? (' · ' + Math.round(cw / 1024) + 'K上下文')
+                  : (' · ' + cw + '上下文')
+            }
+            return {
+              value: x.model,
+              // 用 name（DSH 给的显示名）优先，它比 model id 好读
+              label: (x.name && x.name !== x.model ? x.name : x.model)
+                + (x.canSeeImage === true ? ' · 可看图'
+                   : x.canSeeImage === false ? ' · 仅文字' : '')
+                + ctxLabel,
+              group: x.provider || '其它'
+            }
+          })
         : (visionModels.length
             ? visionModels.map((x) => ({
                 value: x.name,
@@ -2579,6 +2636,9 @@ window.__ModuleLoader__.load({
                           dshModel: val,
                           // provider 也要一起存：同名模型可能在多个 provider 下
                           dshProvider: (dshModels.find((x) => x.model === val) || {}).provider || m.dshProvider
+
+                          // 上面这行必须保留：同名模型可能出现在多个 provider 下，
+                          // 光存 model 再调用时会走错路由。
                         }
                       }
                     : { model: { name: val } }),

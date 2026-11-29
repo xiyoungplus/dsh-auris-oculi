@@ -5,6 +5,90 @@
 
 ---
 
+## 0.25.2
+
+**DSH 模型按 provider 分组。**
+
+### 实测数据
+
+重启后 `ctx.get('llm')` 生效了，DSH 后端列出 **171 个模型 / 10 个 provider**：
+
+| provider | 模型数 |
+|---|---|
+| workbuddy | 40 |
+| trae | 38 |
+| buddy | 25 |
+| our-free-model | 20 |
+| qoder | 17 |
+| qodercn | 14 |
+| loomy | 10 |
+| ollama | 3 |
+| deepseek-account | 2 |
+| our-free-model-region | 2 |
+
+**171 个平铺在一个 `<select>` 里根本没法选。**
+
+### 做了什么
+
+**1. 按 provider 分组（`<optgroup>`）**
+
+```
+── workbuddy ──
+  Workbuddy-Model-1 · 可看图 · 1M上下文
+  Workbuddy-Model-2 · 仅文字 · 128K上下文
+── trae ──
+  ...
+```
+
+`provider` 提到分组标题，模型行里只留差异信息。
+
+**2. label 优化**
+
+之前：`deepseek-flash · deepseek-account · 可看图`
+现在：`DeepSeek-V4.1-Flash · 可看图 · 1M上下文`
+
+- 用 `name`（DSH 给的显示名）优先，比 model id 好读
+- provider 不再重复出现在每行（已提到分组标题）
+- 加了上下文大小（1M / 128K）
+
+**3. select() 支持分组**
+
+`options` 里带 `group` 字段就自动分到 `<optgroup>`。
+保持首次出现顺序，空的 group 走无分组分支，不影响其它下拉。
+
+**4. 顺手修：option 加 `selected`**
+
+之前的 `h('option', {key, value}, label)` 没设 `selected`，
+受控 select 在某些实现下会显示成第一项而不是当前值。
+
+### 为什么不做搜索
+
+使用者明确说：「不用谈搜索，C 就行」。
+
+原生 `<optgroup>` 能分组、能键盘导航、能输入首字母跳转，
+**这些都是浏览器白送的**。自绘弹层要重写搜索、滚动、键盘，
+成本大且容易有 bug。
+
+10 个分组、每组 2-40 个，`optgroup` 够用。
+
+### 测试
+
+`test_requirements.py` 从 37 项增到 **40 项**，新增 3 项：
+
+- select 支持 optgroup 分组
+- dsh 模型选项带 group
+- option 有 selected 属性
+
+**变异测试 4/4 全抓。**
+
+其中「去掉分桶逻辑」第一次没抓住——断言只查 `buckets.get(g)` 存在，
+变异把 `const g = o.group || ''` 改成 `const g = ''` 后字符串还在。
+改成「找到分桶循环，验证那段真的用了 o.group」才抓住。
+
+**这是第五次踩「查字符串抓不住行为」。**
+
+---
+
 ## 0.25.1
 
 **补上配置页的 DSH 模型选择（0.25.0 只做了 Host 侧）。**

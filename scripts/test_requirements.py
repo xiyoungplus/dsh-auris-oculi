@@ -803,6 +803,69 @@ def t_client_null_safe_m():
 
 check("配置页对 m 为 null 有保护", t_client_null_safe_m)
 
+
+def t_select_supports_optgroup():
+    """select 必须支持按 group 分组。
+
+    实测 DSH 后端有 171 个模型 / 10 个 provider（workbuddy 40、trae 38…），
+    平铺在一个 select 里根本没法选。
+    """
+    src = io.open(os.path.join(ROOT, "client.js"), encoding="utf-8").read()
+    bad = []
+
+    # 1. optgroup 渲染
+    if "h('optgroup'" not in src:
+        bad.append("没有渲染 optgroup")
+
+    # 2. 分桶必须真的按 o.group 取（不能是写死的空串）
+    #    2026-11-29 加强：原来只查 buckets.get(g) 存在，
+    #    变异把 `const g = o.group || ''` 改成 `const g = ''` 抓不住。
+    i = src.find("for (const o of options) {")
+    if i < 0:
+        bad.append("找不到分桶循环")
+    else:
+        seg = src[i:i + 300]
+        if "o.group" not in seg:
+            bad.append("分桶没用 o.group（写死了？）")
+        if "buckets.get(g).push(o)" not in seg:
+            bad.append("没有把选项放进对应桶")
+
+    # 3. 顺序数组必须真的被 push
+    if "order.push(g)" not in src:
+        bad.append("没有保持分组顺序")
+
+    return True if not bad else "; ".join(bad)
+
+
+def t_dsh_options_have_group():
+    """dsh 的模型选项必须带 group 字段，否则不会被分组。"""
+    src = io.open(os.path.join(ROOT, "client.js"), encoding="utf-8").read()
+    i = src.find("const modelOptions = providerNow === 'dsh'")
+    if i < 0:
+        return "找不到 modelOptions"
+    # 取到这一段结束（下一个 : ( 分支）
+    seg = src[i:i + 2000]
+    if "group: x.provider" not in seg:
+        return "dsh 的选项没有 group 字段"
+    return True
+
+
+def t_option_selected_attr():
+    """option 必须带 selected——受控 select 靠这个显示当前项。
+
+    之前用 h('option', {key, value}, label) 没设 selected，
+    某些 React 实现下会显示成第一项而不是当前值。
+    """
+    src = io.open(os.path.join(ROOT, "client.js"), encoding="utf-8").read()
+    if "selected: String(o.value) === String(value)" not in src:
+        return "option 没有 selected 属性"
+    return True
+
+
+check("select 支持 optgroup 分组", t_select_supports_optgroup)
+check("dsh 模型选项带 group", t_dsh_options_have_group)
+check("option 有 selected 属性", t_option_selected_attr)
+
 # ══════════════════════════════════════════════════════
 print()
 print("=" * 74)
