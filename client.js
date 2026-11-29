@@ -2609,16 +2609,29 @@ window.__ModuleLoader__.load({
             }, scanning ? '扫描中…' : '重新扫描')
           ),
 
-          models ? h('div', {
-            style: { fontSize: 11, marginTop: 4, marginLeft: 142, color: models.ok ? C.faint : C.warn, lineHeight: 1.6 }
-          },
-            models.ok
-              ? ('扫描到 ' + (models.models || []).length + ' 个模型'
-                 + ((models.models || []).filter((x) => x.vision === true).length
-                    ? '，其中 ' + (models.models || []).filter((x) => x.vision === true).length + ' 个支持视觉'
-                    : ''))
-              : ('扫描失败：' + String(models.error || '')).slice(0, 160)
-          ) : null
+          // 这行只在 ollama/openai 下有意义（那是它们的扫描结果）。
+          // 2026-11-29：dsh 下也显示过，于是界面自相矛盾——
+          // 上面说「这台 DSH 没有模型服务」，下面说「扫描到 3 个模型」。
+          providerNow === 'dsh'
+            ? (dshModels.length
+                ? h('div', {
+                    style: { fontSize: 11, marginTop: 4, marginLeft: 142, color: C.faint, lineHeight: 1.6 }
+                  },
+                    'DSH 里有 ' + dshModels.length + ' 个模型'
+                    + (dshModels.filter((x) => x.canSeeImage === true).length
+                        ? '，其中 ' + dshModels.filter((x) => x.canSeeImage === true).length + ' 个能看图片'
+                        : '，但都不支持图片（画面理解需要一个能看图的）'))
+                : null)
+            : (models ? h('div', {
+                style: { fontSize: 11, marginTop: 4, marginLeft: 142, color: models.ok ? C.faint : C.warn, lineHeight: 1.6 }
+              },
+                models.ok
+                  ? ('扫描到 ' + (models.models || []).length + ' 个模型'
+                     + ((models.models || []).filter((x) => x.vision === true).length
+                        ? '，其中 ' + (models.models || []).filter((x) => x.vision === true).length + ' 个支持视觉'
+                        : ''))
+                  : ('扫描失败：' + String(models.error || '')).slice(0, 160)
+              ) : null)
         ) : null,
 
         // ===== 机况预设 =====

@@ -553,12 +553,20 @@ def t_llm_optional():
     写成硬依赖会让插件在没 llm 服务的 DSH 上根本起不来。
     """
     src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
-    if "export const optional = ['llm']" not in src:
-        return "没有 export const optional = ['llm']"
-    # 不能出现在 inject 里
+    # 2026-11-29 修正：DSH 没有 `export const optional` 这种 API（我猜错过）。
+    # 可选服务的正确取法是 ctx.get('llm')，见 dsh-doc 的 Service access 说明。
+    #
+    # 真正要验的三件事：
+    #   1. llm 不在 inject 里（否则是硬依赖，没 llm 的 DSH 上插件起不来）
+    #   2. 用 ctx.get('llm') 取
+    #   3. 取到之后真的赋给了 _dshLlm（这是之前漏掉的一步）
     m = re.search(r"export const inject = \[([^\]]*)\]", src)
     if m and "llm" in m.group(1):
         return "llm 被写进了 inject（会是硬依赖）"
+    if "ctx.get('llm')" not in src:
+        return "没有用 ctx.get('llm') 取可选服务"
+    if "_dshLlm = llmFromCtx" not in src:
+        return "_dshLlm 没有被赋值（取到了但没用）"
     return True
 
 

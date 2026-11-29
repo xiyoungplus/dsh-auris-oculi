@@ -20,9 +20,6 @@ import { fileURLToPath } from 'node:url'
 
 export const name = 'xiyoungtools'
 export const inject = ['webServer', 'tools']
-// llm 是可选的（2026-11-29）：有它就能用 DSH 自带模型（花 token），
-// 没有就只能走 Ollama（省 token）。写成硬依赖会让插件在没 llm 的 DSH 上起不来。
-export const optional = ['llm']
 
 const SCRIPT = fileURLToPath(new URL('./lib/video_watch.py', import.meta.url))
 // 模型名一律在运行时用 resolveModel() 解析：工具参数 > config.json model.name > 内置默认。
@@ -6314,6 +6311,21 @@ async function collectHealth() {
 }
 
 export function apply(ctx) {
+  // DSH 自带的模型服务（可选，2026-11-29）。
+  //
+  // 取法：ctx.get('llm')——这是 DSH 的可选服务约定，
+  // 不需要（也没有）`export const optional` 这种声明。
+  // （这个 API 我之前猜错过一次，结果 _dshLlm 一直是 null。）
+  //
+  // 拿不到就只剩 Ollama / OpenAI 两档。
+  const llmFromCtx = (typeof ctx.get === 'function' ? ctx.get('llm') : undefined) || ctx.llm || null
+  if (llmFromCtx && typeof llmFromCtx.stream === 'function') {
+    _dshLlm = llmFromCtx
+    console.log('xiyoungtools: DSH 模型服务可用（可以走「花 token」那档）')
+  } else {
+    console.log('xiyoungtools: 没有 DSH 模型服务，只能用 Ollama / OpenAI 兼容接口')
+  }
+
   const webServer = ctx.webServer || (typeof ctx.get === 'function' ? ctx.get('webServer') : undefined)
   if (!webServer || typeof webServer.register !== 'function') {
     console.warn('xiyoungtools: this DSH has no webServer service; the toolbox routes stay unmounted')
