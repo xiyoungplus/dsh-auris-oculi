@@ -6763,6 +6763,95 @@ export function apply(ctx) {
    * 只为回答一个问题：视频侧能不能走 ctx.llm？
    * 跑完实验就删。
    */
+  /** 临时：纯文字 prompt，看模型原始输出 */
+  register('/xiyoungtools/_exp-text', async (req, res) => {
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' })
+    try {
+      const body = await readBody(req)
+      const prompt = String(body.prompt || '')
+      const provider = String(body.provider || '')
+      const model = String(body.model || '')
+      const maxTokens = Number(body.maxTokens) || 4000
+      const effort = body.effort === undefined ? undefined : String(body.effort)
+      if (!prompt) return sendJson(res, 400, { ok: false, error: '需要 prompt' })
+      if (!dshLlmAvailable()) return sendJson(res, 500, { ok: false, error: '没有模型服务' })
+
+      const started = Date.now()
+      const chunks = []
+      let blockEndText = ''
+      let reasoningChars = 0
+      const kinds = {}
+      let errMsg = ''
+      try {
+        const stream = _dshLlm.stream({
+          provider, model,
+          messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+          maxTokens,
+          temperature: 0.1,
+          reasoningEffort: effort,
+        })
+        for await (const chunk of stream) {
+          if (!chunk) continue
+          kinds[chunk.type] = (kinds[chunk.type] || 0) + 1
+          if (chunk.type === 'reasoning-delta' && chunk.text) reasoningChars += String(chunk.text).length
+          if (chunk.type === 'text-delta' && chunk.text) chunks.push(String(chunk.text))
+          if (chunk.type === 'block-end' && chunk.block && chunk.block.type === 'text' && chunk.block.text) {
+            blockEndText = String(chunk.block.text)
+          }
+          if (chunk.type === 'finish' && chunk.reason && chunk.reason.kind === 'error') {
+            errMsg = String((chunk.reason.failure && chunk.reason.failure.message) || '模型返回错误')
+          }
+        }
+      } catch (e) {
+        errMsg = String(e && e.message ? e.message : e)
+      }
+      const text = chunks.length ? chunks.join('') : blockEndText
+      return sendJson(res, 200, {
+        ok: Boolean(text.trim()) && !errMsg,
+        provider, model,
+        ms: Date.now() - started,
+        chars: text.length,
+        reasoningChars,
+        text, chunkKinds: kinds,
+        error: errMsg || null,
+      })
+    } catch (error) {
+      return sendJson(res, 500, { ok: false, error: String(error && error.message ? error.message : error) })
+    }
+  })
+
+  /** 临时：查模型的 reasoning 能力 */
+  register('/xiyoungtools/_exp-reasoning', async (req, res) => {
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' })
+    try {
+      const body = await readBody(req)
+      const provider = String(body.provider || '')
+      const model = String(body.model || '')
+      if (!dshLlmAvailable()) return sendJson(res, 500, { ok: false, error: '没有模型服务' })
+      const out = { ok: true, provider, model }
+      try {
+        const info = await _dshLlm.resolveModelInfo(provider, model)
+        out.info = {
+          name: info && info.name,
+          modalities: (info && info.inputModalities) || null,
+          contextWindow: (info && info.context && info.context.contextWindow) || null,
+          reasoning: (info && info.reasoning) || null,
+        }
+      } catch (e) {
+        out.infoError = String(e && e.message ? e.message : e)
+      }
+      try {
+        const prep = await _dshLlm.prepareCall({ provider, model })
+        out.adapterDefaults = (prep && prep.adapterDefaults) || null
+      } catch (e) {
+        out.prepareError = String(e && e.message ? e.message : e)
+      }
+      return sendJson(res, 200, out)
+    } catch (error) {
+      return sendJson(res, 500, { ok: false, error: String(error && error.message ? error.message : error) })
+    }
+  })
+
   register('/xiyoungtools/_exp-vision', async (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' })
     try {
