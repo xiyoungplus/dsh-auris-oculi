@@ -42,10 +42,173 @@ const FALLBACK_MODEL = 'qwen3.5:4b'
 // ---------------------------------------------------------------------------
 let _dshLlm = null
 
+// attachments 服务（探测要存图片用）。
+// 和 _dshLlm 同理：模块级函数拿不到 ctx，只能存全局。
+let _attachments = null
+
 // DSH 模型列表的缓存。
 // 为什么缓存：listDshModels 要对每个模型调一次 resolveModelInfo，
 // 模型多的机器上可能几秒。health 路由会被频繁调用，不能每次都枚举。
 let _dshModelsCache = { at: 0, value: null }
+
+// ---------------------------------------------------------------------------
+// 模型能力探测（2026-11-29）
+//
+// 为什么需要：DSH 的 health.dshModels 里 canSeeImage 只是**声明**，
+// 实测 22 个标着 true 的模型里只有 10 个真能识图。
+//
+// 最典型：loomy 的三个模型全标 canSeeImage=true，实际全部拒答
+//        （"我是一个纯文本模型，无法查看图片"）。
+//
+// 所以必须**真的发一张图**，看它能不能完成任务。
+//
+// 探测图是插件自带的 assets/probe-sheet.jpg：
+//   2×2 四格，四色背景 + 中央大字 + 左上时间戳 + 右下编号
+//   实测三个可用模型都是 9/9 全对，拒答的模型 0/9。
+//
+// 判据只在「能不能干这活」，不管准确率——
+// 实测小字识别极不稳定（同一水印 60 张里 14 种读法），
+// 但那是能力边界问题，不是「能不能用」的问题。
+// ---------------------------------------------------------------------------
+const PROBE_SHEET = fileURLToPath(new URL('./assets/probe-sheet.jpg', import.meta.url))
+
+const PROBE_PROMPT = '这张图由 4 个画面拼成（2×2，每格左上角有时间戳）。'
+  + '请按左上、右上、左下、右下分别描述每格的颜色和文字。'
+
+// 「明确拒答」的措辞。命中任意一条就判 refused。
+const PROBE_REFUSAL = [
+  '无法查看', '无法读取', '无法解析', '视觉分析被跳过', '纯文本模型',
+  '无法获取图片', '没有实际视觉信息', '无法读取或解析', '无法直接解析',
+  '无法直接读取', '不支持图片', 'not a multimodal', 'cannot view',
+]
+
+// 分格词。命中 2 个以上（或编号 3 段以上）说明真的分开了四格。
+const PROBE_SEG_WORDS = ['左上', '右上', '左下', '右下', '第一格', '第二格', '第三格', '第四格']
+
+/**
+ * 判一次探测结果。
+ *
+ * 返回 { verdict, why }，verdict 六选一：
+ *   ok / refused / noSegments / empty / error / rateLimited
+ */
+function judgeProbe(text, errorMsg) {
+  const err = String(errorMsg || '')
+  if (/限流|额度|quota|rate.?limit|解禁|无可用账号/i.test(err)) {
+    return { verdict: 'rateLimited', why: err.slice(0, 100) }
+  }
+  if (err) return { verdict: 'error', why: err.slice(0, 100) }
+
+  const body = String(text || '')
+  if (body.trim().length < 50) return { verdict: 'empty', why: '输出不足 50 字' }
+  if (PROBE_REFUSAL.some((w) => body.includes(w))) {
+    return { verdict: 'refused', why: '明确说无法查看图片' }
+  }
+
+  const segHits = PROBE_SEG_WORDS.filter((w) => body.includes(w))
+  const numbered = (body.match(/^\s*[*\-#]*\s*[1-4][.、）)]/gm) || []).length
+  if (segHits.length < 2 && numbered < 3) {
+    return { verdict: 'noSegments', why: '没能分开描述四格（分格 ' + segHits.length + ' 处）' }
+  }
+  return { verdict: 'ok', why: '' }
+}
+
+// 探测结果缓存文件
+const PROBE_PATH = path.join(TOOLBOX_HOME, 'model-probe.json')
+
+function loadProbeCache() {
+  try {
+    if (!existsSync(PROBE_PATH)) return { fingerprint: null, results: {} }
+    const d = JSON.parse(readFileSync(PROBE_PATH, 'utf8'))
+    return d && typeof d === 'object' ? d : { fingerprint: null, results: {} }
+  } catch {
+    return { fingerprint: null, results: {} }
+  }
+}
+
+function saveProbeCache(cache) {
+  try {
+    writeFileSync(PROBE_PATH, JSON.stringify(cache, null, 2), 'utf8')
+  } catch {
+    /* 写不了就算了，探测结果不是关键数据 */
+  }
+}
+
+/** 模型列表的指纹：列表变了，旧探测结果就失效。 */
+function probeFingerprint(models) {
+  return (models || [])
+    .map((m) => (m.provider || '') + '|' + (m.model || ''))
+    .sort()
+    .join(',')
+    .slice(0, 2000)
+}
+
+/** 探测一个模型。返回 { verdict, why, ms, chars }。 */
+async function probeModel(provider, model, signal) {
+  if (!dshLlmAvailable()) {
+    return { verdict: 'error', why: '这台 DSH 没有模型服务' }
+  }
+  if (!existsSync(PROBE_SHEET)) {
+    return { verdict: 'error', why: '探测图缺失：assets/probe-sheet.jpg' }
+  }
+
+  // 用模块级变量，不能用 ctx（probeModel 在模块作用域，拿不到 ctx）
+  const attachments = _attachments
+  if (!attachments || typeof attachments.saveImages !== 'function') {
+    return { verdict: 'error', why: '拿不到 attachments 服务（插件可能没激活）' }
+  }
+
+  let imageBlock
+  try {
+    const buf = readFileSync(PROBE_SHEET)
+    const refs = await attachments.saveImages([{
+      data: buf, mediaType: 'image/jpeg', name: 'probe-sheet.jpg',
+    }])
+    if (!refs || !refs[0]) throw new Error('saveImages 返回空')
+    imageBlock = { type: 'image', attachment: refs[0] }
+  } catch (e) {
+    return { verdict: 'error', why: '读探测图失败：' + String(e && e.message ? e.message : e).slice(0, 80) }
+  }
+
+  const started = Date.now()
+  const chunks = []
+  let errMsg = ''
+  try {
+    const stream = _dshLlm.stream({
+      provider,
+      model,
+      messages: [{ role: 'user', content: [imageBlock, { type: 'text', text: PROBE_PROMPT }] }],
+      maxTokens: 1200,
+      temperature: 0.1,
+      signal,
+    })
+    for await (const chunk of stream) {
+      if (!chunk) continue
+      if (chunk.type === 'text-delta' && chunk.text) chunks.push(String(chunk.text))
+      // 关键：某些 adapter 只在 block-end 给完整内容（实测 6 个模型如此）
+      if (chunk.type === 'block-end' && chunk.block && chunk.block.type === 'text' && chunk.block.text) {
+        chunks.push(String(chunk.block.text))
+      }
+      if (chunk.type === 'finish' && chunk.reason) {
+        if (chunk.reason.kind === 'error') {
+          errMsg = String((chunk.reason.failure && chunk.reason.failure.message) || '模型返回错误')
+        } else if (chunk.reason.kind === 'aborted') {
+          errMsg = '调用被取消'
+        }
+      }
+    }
+  } catch (e) {
+    errMsg = String(e && e.message ? e.message : e)
+  }
+
+  const text = chunks.join('')
+  const j = judgeProbe(text, errMsg)
+  return {
+    verdict: j.verdict,
+    why: j.why,
+    ms: Date.now() - started,
+    chars: text.length,
+  }
+}
 
 function dshLlmAvailable() {
   return Boolean(_dshLlm && typeof _dshLlm.stream === 'function')
@@ -6346,6 +6509,14 @@ export function apply(ctx) {
   //
   // 拿不到就只剩 Ollama / OpenAI 两档。
   const llmFromCtx = (typeof ctx.get === 'function' ? ctx.get('llm') : undefined) || ctx.llm || null
+  // attachments 服务（探测要存图片）
+  const attachFromCtx = (typeof ctx.get === 'function' ? ctx.get('attachments') : undefined) || ctx.attachments || null
+  if (attachFromCtx && typeof attachFromCtx.saveImages === 'function') {
+    _attachments = attachFromCtx
+  } else {
+    console.log('xiyoungtools: 没有 attachments 服务，模型探测功能不可用')
+  }
+
   if (llmFromCtx && typeof llmFromCtx.stream === 'function') {
     _dshLlm = llmFromCtx
     console.log('xiyoungtools: DSH 模型服务可用（可以走「花 token」那档）')
@@ -6512,6 +6683,296 @@ export function apply(ctx) {
       }
     }
     sendJson(res, 405, { error: 'method not allowed' })
+  })
+
+  /**
+   * 临时实验路由（2026-11-29）：用 DSH 的模型识一张图，测耗时和输出质量。
+   *
+   * 只为回答一个问题：视频侧能不能走 ctx.llm？
+   * 跑完实验就删。
+   */
+  register('/xiyoungtools/_exp-vision', async (req, res) => {
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' })
+    try {
+      const body = await readBody(req)
+      const imagePath = String(body.image || '')
+      const provider = String(body.provider || '')
+      const model = String(body.model || '')
+      const prompt = String(body.prompt || '请描述这张图里有什么。如果有文字，把文字原样写出来。')
+
+      if (!existsSync(imagePath)) {
+        return sendJson(res, 400, { ok: false, error: '图片不存在：' + imagePath })
+      }
+      if (!dshLlmAvailable()) {
+        return sendJson(res, 500, { ok: false, error: '没有 DSH 模型服务' })
+      }
+
+      // 读图片并转成 data URL 形式的 base64（ctx.llm 要 ImageBlock / attachment）
+
+      const imgBuf = readFileSync(imagePath)
+      const ext = path.extname(imagePath).toLowerCase()
+      const mediaType = ext === '.png' ? 'image/png'
+        : ext === '.webp' ? 'image/webp'
+        : ext === '.gif' ? 'image/gif' : 'image/jpeg'
+
+      // 需要 attachments 服务才能建 attachment ref。
+      // 如果拿不到，就把图片以 base64 直接塞进 messages（有些 adapter 支持）。
+      const attachments = (typeof ctx.get === 'function' ? ctx.get('attachments') : null)
+      let imageBlock = null
+      if (attachments && typeof attachments.saveImages === 'function') {
+        try {
+          const refs = await attachments.saveImages([{
+            data: imgBuf,
+            mediaType,
+            name: path.basename(imagePath),
+          }])
+          if (refs && refs[0]) {
+            imageBlock = { type: 'image', attachment: refs[0] }
+          }
+        } catch (error) {
+          return sendJson(res, 500, {
+            ok: false,
+            error: 'attachments.saveImages 失败：' + String(error && error.message ? error.message : error),
+            hint: '看看 saveImages 的参数格式对不对',
+          })
+        }
+      }
+
+      if (!imageBlock) {
+        return sendJson(res, 500, {
+          ok: false,
+          error: '拿不到 attachments 服务，没法构造 ImageBlock',
+          hasAttachments: Boolean(attachments),
+        })
+      }
+
+      const started = Date.now()
+      let firstChunkAt = null
+      const chunks = []
+      // chunk 类型统计（诊断用）。要在 try 外声明，返回体才访问得到。
+      let kinds = {}
+      try {
+        const stream = _dshLlm.stream({
+          provider,
+          model,
+          messages: [{
+            role: 'user',
+            content: [imageBlock, { type: 'text', text: prompt }],
+          }],
+            // 1500 而不是 800：四格拼图完整描述通常要 700-900 字，800 会截断
+          maxTokens: 1500,
+          temperature: 0.1,
+        })
+        // chunk 类型统计（诊断用）
+        // 注意：必须定义在 try 外面，否则下面的 sendJson 访问不到
+        // （第一版放在 try 里，直接 500: kinds is not defined）
+        kinds = {}
+        for await (const chunk of stream) {
+          const kind = (chunk && chunk.type) || '?'
+          kinds[kind] = (kinds[kind] || 0) + 1
+
+          if (firstChunkAt === null && chunk && chunk.type === 'text-delta' && chunk.text) {
+            firstChunkAt = Date.now() - started
+          }
+          // 主路径：增量文本
+          if (chunk && chunk.type === 'text-delta' && chunk.text) {
+            chunks.push(String(chunk.text))
+          }
+          // 兜底路径（2026-11-29 加）：
+          // 某些 adapter 不发 text-delta，只在 block-end 里给完整 block。
+          // 实测 hy4-preview / nemotron / qoder-performance 都是这种，
+          // 只收 delta 会得到空字符串，误判成「模型不能用」。
+          if (chunk && chunk.type === 'block-end' && chunk.block) {
+            if (chunk.block.type === 'text' && chunk.block.text) {
+              chunks.push(String(chunk.block.text))
+            }
+          }
+          if (chunk && chunk.type === 'finish' && chunk.reason && chunk.reason.kind === 'error') {
+            return sendJson(res, 200, {
+              ok: false,
+              provider,
+              model,
+              ms: Date.now() - started,
+              firstChunkMs: firstChunkAt,
+              error: String((chunk.reason.failure && chunk.reason.failure.message) || '模型返回错误'),
+            })
+          }
+        }
+      } catch (error) {
+        return sendJson(res, 200, {
+          ok: false,
+          provider,
+          model,
+          ms: Date.now() - started,
+          firstChunkMs: firstChunkAt,
+          error: String(error && error.message ? error.message : error),
+        })
+      }
+
+      const text = chunks.join('')
+      return sendJson(res, 200, {
+        ok: Boolean(text.trim()),
+        provider,
+        model,
+        ms: Date.now() - started,
+        firstChunkMs: firstChunkAt,
+        chars: text.length,
+        text,
+        image: path.basename(imagePath),
+        // 诊断：这次收到了哪些 chunk 类型
+        chunkKinds: kinds,
+      })
+    } catch (error) {
+      return sendJson(res, 500, { ok: false, error: String(error && error.message ? error.message : error) })
+    }
+  })
+
+  // ---------------------------------------------------------------------
+  // 模型能力探测路由（2026-11-29）
+  //
+  // 三个端点：
+  //   GET  /xiyoungtools/model-probe          查缓存 + 进行中的进度
+  //   POST /xiyoungtools/model-probe          开始探测
+  //        body: { provider?, model? }  给一个 → 只测它；不给 → 测全部
+  //   POST /xiyoungtools/model-probe/cancel   停止
+  //
+  // 「测全部」会消耗 token（171 个 × 约 1400 字），所以前端要二次确认。
+  // ---------------------------------------------------------------------
+
+  // 进行中的探测任务（同一时间只允许一个）
+  let probeJob = null
+
+  register('/xiyoungtools/model-probe', async (req, res) => {
+    // ---- 查 ----
+    if (req.method === 'GET') {
+      const models = await cachedDshModels()
+      const cache = loadProbeCache()
+      const fp = probeFingerprint(models)
+      const stale = cache.fingerprint !== fp
+      return sendJson(res, 200, {
+        ok: true,
+        llmAvailable: dshLlmAvailable(),
+        sheetExists: existsSync(PROBE_SHEET),
+        total: models.length,
+        tested: Object.keys(cache.results || {}).length,
+        stale,
+        // 缓存失效时也返回旧结果，前端标成「可能过期」
+        results: stale ? {} : (cache.results || {}),
+        staleResults: stale ? (cache.results || {}) : {},
+        at: cache.at || null,
+        running: probeJob ? {
+          done: probeJob.done,
+          total: probeJob.total,
+          current: probeJob.current,
+        } : null,
+      })
+    }
+
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' })
+    if (!originOK(req)) return sendJson(res, 403, { error: 'origin not allowed' })
+    if (!contentTypeOK(req)) return sendJson(res, 415, { error: 'content-type must be application/json' })
+
+    if (probeJob) {
+      return sendJson(res, 409, { ok: false, error: '已有探测在进行（' + probeJob.done + '/' + probeJob.total + '）' })
+    }
+    if (!dshLlmAvailable()) {
+      return sendJson(res, 200, { ok: false, error: '这台 DSH 没有模型服务' })
+    }
+    if (!existsSync(PROBE_SHEET)) {
+      return sendJson(res, 200, { ok: false, error: '探测图缺失：' + PROBE_SHEET })
+    }
+
+    let body = {}
+    try {
+      body = await readBody(req)
+    } catch {
+      body = {}
+    }
+
+    const all = await cachedDshModels()
+    const one = body && body.provider && body.model
+    const targets = one
+      ? all.filter((m) => m.provider === body.provider && m.model === body.model)
+      : all
+
+    if (!targets.length) {
+      return sendJson(res, 200, { ok: false, error: '找不到要探测的模型' })
+    }
+
+    // 单测：同步返回（约 10 秒）
+    if (one) {
+      const r = await probeModel(body.provider, body.model)
+      const cache = loadProbeCache()
+      const fp = probeFingerprint(all)
+      cache.results = cache.results || {}
+      cache.results[body.provider + '|' + body.model] = {
+        ...r, at: Date.now(),
+      }
+      cache.fingerprint = fp
+      cache.at = Date.now()
+      saveProbeCache(cache)
+      return sendJson(res, 200, { ok: true, result: r, key: body.provider + '|' + body.model })
+    }
+
+    // 全部：后台跑，前端轮询进度
+    const job = {
+      done: 0,
+      total: targets.length,
+      current: '',
+      startedAt: Date.now(),
+      cancelled: false,
+      results: {},
+    }
+    probeJob = job
+
+    // 不 await——立刻返回，让前端能拿到进度
+    ;(async () => {
+      try {
+        for (const m of targets) {
+          if (job.cancelled) {
+            job.current = '已取消'
+            break
+          }
+          job.current = m.provider + ' / ' + m.model
+          // 串行：避免并发把额度打爆
+          try {
+            const r = await probeModel(m.provider, m.model)
+            job.results[m.provider + '|' + m.model] = { ...r, at: Date.now() }
+          } catch (e) {
+            job.results[m.provider + '|' + m.model] = {
+              verdict: 'error',
+              why: String(e && e.message ? e.message : e).slice(0, 100),
+              at: Date.now(),
+            }
+          }
+          job.done += 1
+        }
+        // 写盘
+        const cache = loadProbeCache()
+        cache.results = Object.assign({}, cache.results || {}, job.results)
+        cache.fingerprint = probeFingerprint(targets.length === all.length ? all : await cachedDshModels())
+        cache.at = Date.now()
+        saveProbeCache(cache)
+      } catch (e) {
+        job.current = '出错：' + String(e && e.message ? e.message : e).slice(0, 80)
+      } finally {
+        job.finished = true
+        // 留 60 秒给前端取最终结果
+        setTimeout(() => {
+          if (probeJob === job) probeJob = null
+        }, 60000).unref?.()
+      }
+    })()
+
+    return sendJson(res, 200, { ok: true, started: true, total: targets.length })
+  })
+
+  register('/xiyoungtools/model-probe/cancel', async (req, res) => {
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' })
+    if (!originOK(req)) return sendJson(res, 403, { error: 'origin not allowed' })
+    if (!probeJob) return sendJson(res, 200, { ok: true, note: '没有进行中的探测' })
+    probeJob.cancelled = true
+    return sendJson(res, 200, { ok: true })
   })
 
   register('/xiyoungtools/health', async (req, res) => {

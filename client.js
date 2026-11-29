@@ -2315,6 +2315,122 @@ window.__ModuleLoader__.load({
       const [data, setData] = useState(null)
       const [models, setModels] = useState(null)
       const [scanning, setScanning] = useState(false)
+      // 模型能力探测状态（2026-11-29）
+      // 为什么需要：health.dshModels 的 canSeeImage 只是**声明**，
+      // 实测 22 个标 true 里只有 10 个真能识图（loomy 三个全标 true 但全部拒答）。
+      const [probeState, setProbeState] = useState(null)
+      const [probing, setProbing] = useState('')
+      const [probeMsg, setProbeMsg] = useState('')
+
+      // 拉探测缓存
+      const loadProbe = async () => {
+        try {
+          const d = await api('/xiyoungtools/model-probe')
+          setProbeState(d)
+          return d
+        } catch {
+          return null
+        }
+      }
+
+      // 测一个模型
+      const probeOne = async (provider, model) => {
+        setProbing('one')
+        setProbeMsg('正在检测 ' + model + '…')
+        try {
+          const d = await api('/xiyoungtools/model-probe', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ provider, model }),
+          })
+          if (d && d.ok) {
+            const v = d.result && d.result.verdict
+            const okv = v === 'ok'
+            setProbeMsg(okv ? '检测通过：' + model : '检测未通过：' + model + '（' + (d.result.why || v) + '）')
+          } else {
+            setProbeMsg('检测失败：' + ((d && d.error) || '未知原因'))
+          }
+          await loadProbe()
+        } catch (e) {
+          setProbeMsg('检测出错：' + String(e && e.message ? e.message : e))
+        } finally {
+          setProbing('')
+        }
+      }
+
+      // 测全部（要先确认，会消耗 token）
+      const probeAll = async () => {
+        const total = (probeState && probeState.total) || 0
+        const ok = window.confirm(
+          '将检测 ' + total + ' 个模型，预计 ' + Math.ceil(total * 12 / 60) + ' 分钟。\n\n'
+          + '每个模型都会真的发一张图并要它描述，会消耗你 DSH 账号的 token。\n'
+          + '（实测每个约 1400 字输出）\n\n确定开始吗？'
+        )
+        if (!ok) return
+        setProbing('all')
+        setProbeMsg('正在检测全部…')
+        try {
+          const d = await api('/xiyoungtools/model-probe', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({}),
+          })
+          if (d && d.ok) {
+            setProbeMsg('已开始，共 ' + d.total + ' 个模型')
+          } else {
+            setProbeMsg('启动失败：' + ((d && d.error) || '未知原因'))
+            setProbing('')
+          }
+        } catch (e) {
+          setProbeMsg('启动出错：' + String(e && e.message ? e.message : e))
+          setProbing('')
+        }
+      }
+
+      // 轮询进度
+      useEffect(() => {
+        loadProbe()
+      }, [])
+      useEffect(() => {
+        if (probing !== 'all') return undefined
+        const timer = setInterval(async () => {
+          const d = await loadProbe()
+          if (!d) return
+          if (d.running) {
+            setProbeMsg('正在检测：' + d.running.done + '/' + d.running.total
+              + '（当前 ' + (d.running.current || '') + '）')
+          } else {
+            setProbeMsg('检测完成：' + (d.tested || 0) + '/' + (d.total || 0) + ' 个已测')
+            setProbing('')
+          }
+        }, 3000)
+        return () => clearInterval(timer)
+      }, [probing])
+
+      // 查一个模型的探测状态
+      const probeOf = (provider, model) => {
+        if (!probeState || !probeState.results) return null
+        return probeState.results[provider + '|' + model] || null
+      }
+
+      // 状态 → 标记
+      const probeMark = (r) => {
+        if (!r) return { icon: '⚠️', text: '未检测', color: C.faint }
+        switch (r.verdict) {
+          case 'ok':
+            return { icon: '✅', text: '可用', color: '#3fb950' }
+          case 'refused':
+            return { icon: '❌', text: '拒答', color: '#f85149' }
+          case 'rateLimited':
+            return { icon: '🚫', text: '限流', color: '#d29922' }
+          case 'noSegments':
+            return { icon: '❌', text: '不能分格', color: '#f85149' }
+          case 'empty':
+            return { icon: '❌', text: '无输出', color: '#f85149' }
+          default:
+            return { icon: '⚠️', text: '出错', color: '#d29922' }
+        }
+      }
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState('')
       const [note, setNote] = useState('')
@@ -2543,12 +2659,16 @@ window.__ModuleLoader__.load({
                   ? (' · ' + Math.round(cw / 1024) + 'K上下文')
                   : (' · ' + cw + '上下文')
             }
+            // 探测状态（2026-11-29）：每个模型后面标它到底能不能用。
+            // 不能用 canSeeImage——那只是声明，实测 22 个里只有 10 个真的能。
+            const pr = probeOf(x.provider, x.model)
+            const pm = probeMark(pr)
             return {
               value: x.model,
               // 用 name（DSH 给的显示名）优先，它比 model id 好读
-              label: (x.name && x.name !== x.model ? x.name : x.model)
-                + (x.canSeeImage === true ? ' · 可看图'
-                   : x.canSeeImage === false ? ' · 仅文字' : '')
+              label: pm.icon + ' '
+                + (x.name && x.name !== x.model ? x.name : x.model)
+                + (pm.text !== '未检测' ? ' · ' + pm.text : ' · 未检测')
                 + ctxLabel,
               group: x.provider || '其它'
             }
@@ -2687,6 +2807,42 @@ window.__ModuleLoader__.load({
                   '只列支持图片的模型'
                     + (visionOnlyOptions.length ? '（' + visionOnlyOptions.length + ' 个）' : '')
                 )
+                ,
+                // 能力探测（2026-11-29）
+                //
+                // 为什么必须有：canSeeImage 只是模型自己声明的，
+                // 实测 22 个标 true 里只有 10 个真能识图。
+                // 用户选了 loomy 的模型只会得到「无法查看图片」。
+                probeState ? h('div', {
+                  style: {
+                    marginTop: 12, padding: '10px 12px', borderRadius: 10,
+                    background: C.layer1, fontSize: 11.5, color: C.muted, lineHeight: 1.75,
+                    marginLeft: 142,
+                  },
+                },
+                  h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+                    h('span', { style: { fontWeight: 600, color: C.text } }, '能力检测'),
+                    h('span', { style: { color: C.faint } },
+                      (probeState.tested || 0) + '/' + (probeState.total || 0) + ' 个已测'),
+                    probing
+                      ? h('span', { style: { color: C.accent } }, '进行中…')
+                      : h('button', {
+                          style: S.secondarySmall,
+                          disabled: !probeState.llmAvailable || !m.dshModel,
+                          onClick: () => probeOne(m.dshProvider, m.dshModel),
+                        }, '检测当前模型'),
+                    !probing ? h('button', {
+                      style: S.secondarySmall,
+                      disabled: !probeState.llmAvailable,
+                      onClick: probeAll,
+                    }, '检测全部') : null
+                  ),
+                  probeMsg ? h('div', { style: { marginTop: 6, color: C.text } }, probeMsg) : null,
+                  h('div', { style: { marginTop: 6, color: C.faint } },
+                    'canSeeImage 只是模型自己声明的，实测有一半是假的。'
+                    + '「检测当前模型」会真的发一张测试图（约 10 秒）。'
+                    + '「检测全部」要几分钟，会消耗 token。')
+                ) : null
               )
             : row('模型',
                 modelOptions.length

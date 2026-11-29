@@ -980,6 +980,154 @@ check("配置页有三个模型选择器", t_client_three_model_rows)
 
 # ══════════════════════════════════════════════════════
 print()
+print("=== 模型能力探测（2026-11-29）===")
+
+
+def t_probe_sheet_exists():
+    """探测图必须存在且大小合理。
+
+    实测这张图对三个可用模型是 9/9 全对，对拒答的模型 0/9。
+    """
+    p = os.path.join(ROOT, "assets", "probe-sheet.jpg")
+    if not os.path.exists(p):
+        return "探测图缺失：assets/probe-sheet.jpg"
+    size = os.path.getsize(p)
+    if size < 5000:
+        return "探测图太小（%d 字节），可能是坏的" % size
+    if size > 200 * 1024:
+        return "探测图太大（%.0f KB），会增加探测成本" % (size / 1024)
+    return True
+
+
+def t_probe_judge_rules():
+    """判据必须包含三类：拒答、分格、字数。
+
+    这三条是实测验证过的（22 个模型，判据和人工判断全部一致）。
+    """
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    bad = []
+    if "PROBE_SEG_WORDS" not in src:
+        bad.append("没有分格词表")
+    i = src.find("function judgeProbe")
+    if i < 0:
+        return "没有 judgeProbe 函数"
+    seg = src[i:i + 1500]
+
+    # 2026-11-29 加强：拒答词表必须**真的被用**，不能只是定义了。
+    # 变异成 if (false) 后，常量还在，抓不住。
+    if "PROBE_REFUSAL.some(" not in seg:
+        bad.append("拒答词表没被 judgeProbe 用上")
+
+    # 字数阈值也要在
+    if "length < 50" not in seg:
+        bad.append("没判字数下限")
+
+    return True if not bad else "; ".join(bad)
+
+
+def t_probe_collects_blockend():
+    """探测必须同时收 text-delta 和 block-end。
+
+    这是实测踩的坑：只收 delta 时 6 个可用模型被误判成不可用。
+    probeModel 里必须有 block-end 分支。
+    """
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    i = src.find("async function probeModel")
+    if i < 0:
+        return "找不到 probeModel"
+    j = src.find(chr(10) + "async function ", i + 10)
+    k = src.find(chr(10) + "function ", i + 10)
+    ends = [x for x in [j, k] if x > 0]
+    end = min(ends) if ends else i + 6000
+    seg = src[i:end]
+
+    # 2026-11-29 加强：不能只查字符串。
+    # 变异成 if (false) {} 后，注释里的 'block-end' 还在，抓不住。
+    # 必须找到**真正执行的那一行**。
+    bad = []
+    if "chunk.type === 'text-delta'" not in seg:
+        bad.append("没收 text-delta")
+    # block-end 必须出现在 if 条件里，不是注释里
+    hit = False
+    for line in seg.split(chr(10)):
+        s = line.strip()
+        if s.startswith("//") or s.startswith("*"):
+            continue
+        if "chunk.type === 'block-end'" in s and s.startswith("if"):
+            hit = True
+            break
+    if not hit:
+        bad.append("没有真的执行 block-end 分支（会误判 6 个可用模型为不可用）")
+    return True if not bad else "; ".join(bad)
+
+
+def t_probe_routes():
+    """探测路由必须存在，且「测全部」要有取消端点。"""
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    bad = []
+    if "'/xiyoungtools/model-probe'" not in src:
+        bad.append("没有 model-probe 路由")
+    if "model-probe/cancel" not in src:
+        bad.append("没有取消端点（测全部可能跑 30 分钟，必须能停）")
+    return True if not bad else "; ".join(bad)
+
+
+def t_probe_ui():
+    """UI 必须有状态标记和检测按钮。"""
+    src = io.open(os.path.join(ROOT, "client.js"), encoding="utf-8").read()
+    bad = []
+    if "probeState" not in src:
+        bad.append("没有探测状态")
+    if "probeMark" not in src:
+        bad.append("没有状态标记函数")
+    if "检测当前模型" not in src:
+        bad.append("没有「检测当前模型」按钮")
+    if "检测全部" not in src:
+        bad.append("没有「检测全部」按钮")
+    # 检测全部必须二次确认（消耗 token）
+    if "window.confirm" not in src:
+        bad.append("「检测全部」没有二次确认（会消耗 token）")
+    return True if not bad else "; ".join(bad)
+
+
+def t_probe_marks_by_verdict():
+    """四种状态都要有对应标记，且「未检测」不能显示成可用。"""
+    src = io.open(os.path.join(ROOT, "client.js"), encoding="utf-8").read()
+    i = src.find("const probeMark")
+    if i < 0:
+        return "找不到 probeMark"
+    seg = src[i:i + 1200]
+    bad = []
+    for v in ["'ok'", "'refused'", "'rateLimited'"]:
+        if v not in seg:
+            bad.append("没处理 " + v)
+    # 未检测必须单独标
+    if "未检测" not in seg:
+        bad.append("没标「未检测」（会让人以为没测过=能用）")
+    return True if not bad else "; ".join(bad)
+
+
+def t_probe_persisted():
+    """探测结果要存盘，不能每次重测。"""
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    bad = []
+    if "model-probe.json" not in src:
+        bad.append("没有存储文件")
+    if "probeFingerprint" not in src:
+        bad.append("没有指纹（模型列表变了旧结果会失效）")
+    return True if not bad else "; ".join(bad)
+
+
+check("探测图存在且合理", t_probe_sheet_exists)
+check("判据含拒答/分格/字数", t_probe_judge_rules)
+check("探测收 block-end（不然误判）", t_probe_collects_blockend)
+check("探测路由 + 取消端点", t_probe_routes)
+check("UI 有标记和按钮", t_probe_ui)
+check("四种状态标记齐全", t_probe_marks_by_verdict)
+check("探测结果持久化", t_probe_persisted)
+
+# ══════════════════════════════════════════════════════
+print()
 print("=" * 74)
 if failures:
     print("%d 项失败：" % len(failures))
