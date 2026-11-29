@@ -154,6 +154,18 @@ const BUILTIN_DEFAULTS = {
     // provider=dsh 时用这两个（从 DSH 的 listProviders/listModels 拉，前端是下拉框）
     "dshProvider": "",
     "dshModel": "",
+    // 模型分工（2026-11-29）。
+    //
+    // 语义分析和画面理解的需求不同：
+    //   语义分析 → 只要文字能力，便宜的就够
+    //   画面理解 → 必须能看图片（inputModalities 含 image）
+    //
+    // 实测 DSH 里 171 个模型，135 个能看图。
+    // 用能看图的贵模型做纯文字任务不划算。
+    //
+    // 留空 = 用 dshModel（不破坏现有配置，也不破坏只想配一个模型的用户）。
+    "dshTextModel": "",
+    "dshVisionModel": "",
     "name": "qwen3.5:4b",
     "host": "http://127.0.0.1:11434",
     "apiKey": "",
@@ -539,12 +551,25 @@ async function dshGenerate(prompt, options = {}) {
   if (!dshLlmAvailable()) {
     return { ok: false, error: '这台 DSH 没有模型服务', text: null }
   }
+  // 按角色选模型（2026-11-29）。
+  //
+  // options.role 有两种：
+  //   'text'   —— 语义分析这类纯文字任务，用 dshTextModel（没配就用 dshModel）
+  //   'vision' —— 画面理解，用 dshVisionModel（没配就用 dshModel）
+  //
+  // 为什么分：语义分析只要文字能力，便宜的模型就够；
+  // 画面必须能看图片。用贵模型做纯文字活不划算。
+  const role = String(options.role || 'text')
+  const fieldOf = role === 'vision' ? 'dshVisionModel' : 'dshTextModel'
+  const byRole = String(cfg('model', fieldOf, '') || '')
   const provider = String(options.provider || cfg('model', 'dshProvider', '') || '')
-  const model = String(options.model || cfg('model', 'dshModel', '') || '')
+  const model = String(options.model || byRole || cfg('model', 'dshModel', '') || '')
   if (!provider || !model) {
     return {
       ok: false,
-      error: '还没选 DSH 的模型（在配置页选，或改用 Ollama）',
+      error: role === 'vision'
+        ? '还没选「画面理解」用的模型（配置页 → 模型服务）'
+        : '还没选「语义分析」用的模型（配置页 → 模型服务）',
       text: null,
     }
   }
@@ -652,6 +677,8 @@ async function analyzeSemantics(segments, options = {}) {
   ].join('\n')
 
   const result = await dshGenerate(prompt, {
+    // 语义分析是纯文字任务，用 dshTextModel（没配就退回 dshModel）
+    role: 'text',
     temperature: 0.1,
     maxTokens: Math.min(1500, 40 * usable.length + 200),
     signal: options.signal,

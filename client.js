@@ -2507,6 +2507,24 @@ window.__ModuleLoader__.load({
       // m 可能为 null（config 还没加载完）——不能直接取 m.provider。
       // 实测：tab=config 一进去就崩在 m.provider 上。
       const providerNow = (m && m.provider) || 'ollama'
+      // 模型分工（2026-11-29）：语义 / 画面分开选。
+      //
+      // 语义分析只要文字能力，便宜的模型就够；
+      // 画面理解必须能看图片。实测 171 个模型里只有 135 个能看图。
+      //
+      // 这里把「能看图的」单独算成一份列表，画面那个下拉只列这些。
+      const visionOnlyOptions = dshModels
+        .filter((x) => x.canSeeImage === true)
+        .map((x) => ({
+          value: x.model,
+          label: (x.name && x.name !== x.model ? x.name : x.model)
+            + (x.contextWindow ? ' · ' + (
+                x.contextWindow >= 1048576
+                  ? Math.round(x.contextWindow / 1048576) + 'M'
+                  : Math.round(x.contextWindow / 1024) + 'K') : ''),
+          group: x.provider || '其它',
+        }))
+
       // DSH 后端的模型：按 provider 分组（2026-11-29）。
       //
       // 实测 171 个模型 / 10 个 provider（workbuddy 40、trae 38、buddy 25…），
@@ -2625,32 +2643,54 @@ window.__ModuleLoader__.load({
             '只存本地配置文件'
           ) : null,
 
-          row('模型',
-            modelOptions.length
-              ? select(
-                  m.provider === 'dsh' ? m.dshModel : m.name,
-                  modelOptions,
-                  (val) => save(m.provider === 'dsh'
-                    ? {
+          // 模型选择（2026-11-29 改成分工模式）。
+          //
+          // dsh 后端下分两个角色：
+          //   语义分析 —— 只要文字能力，便宜的模型就够
+          //   画面理解 —— 必须能看图片（全库 171 个里只有 135 个能看）
+          //
+          // 两个都留空 = 用「通用模型」，行为和之前完全一样。
+          providerNow === 'dsh'
+            ? h('div', {},
+                // 通用模型：两者都没配时用这个（保持向后兼容）
+                row('模型',
+                  modelOptions.length
+                    ? select(m.dshModel, modelOptions, (val) => save({
                         model: {
                           dshModel: val,
-                          // provider 也要一起存：同名模型可能在多个 provider 下
-                          dshProvider: (dshModels.find((x) => x.model === val) || {}).provider || m.dshProvider
-
-                          // 上面这行必须保留：同名模型可能出现在多个 provider 下，
-                          // 光存 model 再调用时会走错路由。
-                        }
-                      }
-                    : { model: { name: val } }),
-                  280
+                          dshProvider: (dshModels.find((x) => x.model === val) || {}).provider || m.dshProvider,
+                        },
+                      }), 280)
+                    : h('span', { style: { fontSize: 12, color: C.faint, width: 280 } },
+                        dshLlmOK
+                          ? '这台 DSH 里还没有可用的模型。先在 DSH 设置里配一个。'
+                          : '这台 DSH 没有模型服务，改用 Ollama 或 OpenAI 兼容接口。'),
+                  '两者都没单独指定时用这个'
+                ),
+                // 语义分析用（可选）
+                row('语义分析用',
+                  select(m.dshTextModel || '', [
+                    { value: '', label: '（同上，不单独指定）' },
+                    ...modelOptions,
+                  ], (val) => save({ model: { dshTextModel: val } }), 280),
+                  '只做文字任务，便宜的模型就够'
+                ),
+                // 画面理解用（可选，只列能看图的）
+                row('画面理解用',
+                  visionOnlyOptions.length
+                    ? select(m.dshVisionModel || '', [
+                        { value: '', label: '（同上，不单独指定）' },
+                        ...visionOnlyOptions,
+                      ], (val) => save({ model: { dshVisionModel: val } }), 280)
+                    : h('span', { style: { fontSize: 12, color: C.warn, width: 280 } },
+                        '没有能看图的模型'),
+                  '只列支持图片的模型'
+                    + (visionOnlyOptions.length ? '（' + visionOnlyOptions.length + ' 个）' : '')
                 )
-              : (m.provider === 'dsh'
-                  // dsh 后端没有模型可选时，不该给输入框——
-                  // 模型是从 DSH 枚举来的，手填一个名字没用（provider 也对不上）
-                  ? h('span', { style: { fontSize: 12, color: C.faint, width: 280 } },
-                      dshLlmOK
-                        ? '这台 DSH 里还没有可用的模型。先在 DSH 设置里配一个。'
-                        : '这台 DSH 没有模型服务，改用 Ollama 或 OpenAI 兼容接口。')
+              )
+            : row('模型',
+                modelOptions.length
+                  ? select(m.name, modelOptions, (val) => save({ model: { name: val } }), 280)
                   : h('input', {
                       style: Object.assign({}, S.input, { width: 280, padding: '5px 9px', fontSize: 12 }),
                       defaultValue: m.name,
@@ -2659,15 +2699,13 @@ window.__ModuleLoader__.load({
                         const val = String(event.target.value).trim()
                         if (val && val !== m.name) save({ model: { name: val } })
                       }
-                    })),
-            // 「重新扫描」只对 ollama / openai 有意义：
-            // dsh 的模型列表来自 DSH 本身，刷新页面就会重拉
-            m.provider === 'dsh' ? null : h('button', {
-              style: Object.assign({}, S.secondarySmall, scanning ? S.buttonDisabled : null),
-              disabled: scanning,
-              onClick: scanModels
-            }, scanning ? '扫描中…' : '重新扫描')
-          ),
+                    }),
+                h('button', {
+                  style: Object.assign({}, S.secondarySmall, scanning ? S.buttonDisabled : null),
+                  disabled: scanning,
+                  onClick: scanModels
+                }, scanning ? '扫描中…' : '重新扫描')
+              ),
 
           // 这行只在 ollama/openai 下有意义（那是它们的扫描结果）。
           // 2026-11-29：dsh 下也显示过，于是界面自相矛盾——

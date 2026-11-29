@@ -760,10 +760,28 @@ def t_dsh_item_first():
 
 
 def t_client_dsh_no_rescan():
-    """dsh 后端不该显示「重新扫描」按钮（模型列表来自 DSH 本身）。"""
+    """dsh 后端不该显示「重新扫描」按钮（模型列表来自 DSH 本身）。
+
+    2026-11-29 修正：代码里用的是 providerNow（带 m 为 null 的空值保护），
+    断言原来查 m.provider，改完就失效了。
+    """
     src = io.open(os.path.join(ROOT, "client.js"), encoding="utf-8").read()
-    if "m.provider === 'dsh' ? null : h('button'" not in src:
-        return "dsh 下还显示重新扫描按钮"
+    # 两个前提：
+    #   1. 按钮还在（ollama 那档要用）
+    #   2. 它不在 dsh 分支里
+    if "onClick: scanModels" not in src:
+        return "重新扫描按钮不见了（ollama 那档也没了）"
+
+    # 找 dsh 分支的范围：从 providerNow === 'dsh' 到它对应的 ': row('模型''
+    i = src.find("providerNow === 'dsh'")
+    if i < 0:
+        return "找不到 dsh 分支"
+    j = src.find(": row('模型'", i)
+    if j < 0:
+        return "找不到 dsh 分支的 else"
+    dsh_branch = src[i:j]
+    if "scanModels" in dsh_branch:
+        return "dsh 分支里还有重新扫描按钮"
     return True
 
 
@@ -865,6 +883,100 @@ def t_option_selected_attr():
 check("select 支持 optgroup 分组", t_select_supports_optgroup)
 check("dsh 模型选项带 group", t_dsh_options_have_group)
 check("option 有 selected 属性", t_option_selected_attr)
+
+
+def t_model_roles_config():
+    """配置里要有 dshTextModel / dshVisionModel。"""
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    bad = []
+    if '"dshTextModel"' not in src:
+        bad.append("dshTextModel")
+    if '"dshVisionModel"' not in src:
+        bad.append("dshVisionModel")
+    return True if not bad else "缺：" + ", ".join(bad)
+
+
+def t_model_role_fallback():
+    """没配分工时必须回退到 dshModel，不能破现有配置。
+
+    这条最重要：升级上来的用户只配了 dshModel，
+    如果代码强制要求 dshTextModel/dshVisionModel，他们一升级就不能用了。
+    """
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    i = src.find("async function dshGenerate(")
+    if i < 0:
+        return "找不到 dshGenerate"
+    seg = src[i:i + 1800]
+
+    # 2026-11-29 加强：找到 `const model = ...` 那一行，验证它真的有 dshModel 兜底。
+    # 原来只查 seg 里同时有 byRole 和 dshModel——变异去掉兜底后两者仍在别处，抓不住。
+    k = seg.find("const model = ")
+    if k < 0:
+        return "找不到 model 赋值"
+    line_end = seg.find("\n", k)
+    assign = seg[k:line_end]
+    if "dshModel" not in assign:
+        return "model 赋值没有 dshModel 兜底（老配置会坏）：" + assign[:80].strip()
+
+    # 角色判断必须存在
+    if "role === 'vision'" not in seg:
+        return "没有 role 判断"
+    return True
+
+
+def t_semantic_uses_text_role():
+    """语义分析必须传 role: 'text'。
+
+    默认 role 是 'text'，但显式传更清楚——
+    以后加别的角色时不会因为默认值改了而走错。
+    """
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    i = src.find("async function analyzeSemantics(")
+    if i < 0:
+        return "找不到 analyzeSemantics"
+    seg = src[i:i + 3000]
+    if "role: 'text'" not in seg:
+        return "语义分析没传 role: 'text'"
+    return True
+
+
+def t_client_vision_only_list():
+    """前端画面那个下拉只能列能看图的模型。
+
+    实测 171 个模型里只有 135 个能看图。
+    如果画面下拉列出「仅文字」的模型，用户选了会失败。
+    """
+    src = io.open(os.path.join(ROOT, "client.js"), encoding="utf-8").read()
+    i = src.find("const visionOnlyOptions")
+    if i < 0:
+        return "没有 visionOnlyOptions"
+    seg = src[i:i + 500]
+    if "canSeeImage === true" not in seg:
+        return "visionOnlyOptions 没按 canSeeImage 过滤"
+    # 画面那个下拉必须用它
+    if "dshVisionModel" not in src:
+        return "前端没存 dshVisionModel"
+    return True
+
+
+def t_client_three_model_rows():
+    """dsh 后端下要有三个模型选择器：通用 / 语义 / 画面。"""
+    src = io.open(os.path.join(ROOT, "client.js"), encoding="utf-8").read()
+    bad = []
+    if "row('模型'," not in src:
+        bad.append("通用模型行")
+    if "row('语义分析用'," not in src:
+        bad.append("语义分析行")
+    if "row('画面理解用'," not in src:
+        bad.append("画面理解行")
+    return True if not bad else "缺：" + ", ".join(bad)
+
+
+check("配置有 dshTextModel/dshVisionModel", t_model_roles_config)
+check("没配分工时回退到 dshModel", t_model_role_fallback)
+check("语义分析传 role: text", t_semantic_uses_text_role)
+check("画面下拉只列能看图的", t_client_vision_only_list)
+check("配置页有三个模型选择器", t_client_three_model_rows)
 
 # ══════════════════════════════════════════════════════
 print()
