@@ -720,6 +720,58 @@ function resolveModel(explicit) {
  *
  * 返回 { ok, text, error, provider, model }
  */
+// reasoningEffort 缓存（2026-11-29）。
+//
+// 为什么要它：实测不同 provider 下的模型对 effort 的要求完全不同——
+//   buddy/glm-5v-turbo   efforts=['medium'] 默认 None  → 不传就报「不支持该思考强度」
+//   buddy/hy4-preview    efforts=['high']   默认 high  → 强制思考，关不掉
+//   trae/qoder 的模型    没有 reasoning 信息           → 传不传都行
+//
+// 所以不能硬编码一个值，要按模型查。
+const _effortCache = new Map()
+
+/**
+ * 决定这个模型该传什么 reasoningEffort。
+ *
+ * 规则：
+ *   - 没有 efforts 列表 → 返回 undefined（不传）
+ *   - 有多档 → 选**最低**那档（省 token、少思考）
+ *   - 只有一档 → 就用它（不传会报错）
+ *
+ * 返回 undefined 表示不传这个字段。
+ */
+async function resolveReasoningEffort(provider, model) {
+  const key = provider + '|' + model
+  if (_effortCache.has(key)) return _effortCache.get(key)
+
+  let result
+  try {
+    const info = await _dshLlm.resolveModelInfo(provider, model)
+    const rea = info && info.reasoning
+    const efforts = (rea && rea.efforts) || []
+    if (!efforts.length) {
+      result = undefined        // 不是推理模型，不传
+    } else {
+      // 选最低档。efforts 的顺序通常是 强→弱 或 弱→强，不可靠，
+      // 所以按 id 的语义排序：disabled < none < minimal < low < medium < high
+      const order = ['disabled', 'none', 'minimal', 'low', 'medium', 'high', 'max']
+      const sorted = efforts
+        .map((e) => String(e && e.id || ''))
+        .filter(Boolean)
+        .sort((a, b) => {
+          const ia = order.indexOf(a.toLowerCase())
+          const ib = order.indexOf(b.toLowerCase())
+          return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib)
+        })
+      result = sorted[0]
+    }
+  } catch {
+    result = undefined          // 查不到就不传
+  }
+  _effortCache.set(key, result)
+  return result
+}
+
 async function dshGenerate(prompt, options = {}) {
   if (!dshLlmAvailable()) {
     return { ok: false, error: '这台 DSH 没有模型服务', text: null }
@@ -747,6 +799,17 @@ async function dshGenerate(prompt, options = {}) {
     }
   }
   const chunks = []
+  // 2026-11-29 重建：这里之前是旧版本，所有改进都丢了。
+  //
+  // 要处理三件事：
+  //   1. reasoning 块的内容不能当正文
+  //   2. block-end 只能兜底，不能和 delta 叠加（否则正文重复两遍）
+  //   3. 推理模型会先思考再回答，思考也吃 maxTokens
+  let blockEndText = ''
+  let reasoningChars = 0
+  // 按模型能力选 effort：某些 provider 不传就报错
+  // （实测 buddy/glm-5v-turbo 只接受 'medium' 且无默认值）
+  const effort = await resolveReasoningEffort(provider, model)
   try {
     const stream = _dshLlm.stream({
       provider,
@@ -754,14 +817,24 @@ async function dshGenerate(prompt, options = {}) {
       messages: [{ role: 'user', content: [{ type: 'text', text: String(prompt) }] }],
       system: options.system,
       temperature: options.temperature,
-      maxTokens: options.maxTokens,
+      // 默认 4000：推理模型的思考会吃掉可观的一部分，1200 必然不够
+      maxTokens: options.maxTokens || 4000,
+      reasoningEffort: effort,
       signal: options.signal,
     })
     for await (const chunk of stream) {
-      if (chunk && chunk.type === 'text-delta' && chunk.text) {
+      if (!chunk) continue
+      if (chunk.type === 'reasoning-delta' && chunk.text) {
+        reasoningChars += String(chunk.text).length
+      }
+      if (chunk.type === 'text-delta' && chunk.text) {
         chunks.push(String(chunk.text))
       }
-      if (chunk && chunk.type === 'finish' && chunk.reason) {
+      if (chunk.type === 'block-end' && chunk.block
+          && chunk.block.type === 'text' && chunk.block.text) {
+        blockEndText = String(chunk.block.text)
+      }
+      if (chunk.type === 'finish' && chunk.reason) {
         if (chunk.reason.kind === 'error') {
           return {
             ok: false,
@@ -776,7 +849,23 @@ async function dshGenerate(prompt, options = {}) {
         }
       }
     }
-    return { ok: true, text: chunks.join(''), error: null, provider, model }
+    // 优先 delta；一个都没有才用 block-end
+    const text = chunks.length ? chunks.join('') : blockEndText
+    if (!text.trim()) {
+      return {
+        ok: false,
+        error: reasoningChars > 0
+          ? '模型只输出了思考（' + reasoningChars + ' 字），正文为空。'
+            + '这不是配额问题——它想了 ' + reasoningChars + ' 字还没开始回答。'
+            + '换一个不做长思考的模型试试。'
+          : '模型没有输出任何内容',
+        text: '',
+        reasoningChars,
+        provider,
+        model,
+      }
+    }
+    return { ok: true, text, error: null, reasoningChars, provider, model }
   } catch (error) {
     return {
       ok: false,
