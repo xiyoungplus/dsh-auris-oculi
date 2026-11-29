@@ -810,6 +810,7 @@ async function dshGenerate(prompt, options = {}) {
   // 按模型能力选 effort：某些 provider 不传就报错
   // （实测 buddy/glm-5v-turbo 只接受 'medium' 且无默认值）
   const effort = await resolveReasoningEffort(provider, model)
+  const _effortDebug = { provider, model, effort: effort === undefined ? '(未传)' : effort }
   try {
     const stream = _dshLlm.stream({
       provider,
@@ -854,18 +855,22 @@ async function dshGenerate(prompt, options = {}) {
     if (!text.trim()) {
       return {
         ok: false,
-        error: reasoningChars > 0
+        error: (reasoningChars > 0
           ? '模型只输出了思考（' + reasoningChars + ' 字），正文为空。'
-            + '这不是配额问题——它想了 ' + reasoningChars + ' 字还没开始回答。'
             + '换一个不做长思考的模型试试。'
-          : '模型没有输出任何内容',
+          : '模型没有输出任何内容')
+          // 把实际用的参数写进错误里，排查时不用猜
+          + '（实际调用：' + provider + '/' + model
+          + '，effort=' + (effort === undefined ? '未传' : effort)
+          + '，maxTokens=' + (options.maxTokens || 4000) + '）',
         text: '',
         reasoningChars,
         provider,
         model,
+        _effortDebug,
       }
     }
-    return { ok: true, text, error: null, reasoningChars, provider, model }
+    return { ok: true, text, error: null, reasoningChars, provider, model, _effortDebug }
   } catch (error) {
     return {
       ok: false,
@@ -6846,6 +6851,118 @@ export function apply(ctx) {
    * 跑完实验就删。
    */
   /** 临时：纯文字 prompt，看模型原始输出 */
+  /**
+   * 自检（2026-11-29）：一次跑完，返回全部诊断数据。
+   *
+   * 为什么要它：排查「语义正文为空」时，我改一点、重启、看一步，
+   * 已经十几次了。这个路由一次把所有可疑点都测出来。
+   */
+  register('/xiyoungtools/_selfcheck', async (req, res) => {
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' })
+    try {
+      const body = await readBody(req)
+      const prompt = String(body.prompt || '逐句标出语言特征，格式：序号|特征。\n\n1. 你是不知道啊现在在深圳。\n2. 一块钱就没了。')
+      const maxTokens = Number(body.maxTokens) || 4000
+
+      if (!dshLlmAvailable()) {
+        return sendJson(res, 200, { ok: false, error: '没有 DSH 模型服务' })
+      }
+
+      // ---- 1. 配置实际值 ----
+      const providerFromCfg = String(cfg('model', 'dshProvider', '') || '')
+      const modelFromCfg = String(cfg('model', 'dshModel', '') || '')
+      const textModelFromCfg = String(cfg('model', 'dshTextModel', '') || '')
+
+      // ---- 2. resolveReasoningEffort 算出来什么 ----
+      let resolvedEffort
+      let resolveError = null
+      try {
+        resolvedEffort = await resolveReasoningEffort(providerFromCfg, modelFromCfg)
+      } catch (e) {
+        resolveError = String(e && e.message ? e.message : e)
+      }
+
+      // ---- 3. 跑两次：一次用 resolve 的值，一次硬编码 medium ----
+      const runs = []
+
+      async function oneRun(label, effort) {
+        const chunks = []
+        let blockEndText = ''
+        let reasoningText = ''
+        const kinds = {}
+        let err = ''
+        const started = Date.now()
+        let finishReason = null
+        try {
+          const stream = _dshLlm.stream({
+            provider: providerFromCfg,
+            model: modelFromCfg,
+            messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+            maxTokens,
+            temperature: 0.1,
+            reasoningEffort: effort,
+          })
+          for await (const chunk of stream) {
+            if (!chunk) continue
+            kinds[chunk.type] = (kinds[chunk.type] || 0) + 1
+            if (chunk.type === 'reasoning-delta' && chunk.text) {
+              reasoningText += String(chunk.text)
+            }
+            if (chunk.type === 'text-delta' && chunk.text) {
+              chunks.push(String(chunk.text))
+            }
+            if (chunk.type === 'block-end' && chunk.block
+                && chunk.block.type === 'text' && chunk.block.text) {
+              blockEndText = String(chunk.block.text)
+            }
+            if (chunk.type === 'finish') {
+              finishReason = chunk.reason && chunk.reason.kind
+              if (chunk.reason && chunk.reason.kind === 'error') {
+                err = String((chunk.reason.failure && chunk.reason.failure.message) || 'error')
+              }
+            }
+          }
+        } catch (e) {
+          err = String(e && e.message ? e.message : e)
+        }
+        const text = chunks.length ? chunks.join('') : blockEndText
+        return {
+          label,
+          effortParam: effort === undefined ? '(未传)' : effort,
+          ms: Date.now() - started,
+          kinds,
+          finishReason,
+          reasoningChars: reasoningText.length,
+          reasoningHead: reasoningText.slice(0, 200),
+          reasoningTail: reasoningText.length > 200 ? reasoningText.slice(-120) : '',
+          textChars: text.length,
+          textHead: text.slice(0, 300),
+          error: err || null,
+        }
+      }
+
+      runs.push(await oneRun('用 resolve 算出的值', resolvedEffort))
+      runs.push(await oneRun('硬编码 medium', 'medium'))
+      runs.push(await oneRun('不传 effort', undefined))
+
+      return sendJson(res, 200, {
+        ok: true,
+        config: {
+          provider: providerFromCfg,
+          model: modelFromCfg,
+          dshTextModel: textModelFromCfg || '(空)',
+        },
+        resolvedEffort: resolvedEffort === undefined ? '(未传)' : resolvedEffort,
+        resolveError,
+        promptChars: prompt.length,
+        maxTokens,
+        runs,
+      })
+    } catch (error) {
+      return sendJson(res, 500, { ok: false, error: String(error && error.message ? error.message : error) })
+    }
+  })
+
   register('/xiyoungtools/_exp-text', async (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' })
     try {
