@@ -3348,23 +3348,26 @@ window.__ModuleLoader__.load({
             h('div', { style: { fontFamily: C.mono, fontSize: 11, lineHeight: 1.9, color: C.faint } },
               'toolbox_analyze   一站式：视频+音频',
               h('br'),
-              'video_summary     B 站逐帧观看',
-              h('br'),
               'media_clip        片段截取',
               h('br'),
-              'prosody_analyze   韵律+转写',
+              'prosody_analyze   韵律+转写+语义',
               h('br'),
-              'prosody_label     声音笔记',
+              'speaker_compare   声纹比对',
               h('br'),
-              'prosody_batch     批量导入',
-              h('br'),
-              'speaker_cluster / speaker_diarize   说话人',
-              h('br'),
-              'toolbox_benchmark 特征评测',
+              'speaker_diarize   说话人分离（不可靠）',
               h('br'),
               'toolbox_job       统一查任务',
               h('br'),
-              'toolbox_cache_clean  清理缓存'
+              'toolbox_cache_clean  清理缓存',
+              h('br'),
+              'toolbox_doctor    环境体检'
+              // 2026-11-29 semantic-first：砍掉 5 个工具
+              //   video_summary      → 合并进 toolbox_analyze
+              //   prosody_label      → 为训练情绪模型而建
+              //   prosody_batch      → 同上
+              //   speaker_cluster    → 53-75 簇过分割
+              //   toolbox_benchmark  → 评测对象已废
+
             )
           ),
 

@@ -7041,44 +7041,6 @@ export function apply(ctx) {
     }
   })
 
-  register('/xiyoungtools/video-watch', async (req, res) => {
-    if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' })
-    if (!originOK(req)) return sendJson(res, 403, { error: 'origin not allowed' })
-    if (!contentTypeOK(req)) return sendJson(res, 415, { error: 'content-type must be application/json' })
-    try {
-      const body = await readBody(req)
-      const input = normalizeInput(body.url)
-      if (!input) return sendJson(res, 400, { error: '请输入 B 站视频链接或 BV 号' })
-      if (!isAllowedHost(input)) return sendJson(res, 400, { error: '目前只支持 bilibili.com / b23.tv 的链接' })
-      const running = activeJob()
-      if (running) return sendJson(res, 409, { error: '已有任务在跑，请等它结束', jobId: running.id })
-      // 时间段先做一次浅校验，避免明显错误的任务白跑一趟下载
-      const start = body.start !== undefined && String(body.start).trim() !== '' ? String(body.start).trim() : null
-      const end = body.end !== undefined && String(body.end).trim() !== '' ? String(body.end).trim() : null
-      if (start && end) {
-        const s = timeToSeconds(start)
-        const e = timeToSeconds(end)
-        if (s !== null && e !== null && e <= s) {
-          return sendJson(res, 400, { error: '结束时间必须晚于起始时间', code: 'bad_range' })
-        }
-      }
-      const job = startJob(input, {
-        model: body.model,
-        summary: body.summary,
-        interval: body.interval,
-        maxSheets: body.maxSheets,
-        height: body.height,
-        start: start || undefined,
-        end: end || undefined,
-        duration: body.duration
-      })
-      sendJson(res, 200, { jobId: job.id })
-    } catch (error) {
-      const status = error instanceof BadRequestError ? 400 : 500
-      sendJson(res, status, { error: String(error && error.message ? error.message : error) })
-    }
-  })
-
   register('/xiyoungtools/cancel', async (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' })
     if (!originOK(req)) return sendJson(res, 403, { error: 'origin not allowed' })
@@ -7662,153 +7624,6 @@ export function apply(ctx) {
   })
 
 
-  register('/xiyoungtools/batch', async (req, res) => {
-    if (req.method === 'POST') {
-      if (!originOK(req)) return sendJson(res, 403, { error: 'origin not allowed' })
-      if (!contentTypeOK(req)) return sendJson(res, 415, { error: 'content-type must be application/json' })
-      try {
-        const body = await readBody(req)
-        const dir = String(body.dir || '').trim().replace(/^"(.*)"$/, '$1').trim()
-        if (!dir) return sendJson(res, 400, { error: '请填写文件夹路径' })
-        if (!existsSync(dir)) return sendJson(res, 400, { error: '找不到文件夹：' + dir })
-        const running = activeBatch()
-        if (running) return sendJson(res, 409, { error: '已有批量任务在跑', batchId: running.id })
-        const job = startBatch(dir, {
-          labelFrom: ['auto', 'directory', 'filename', 'csv'].includes(body.labelFrom) ? body.labelFrom : 'auto',
-          csv: body.csv ? String(body.csv) : null,
-          dataset: body.dataset ? String(body.dataset) : 'tone'
-        })
-        return sendJson(res, 200, { batchId: job.id })
-      } catch (error) {
-        const status = error instanceof BadRequestError ? 400 : 500
-        return sendJson(res, status, { error: String(error && error.message ? error.message : error) })
-      }
-    }
-    if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' })
-    const url = new URL(req.url || '/', 'http://localhost')
-    const job = batches.get(url.searchParams.get('id') || '')
-    if (!job) return sendJson(res, 404, { error: 'batch not found' })
-    sendJson(res, 200, publicBatch(job))
-  })
-
-  register('/xiyoungtools/batches', async (req, res) => {
-    if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' })
-    const list = [...batches.values()].map(publicBatch).sort((a, b) => b.createdAt - a.createdAt)
-    sendJson(res, 200, { batches: list })
-  })
-
-  register('/xiyoungtools/batch-result', async (req, res) => {
-    if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' })
-    const url = new URL(req.url || '/', 'http://localhost')
-    const job = batches.get(url.searchParams.get('id') || '')
-    if (!job) return sendJson(res, 404, { error: 'batch not found' })
-    const payload = readBatchPayload(job)
-    if (!payload) return sendJson(res, 404, { error: '还没有结果' })
-    sendJson(res, 200, payload)
-  })
-
-  register('/xiyoungtools/batch-import', async (req, res) => {
-    if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' })
-    if (!originOK(req)) return sendJson(res, 403, { error: 'origin not allowed' })
-    if (!contentTypeOK(req)) return sendJson(res, 415, { error: 'content-type must be application/json' })
-    try {
-      const body = await readBody(req)
-      const job = batches.get(body.id || '')
-      if (!job) return sendJson(res, 404, { error: 'batch not found' })
-      if (job.status !== 'done') return sendJson(res, 400, { error: '任务还没完成' })
-      const payload = readBatchPayload(job)
-      if (!payload) return sendJson(res, 400, { error: '没有结果可导入' })
-      const result = importBatchLabels(job, payload, body.dataset ? String(body.dataset) : undefined)
-      sendJson(res, 200, { ok: true, ...result })
-    } catch (error) {
-      const status = error instanceof BadRequestError ? 400 : 500
-      sendJson(res, status, { error: String(error && error.message ? error.message : error) })
-    }
-  })
-
-  register('/xiyoungtools/batch-cancel', async (req, res) => {
-    if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' })
-    if (!originOK(req)) return sendJson(res, 403, { error: 'origin not allowed' })
-    if (!contentTypeOK(req)) return sendJson(res, 415, { error: 'content-type must be application/json' })
-    try {
-      const body = await readBody(req)
-      const job = batches.get(body.id || '')
-      if (!job) return sendJson(res, 404, { error: 'batch not found' })
-      if (job.status !== 'running' && job.status !== 'queued') return sendJson(res, 400, { error: '已经结束' })
-      job.error = '已取消'
-      try {
-        if (job.child && typeof job.child.kill === 'function') job.child.kill()
-      } catch {
-        /* best effort */
-      }
-      finishBatch(job)
-      sendJson(res, 200, { ok: true })
-    } catch (error) {
-      const status = error instanceof BadRequestError ? 400 : 500
-      sendJson(res, status, { error: String(error && error.message ? error.message : error) })
-    }
-  })
-
-  register('/xiyoungtools/batch-report', async (req, res) => {
-    if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' })
-    const url = new URL(req.url || '/', 'http://localhost')
-    const job = batches.get(url.searchParams.get('id') || '')
-    if (!job) return sendJson(res, 404, { error: 'batch not found' })
-    const file = path.join(job.outDir, 'batch.md')
-    if (!existsSync(file)) return sendJson(res, 404, { error: 'report not ready' })
-    try {
-      const text = readFileSync(file, 'utf8')
-      res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'cache-control': 'no-store' })
-      res.end(text)
-    } catch (error) {
-      const status = error instanceof BadRequestError ? 400 : 500
-      sendJson(res, status, { error: String(error && error.message ? error.message : error) })
-    }
-  })
-
-
-  register('/xiyoungtools/cluster', async (req, res) => {
-    if (req.method === 'POST') {
-      if (!originOK(req)) return sendJson(res, 403, { error: 'origin not allowed' })
-      if (!contentTypeOK(req)) return sendJson(res, 415, { error: 'content-type must be application/json' })
-      try {
-        const body = await readBody(req)
-        const dir = String(body.dir || '').trim().replace(/^"(.*)"$/, '$1').trim()
-        if (!dir) return sendJson(res, 400, { error: '请填写文件夹路径' })
-        if (!existsSync(dir)) return sendJson(res, 400, { error: '找不到文件夹：' + dir })
-        const running = activeCluster()
-        if (running) return sendJson(res, 409, { error: '已有聚类在跑', clusterId: running.id })
-        const job = startCluster(dir, { seed: body.seed, merge: body.merge })
-        return sendJson(res, 200, { clusterId: job.id })
-      } catch (error) {
-        const status = error instanceof BadRequestError ? 400 : 500
-        return sendJson(res, status, { error: String(error && error.message ? error.message : error) })
-      }
-    }
-    if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' })
-    const url = new URL(req.url || '/', 'http://localhost')
-    const job = clusterJobs.get(url.searchParams.get('id') || '')
-    if (!job) return sendJson(res, 404, { error: 'cluster not found' })
-    sendJson(res, 200, publicCluster(job))
-  })
-
-  register('/xiyoungtools/clusters', async (req, res) => {
-    if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' })
-    const list = [...clusterJobs.values()].map(publicCluster).sort((a, b) => b.createdAt - a.createdAt)
-    sendJson(res, 200, { clusters: list })
-  })
-
-  register('/xiyoungtools/cluster-result', async (req, res) => {
-    if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' })
-    const url = new URL(req.url || '/', 'http://localhost')
-    const job = clusterJobs.get(url.searchParams.get('id') || '')
-    if (!job) return sendJson(res, 404, { error: 'cluster not found' })
-    const payload = readClusterPayload(job)
-    if (!payload) return sendJson(res, 404, { error: '还没有结果' })
-    sendJson(res, 200, payload)
-  })
-
-
   register('/xiyoungtools/diarize', async (req, res) => {
     if (req.method === 'POST') {
       if (!originOK(req)) return sendJson(res, 403, { error: 'origin not allowed' })
@@ -7910,41 +7725,6 @@ export function apply(ctx) {
     sendJson(res, 200, { analyzes: list })
   })
 
-  register('/xiyoungtools/bench', async (req, res) => {
-    if (req.method === 'POST') {
-      if (!originOK(req)) return sendJson(res, 403, { error: 'origin not allowed' })
-      if (!contentTypeOK(req)) return sendJson(res, 415, { error: 'content-type must be application/json' })
-      try {
-        const body = await readBody(req)
-        const dir = String(body.dir || '').trim().replace(/^"(.*)"$/, '$1').trim()
-        if (!dir) return sendJson(res, 400, { error: '请填写文件夹路径' })
-        if (!existsSync(dir)) return sendJson(res, 400, { error: '找不到文件夹：' + dir })
-        const running = activeBench()
-        if (running) return sendJson(res, 409, { error: '已有评测在跑', benchId: running.id })
-        const job = startBench(dir, { feature: body.feature, limitPerLabel: body.limitPerLabel })
-        return sendJson(res, 200, { benchId: job.id })
-      } catch (error) {
-        const status = error instanceof BadRequestError ? 400 : 500
-        return sendJson(res, status, { error: String(error && error.message ? error.message : error) })
-      }
-    }
-    if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' })
-    const url = new URL(req.url || '/', 'http://localhost')
-    const job = benchJobs.get(url.searchParams.get('id') || '')
-    if (!job) return sendJson(res, 404, { error: 'bench not found' })
-    sendJson(res, 200, publicBench(job))
-  })
-
-  register('/xiyoungtools/bench-result', async (req, res) => {
-    if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' })
-    const url = new URL(req.url || '/', 'http://localhost')
-    const job = benchJobs.get(url.searchParams.get('id') || '')
-    if (!job) return sendJson(res, 404, { error: 'bench not found' })
-    const payload = readBenchPayload(job)
-    if (!payload) return sendJson(res, 404, { error: '还没有结果' })
-    sendJson(res, 200, payload)
-  })
-
   let toolRegistry = ctx.tools
   if (!toolRegistry && typeof ctx.get === 'function') {
     try {
@@ -7956,15 +7736,19 @@ export function apply(ctx) {
   if (toolRegistry && typeof toolRegistry.register === 'function') {
     // 精简后的工具表：8 个入口，不再有 7 个重复的 _status。
     // 查任务统一用 toolbox_job({ id })，它按 id 自动判断类型。
+    // 2026-11-29 semantic-first：砍掉 5 个工具。
+    //
+    // 砍的依据（都有实测）：
+    //   videoSummaryTool   → 合并进 toolbox_analyze（后者已能吃 BV 号）
+    //   prosodyLabelTool   → 为训练情绪模型而建，方向已废（34.3%）
+    //   prosodyBatchTool   → 同上
+    //   speakerClusterTool → 10 人混情绪聚成 53-75 簇，分离度 0.017
+    //   benchTool          → 它评测的是「声学→情绪」判别力，而那个已证伪
     for (const definition of [
-      videoSummaryTool,
       mediaClipTool,
-      prosodyAnalyzeTool, prosodyLabelTool,
-      prosodyBatchTool,
+      prosodyAnalyzeTool,
       speakerCompareTool,
-      speakerClusterTool,
       speakerDiarizeTool,
-      benchTool,
       analyzeTool, toolboxJobTool,
       cacheCleanTool,
       toolboxDoctorTool
