@@ -4309,7 +4309,17 @@ const prosodyAnalyzeTool = {
         segmentsByKind: { type: 'array' },
         segmentSummary: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         relative: { oneOf: [{ type: 'object' }, { type: 'null' }] },
-        speaker: { oneOf: [{ type: 'array' }, { type: 'null' }] },
+        // 2026-11-29 修：实际返回三种形态，原来只声明了 array|null。
+        //   null                     没有 speaker
+        //   {dim, norm, ...}         默认的摘要对象  ← 这个之前被漏掉，直接报错
+        //   [0.12, -0.34, ...]       rawSpeaker: true 时的原始向量
+        speaker: {
+          oneOf: [
+            { type: 'array' },
+            { type: 'object', additionalProperties: true },
+            { type: 'null' },
+          ],
+        },
         speakerError: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         speakerCompare: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         refHz: { oneOf: [{ type: 'number' }, { type: 'null' }] },
@@ -4465,6 +4475,36 @@ const prosodyAnalyzeTool = {
       }
 
       lines.push('输出：' + value.outDir)
+        // 语义分析（2026-11-29）。
+        //
+        // 之前数据在 value.semantic 里，但 render 只读 value.summary，
+        // 所以「跑成功了也看不见」——这是「算了但没渲染」的第三次
+        // （前两次：entries 没进 render、dshModels 前端没读）。
+        if (value.semantic) {
+          const sem = value.semantic
+          lines.push('')
+          if (sem.ok && Array.isArray(sem.sentences) && sem.sentences.length) {
+            lines.push('【每句说了什么】')
+            for (const s2 of sem.sentences.slice(0, 12)) {
+              const t0 = (s2.start || 0).toFixed(1)
+              const t1 = (s2.end || 0).toFixed(1)
+              lines.push('  ' + t0 + '-' + t1 + 's  ' + String(s2.text || '').slice(0, 40))
+              if (Array.isArray(s2.facts) && s2.facts.length) {
+                lines.push('       ' + s2.facts.join('；'))
+              }
+            }
+            if (sem.note) {
+              lines.push('')
+              lines.push('  ' + sem.note)
+            }
+          } else if (sem.error) {
+            lines.push('⚠️ 语义分析没跑成：' + sem.error)
+          }
+        }
+        if (value.semanticWarning) {
+          lines.push('⚠️ ' + value.semanticWarning)
+        }
+
       return [{ type: 'text', text: lines.join('\n') }]
     }
   },
@@ -4525,6 +4565,24 @@ const prosodyAnalyzeTool = {
           maxSentences: args && args.semanticMaxSentences,
         })
         result.semantic = sem
+        // 2026-11-29：把语义结果写进 prosody.json。
+        //
+        // 为什么必须写：semantic 原本只存在内存里，回执能看到但文件里没有。
+        // 结果就是「facts 全空」时我没法判断是模型没按格式输出、还是解析失败
+        // ——因为看不到模型的原话。
+        //
+        // 写进去之后，排查就有据可查。
+        try {
+          const semPath = path.join(result.outDir || '', 'prosody.json')
+          if (existsSync(semPath)) {
+            const j = JSON.parse(readFileSync(semPath, 'utf8'))
+            j.semantic = sem
+            writeFileSync(semPath, JSON.stringify(j, null, 1), 'utf8')
+          }
+        } catch (e) {
+          result.semanticSaveWarning = '语义结果没写进 prosody.json：'
+            + String(e && e.message ? e.message : e)
+        }
         if (!sem.ok) {
           result.semanticWarning = '语义分析没跑成：' + sem.error
         }
