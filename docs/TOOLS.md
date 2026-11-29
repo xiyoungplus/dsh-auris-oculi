@@ -1,30 +1,29 @@
 # 工具手册
 
-12 个会话工具，任何 DSH 会话都能直接调用。
+**8 个会话工具**，任何 DSH 会话都能直接调用。
 
 时间类工具（除了 `speaker_compare`）都是「等结果」模式：超时没跑完会返回一个 id，
 之后用 `toolbox_job({ id })` 查——它按 id 自动判断类型，不需要记该用哪个 status 工具。
 
-> 想先知道「该用哪个」，看 [README](../README.md#十二个工具) 的总表。
-
-12 个工具，装好后任何会话都能直接调用。
+> 想先知道「该用哪个」，看 [README](../README.md#八个工具) 的总表。
 
 ### 选哪一个
 
 | 你想做的事 | 用这个 |
 |---|---|
-| 一条视频/音频，画面和声音一起看 | `toolbox_analyze` |
-| 只看 B 站视频讲了什么 | `video_summary` |
+| 一条视频/音频，画面和声音一起看（直接吃 B 站链接） | `toolbox_analyze` |
 | 从视频/音频截一段下来 | `media_clip` |
-| 一段音频的客观数字（音高、微颤、振幅、语速） | `prosody_analyze` |
-| 记一句对声音的观察 | `prosody_label` |
-| 整个文件夹批量分析 | `prosody_batch` |
+| 一段音频的客观数字（音高、微颤、振幅、语速）+ 语言特征 + 转写 | `prosody_analyze` |
 | 两条音频像不像同一个人 | `speaker_compare` |
-| 一批音频里大概有几个人 | `speaker_cluster` |
 | 一条录音里谁在第几秒说话 | `speaker_diarize` |
-| 这批标注值不值得用（特征能不能分开） | `toolbox_benchmark` |
 | 查前面某个任务跑到哪了 | `toolbox_job` |
 | 清理中间产物腾空间 | `toolbox_cache_clean` |
+| 环境体检：依赖、可用性、磁盘占用 | `toolbox_doctor` |
+
+**曾经有过、现在没有的**：`video_summary`（已并入 `toolbox_analyze`）、
+`prosody_label` / `prosody_batch`（为训练情绪模型而建，方向已废）、
+`speaker_cluster`（实测分组过粗）、`toolbox_benchmark`（评测对象已废）。
+详见 [CHANGELOG](../CHANGELOG.md)。
 
 ---
 
@@ -33,17 +32,13 @@
 | 工具 | 必填 | 调用方式 | 耗时 |
 |---|---|---|---|
 | `toolbox_analyze` | `source` | 等结果 | 分钟级 |
-| `video_summary` | `url` | 等结果或给 `jobId` | 分钟级 |
 | `media_clip` | `source` `start` | 等结果 | 秒级 |
 | `prosody_analyze` | `source` | 等结果 | 秒到分钟 |
-| `prosody_label` | 无 | 立即返回 | 瞬时 |
-| `prosody_batch` | `dir` | 等结果 | 分钟级 |
 | `speaker_compare` | `a` `b` | **同步返回** | 几秒 |
-| `speaker_cluster` | `dir` | 等结果 | 分钟级 |
 | `speaker_diarize` | `source` | 等结果 | 分钟级 |
-| `toolbox_benchmark` | `dir` | 等结果 | 分钟级 |
 | `toolbox_job` | `id` | 立即返回 | 瞬时 |
 | `toolbox_cache_clean` | 无 | 立即返回 | 秒级 |
+| `toolbox_doctor` | 无 | 立即返回 | 秒级 |
 
 超时没跑完会返回一个 id，之后用 `toolbox_job({ id })` 查——它按 id 自动判断类型，
 不需要记「该用哪个 status 工具」。
@@ -59,35 +54,10 @@ toolbox_analyze({ source: "a.wav", start: 30, duration: 60 })
 ```
 
 视频走「抽帧拼图 + 视觉模型」，音频走「韵律 + 转写」，两条流水线并行。
-`only` 可以只要其中一路。
+`only` 可以只要其中一路。**B 站链接直接吃，不需要先单独下载。**
 
 **画面质量取决于 `video.*` 配置**（分辨率、拼图宽、每格帧数）。想看清屏幕上的字，
 把 `video.sheetWidth` 和 `frameWidth` 调大——代价是慢。
-
----
-
-### video_summary · B 站视频逐帧观看
-
-```ts
-video_summary({ url: "BV1xx411c7mD" })
-video_summary({ url: "BV1xx411c7mD", interval: 0.5, maxSheets: 100 })
-```
-
-下载最高可用清晰度 → 按间隔抽帧 → 拼成带时间戳的图 → 逐张交给视觉模型。
-
-**密度怎么控**：
-
-| 参数 | 作用 |
-|---|---|
-| `interval` | 每隔几秒抽一帧。给了就严格按它走，不再受 1 秒下限限制 |
-| `density` | `budget`（在 maxSheets 预算内铺满）/ `max`（按 minInterval 抽到最密） |
-| `maxSheets` | 最多拼几张图。本机不怕慢可以给到 100 以上 |
-| `framesPerSheet` | 每张拼图放几帧（1~12） |
-
-想细看就给 `interval: 0.5` + `maxSheets: 100`，代价是时间长。
-
-**B站清晰度限制**：1080P60 需要会员。程序会按像素降序选实际可用的最高格式，
-选不到 1080 就是选不到，不会假装。
 
 ---
 
@@ -102,11 +72,12 @@ media_clip({ source: "audio.mp3", start: 83.5, end: 120 })
 
 ---
 
-### prosody_analyze · 音频的客观数字
+### prosody_analyze · 音频的客观数字 + 语言特征
 
 ```ts
 prosody_analyze({ source: "a.wav" })
 prosody_analyze({ source: "BV1xx411c7mD", start: 60, duration: 120 })
+prosody_analyze({ source: "a.wav", semantic: true })   // 加语言特征
 ```
 
 **返回 27 个数字**，分四组：
@@ -120,42 +91,30 @@ prosody_analyze({ source: "BV1xx411c7mD", start: 60, duration: 120 })
 
 语速需要转写，没有转写时这四项缺省（不猜）。
 
-**同时会做**：转写（SenseVoice）、变化点检测、内容类型判断、说话人嵌入。
-
-**别拿它判断情绪**。27 个数字够用来**描述**声音，不够用来**判断**情绪——
-真实说话 7 类情绪分类只有 34.3%（随机 14.3%）。详见 `docs/emotion-findings.md`。
+**同时会做**：转写（SenseVoice）、变化点检测、内容类型判断（含非言语）、说话人嵌入。
 
 ---
 
-### prosody_label · 声音笔记
+#### 语义语言特征（`semantic: true`）
 
-```ts
-prosody_label({ note: "7.76 秒里断了 9 次，平均 0.86 秒一次", label: "哭腔" })
-prosody_label({ action: "list", dataset: "caisa", limit: 20 })
+用文字模型给每句标**可核对的语言特征**，**每条都带原文依据**，情绪留给读者判断。
+
+```
+【每句说了什么】
+  0.0-7.8s [人声] 你是不知道啊现在在深圳，对普通人来说的话，这里十几块，那里要十几块。
+       语气词（"啊"）；状语后置（"现在在深圳"）
+  7.5-15.2s [人声] 一块真的一个月就那几千块钱的工资，很快就没了。所以。
+       口误/赘余起头（"一块"疑为"一个月"）；强调词（"真的"）
 ```
 
-记一条对声音的观察，可选短标签。`action: "list"` 时列出已有的，
-支持 `dataset` / `label` 筛选，返回 `total`（池子总数）/ `tally`（各标签条数）/
-`datasets`（各数据集条数）/ `file`（文件路径）。
+- **带原文依据**：每条特征都引用原句片段，可核对、防幻觉
+- **不判断情绪**：给的是「说了什么 + 语言特征」，「这句话是催还是试探」交给人
+- **时间轴对齐**：每句标出所在时段的声音类型（`[人声]` / `[背景]` / `[音乐]`），
+  读者能同时看到「这句说了什么」和「这段是不是人声」
+- **整段不是纯说话时加 ⚠**：音乐/唱歌/非言语会明确说明，避免把笑声当「说的话」
 
-**这个功能不是攒情绪训练样本**——那条路已证伪。它记的是可验证的观察：
-「断几次」「自相关多少 Hz」「响度标准差多大」。
-
----
-
-### prosody_batch · 批量导入
-
-```ts
-prosody_batch({ dir: "D:/samples" })
-prosody_batch({ dir: "D:/casia", dataset: "caisa", labelFrom: "directory" })
-```
-
-认三种标签来源：`<dir>/催/001.wav`（目录名）、`<dir>/催-001.wav`（文件名前缀）、
-`<dir>/labels.csv`（两列）。
-
-完成后默认写进标注池（`prosody_label` 能查到），`features` 字段带上全部韵律数字。
-
-**会自动跳过三类**：疑似非人声、疑似音乐、疑似唱歌。它们会污染样本池。
+> **不判断情绪**：27 个数字够用来**描述**声音，不够用来**判断**情绪——
+> 真实说话 7 类情绪分类只有 34.3%（随机 14.3%）。详见 `docs/emotion-findings.md`。
 
 ---
 
@@ -202,24 +161,6 @@ resemblyzer 能到 0.5+。拿旧阈值看 CAM++ 会把同人判成不像。
 
 ---
 
-### speaker_cluster · 一批音频里有几个人
-
-```ts
-speaker_cluster({ dir: "D:/samples" })
-speaker_cluster({ dir: "D:/samples", seed: 0.85, merge: 0.78 })
-```
-
-两步聚类：先用高阈值（默认 0.82）做单链接把明显相同的连起来，
-再用质心合并（默认 0.75）。单链接一步到底的传递性太强——实测阈值 0.72 时 32 条全并成 1 组。
-
-**回答的是「哪几条像」，不是「这是谁」**。声音相近的人会被并到一起
-（实测 CASIA 里两个人之间相似度 0.717）。
-
-准确度受和 `speaker_diarize` 同样的限制：四人 80 条样本可能输出 9 个组，
-其中第 1 组含 72 条。
-
----
-
 ### speaker_diarize · 一段录音里谁在说
 
 ```ts
@@ -239,34 +180,11 @@ speaker_diarize({ source: "meeting.mp4" })
 | 字段 | 含义 |
 |---|---|
 | `minCohesion` | 最弱那簇的组内相似度 |
-| `contrast` | 同簇均值 − 跨簇均值（>0.1 才算真分开） |
-| `pairSpan` | 所有窗两两相似度的分布宽度（窄 = 分不开） |
+| `contrast` | 同簇均值 − 跨簇均值（>0.1 才算真分开）|
+| `pairSpan` | 所有窗两两相似度的分布宽度（窄 = 分不开）|
 | `caveats` | 不可信时逐条说原因 |
 
 **`speakerCount: 1` 可能是「只有一个人」，也可能是「我分不出来」。** 看 `caveats`。
-
----
-
-### toolbox_benchmark · 这批标注值不值得用
-
-```ts
-toolbox_benchmark({ dir: "D:/casia" })
-```
-
-给一个带标签的文件夹（子目录名 = 标签），跑三个任务：
-
-1. **分标签**（N 选 1）
-2. **判同标签**（2 选 1，看平衡准确率）
-3. **距离间隔**
-
-对比三档特征：韵律 6 维 / MFCC 13 维 / 说话人嵌入 256 维，每项都给随机基线。
-
-**这个工具的价值不是「提取数字」，是「判断数字能不能支撑结论」。**
-它回答「我这批录音够不够用」「这几个标签到底能不能分开」——别的工具都做不到。
-
-**看结果时注意**：判同标签必须看**平衡准确率**，总准确率会被类别不平衡骗到。
-
-样本不足会直接报错（比如「评测至少要 4 条音频」），不强行算。
 
 ---
 
@@ -277,7 +195,7 @@ toolbox_job({ id: "20261125-abc123" })
 toolbox_job({ list: true, kind: "prosody" })
 ```
 
-按 id 自动判断是视频分析、截取、韵律、批量、聚类、分离、评测还是一站式分析。
+按 id 自动判断是视频分析、截取、韵律、说话人分离还是一站式分析。
 不用记「该用哪个 status 工具」。
 
 ---
@@ -296,6 +214,17 @@ toolbox_cache_clean({ kind: "all", all: true, includeOutputs: true })
 `maxAgeDays` 给值时只动够老的任务，**即使 `all: true` 也一样**
 （之前 `all` 分支无视 `maxAgeDays` 直接整目录删，把「删 7 天前的」变成「全删」，已修）。
 
+---
+
+### toolbox_doctor · 环境体检
+
+```ts
+toolbox_doctor()
+```
+
+列出每个依赖是否可用、缺了影响什么、各部分磁盘占用，并给一句建议。
+
+页面底部的实时检测也是走它。缺什么、缺了影响哪些功能，一眼能看到。
 
 ---
 

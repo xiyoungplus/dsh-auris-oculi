@@ -1,6 +1,6 @@
 # 说话人模型放这里
 
-`speaker_compare` / `speaker_cluster` / `speaker_diarize` 三个工具需要说话人嵌入模型。
+`speaker_compare` / `speaker_diarize` 两个工具需要说话人嵌入模型。
 两个后端可选，**都不装也能跑**（会明确报错，不会静默出错）。
 
 ## 两个后端

@@ -1,20 +1,25 @@
 # Auris Oculi 感知工具箱 · 项目交接书
 
-> 交接日期：2026-11-26
-> 当前版本：**0.20.2**
+> 交接日期：2026-11-29
+> 当前版本：**0.26.0**（semantic-first 分支）
 > 上一位负责人：lead（AI agent）
-> 交接目的：文档整理、可靠性验证、准备上线
+> 交接目的：方向大改（语义优先），更新文档，准备合并
 
 ---
 
 ## 〇、先读这一段
 
-**这是一个「测量声音」的工具，不是「判断情绪」的工具。**
+**这是一个「测量声音 + 标注语言」的工具，不是「判断情绪」的工具。**
 
 核心的 27 个数字（基频、音域、微颤、频谱、包络、语速）都是可验证、可复现的。
+`prosody_analyze({ semantic: true })` 还会给每句标**带原文依据的语言特征**。
 但「这段是什么情绪」做不到——真实说话的 7 类情绪分类只有 34.3%，随机是 14.3%。
 
 这不是技术不够，是信噪比到头了。详见「四、已知的失败结论」。
+
+**当前方向（semantic-first，2026-11-29 定稿）**：语义为主（带原文依据的语言特征），
+声学降为佐证和客观测量。已砍掉 5 个为「训练情绪模型」而建的工具，
+工具数从 13 降到 8。详见 [CHANGELOG](../CHANGELOG.md) 的「未发布」条目。
 
 **接手前必须知道的三件事**：
 
@@ -71,10 +76,13 @@
 接手时先跑这四条，全绿再动代码：
 
 ```bash
-node scripts/test-host.mjs      # 64 条断言：路由/配置/清理/labels 保护/编码/多后端
-node scripts/smoke.mjs          # client.js 真渲染
-node scripts/audit-config.mjs   # 41 个配置项都有通路
-python scripts/regression_content_class.py   # nonverbal 分类未退化
+node scripts/test-host.mjs                      # 路由/配置/清理/labels 保护/编码/多后端
+node scripts/smoke.mjs                          # client.js 真渲染
+node scripts/audit-config.mjs                   # 47 个配置项都有通路
+python scripts/test_requirements.py             # 需求回归（语义/非言语/探测等）
+python scripts/regression_content_class.py      # nonverbal 分类未退化
+python scripts/test_oscillation.py              # 音高振荡 / 滑移
+node scripts/test-envcard.mjs                   # 安装卡片
 ```
 
 `test-host.mjs` 用临时目录 + `DSH_HOME` 隔离，**不碰真实数据**。
@@ -135,20 +143,20 @@ python scripts/regression_content_class.py   # nonverbal 分类未退化
 
 | 位置 | 作用 |
 |---|---|
-| `index.js` | **Host 半**：12 个工具 + 44 条路由 + 配置系统 + 任务调度（6545 行） |
-| `client.js` | **浏览器半**：手写，无构建步骤，无 JSX，用 `h()`（2873 行） |
-| `lib/prosody.py` | 韵律 + 频谱 + 包络 + 语速 + 转写 + 变化点 + 多后端嵌入（3083 行） |
+| `index.js` | **Host 半**：8 个工具 + 36 条路由 + 配置系统 + 任务调度（8217 行） |
+| `client.js` | **浏览器半**：手写，无构建步骤，无 JSX，用 `h()`（3418 行） |
+| `lib/prosody.py` | 韵律 + 频谱 + 包络 + 语速 + 转写 + 变化点 + 多后端嵌入 + 语义分析（3332 行） |
 | `lib/video_watch.py` | 视频抽帧 + 拼图 + 视觉模型 + 模型后端抽象（1281 行） |
 | `lib/speaker_diarize.py` | 单文件分离（含可信度判断） |
-| `lib/batch_import.py` | 批量导入 + 标签推断 |
-| `lib/benchmark.py` | 特征判别力评测 |
 | `lib/speaker_compare.py` | 两条音频比对（同步工具） |
-| `lib/speaker_cluster.py` | 批量聚类 |
 | `lib/list_models.py` | 扫描模型后端 |
+| ~~`lib/batch_import.py`~~ | **已弃用**（批量导入工具已砍）|
+| ~~`lib/benchmark.py`~~ | **已弃用**（评测工具已砍）|
+| ~~`lib/speaker_cluster.py`~~ | **已弃用**（聚类工具已砍）|
 | `cordis.patch.yml` | DSH 插件挂载声明 |
-| `scripts/test-host.mjs` | Host 半单测（64 条断言，隔离目录） |
+| `scripts/test-host.mjs` | Host 半单测（隔离目录，不碰真实数据） |
 | `scripts/smoke.mjs` | client.js 真渲染冒烟 |
-| `scripts/audit-config.mjs` | 41 个配置项 × 工具参数 × 环境变量交叉检查 |
+| `scripts/audit-config.mjs` | 47 个配置项 × 工具参数 × 环境变量交叉检查 |
 | `scripts/regression_content_class.py` | nonverbal 分类回归（需 testdata/） |
 | `scripts/check_after_restart.py` | 重启后自检（编码修复是否生效） |
 
@@ -204,55 +212,60 @@ sys.path.insert(0, HERE)   # import prosody
 
 ---
 
-## 三、当前交付状态（0.20.2）
+## 三、当前交付状态（0.26.0，semantic-first 分支）
 
-### 工具（12 个）
+### 工具（8 个，semantic-first 后）
 
 | 工具 | 作用 | 可靠性 |
 |---|---|---|
-| `toolbox_analyze` | **一站式**：视频/音频，画面+声音同时 | 好 |
-| `video_summary` | B 站视频逐帧观看 | 好（OCR 有错字） |
+| `toolbox_analyze` | **一站式**：视频/音频，画面+声音同时（直接吃 B 站链接）| 好 |
 | `media_clip` | 片段截取 | 好 |
-| `prosody_analyze` | 27 个客观数字 + 转写 + 变化点 + 说话人 | 好（数字） |
-| `prosody_label` | 声音笔记 | 好 |
-| `prosody_batch` | 批量导入 | 好 |
+| `prosody_analyze` | 27 个客观数字 + 转写 + 变化点 + 语义语言特征 + 非言语 | 好（数字） |
 | `speaker_compare` | 两条音频像不像同一个人 | **好**（4 秒以上） |
-| `speaker_cluster` | 说话人聚类 | ⚠️ 粗分组 |
 | `speaker_diarize` | 说话人分离 | ⚠️ 不可靠，必看 caveats |
-| `toolbox_benchmark` | 特征判别力评测 | 好 |
 | `toolbox_job` | **统一查任务** | 好 |
 | `toolbox_cache_clean` | 缓存清理 | 好 |
+| `toolbox_doctor` | 环境体检 | 好 |
+
+**已砍（13 → 8）**：`video_summary`（并入一站式）、`prosody_label`、
+`prosody_batch`（为训练情绪模型而建）、`speaker_cluster`（分组过粗）、
+`toolbox_benchmark`（评测对象已废）。详见 [CHANGELOG](../CHANGELOG.md)。
 
 `_status` 工具已全部合并进 `toolbox_job({ id })`，按 id 自动判断类型。
 
-### 路由（44 条，都在 `/xiyoungtools/` 下）
+### 路由（36 条，都在 `/xiyoungtools/` 下）
 
 配置类：`models` `config` `health`
-视频：`video-watch` `cancel` `job` `jobs` `report` `sheet` `file`
+视频：`analyze` `analyze-result` `analyzes` `video-watch` `cancel` `job` `jobs` `report` `sheet` `file`
 截取：`clip` `clips` `clip-cancel` `clip-file` `clip-preview`
-韵律：`prosody` `prosodies` `prosody-curves` `prosody-cancel` `labels` `label-delete` `prosody-audio`
+韵律：`prosody` `prosodies` `prosody-curves` `prosody-cancel` `prosody-audio` `model-probe` `model-probe/cancel`
 缓存：`cache` `cache-clean`
-批量：`batch` `batches` `batch-result` `batch-import` `batch-cancel` `batch-report`
-聚类：`cluster` `clusters` `cluster-result`
 分离：`diarize` `diarizes` `diarize-result`
-一站式：`analyze` `analyze-result` `analyzes`
-评测：`bench` `bench-result`
-笔记：`label-from-prosody` `label-find-similar` `speaker-compare`
+声纹：`speaker-compare`
+
+**已删**：批量（`batch*`）、聚类（`cluster*`）、评测（`bench*`）、
+笔记类（`labels` / `label-*`）——对应已砍的工具。
+
+> ⚠️ `client.js` 里仍残留对已删路由的调用（`/xiyoungtools/batch`、
+> `/xiyoungtools/cluster` 等），这些是死引用，界面上不再暴露入口。
+> 清理时注意不要误删仍在用的路由。
 
 ### 界面（3 个主 tab + 5 个音频子标签）
 
 ```text
 分析         ← 统一入口：B 站链接 / 本地文件，自动分流
-截取与韵律    ← 子标签：截取 | 韵律与转写 | 声纹 | 批量分析 | 笔记
+截取与韵律    ← 子标签：截取 | 韵律与转写 | 声纹
 配置         ← 预设 + 逐项调整 + 缓存清理
 ```
+
+（「批量分析」「笔记」子标签随工具一起砍掉了）
 
 ### 配置系统
 
 三层优先级：`工具参数 > 环境变量 > config.json > 预设 > 内置默认`
 
 7 个分组：`model` `video` `audio` `speaker` `changes` `limits` `ui`
-**41 个配置项**，每个都有明确通路（`scripts/audit-config.mjs` 会检查）
+**47 个配置项**，每个都有明确通路（`scripts/audit-config.mjs` 会检查）
 4 个预设：`low` `balanced` `high` `cpu`
 
 ### 说话人嵌入后端（0.20.0 新增）
@@ -271,10 +284,14 @@ sys.path.insert(0, HERE)   # import prosody
 
 | provider | 协议 | 适用 |
 |---|---|---|
+| **`dsh`** | DSH 自带模型服务 | 用 DSH 已有模型，立即能用，消耗账号 token |
 | `ollama` | `/api/generate` | 本机或远程 Ollama |
 | `openai` | `/v1/chat/completions` | LM Studio / vLLM / OneAPI / 云端 |
 
-模型列表自动扫描，能识别"是否支持视觉"。
+模型列表自动扫描，能识别「是否支持视觉」。**但 `canSeeImage` 只是声明，不是事实**——
+实测 22 个标 true 的模型里只有 10 个真能识图（详见 CHANGELOG 0.26.0）。
+
+DSH 模型分角色：`dshTextModel`（语义）/ `dshVisionModel`（画面），留空走 `dshModel`。
 
 ---
 
@@ -412,7 +429,7 @@ sys.path.insert(0, HERE)   # import prosody
 | 保留什么 | 现在还是 | 为什么不能改 |
 |---|---|---|
 | 数据目录 | `~/.dsh/xiyoungtools/` | 里面有 **1212 条不可再生标注**。改了路径，用户的 `labels.json` 就找不到了 |
-| 路由前缀 | `/xiyoungtools/*` | `client.js` 有 48 处引用，`index.js` 有 45 处。改了要动 93 处，而且对用户没有任何好处 |
+| 路由前缀 | `/xiyoungtools/*` | `client.js` 有 50 处引用，`index.js` 有若干处。改了要动大量处，而且对用户没有任何好处 |
 | 环境变量 | `XIYOUNG_*` | 用户 `config.json` 里存的是这些键名。改了配置全部失效 |
 
 **已改的**（纯对外标识，不影响任何已有数据）：
@@ -515,7 +532,7 @@ const [busy, setBusy] = useState(false)
 `index.js` 的改动必须重启 DSH 才生效，但重启会打断当前会话。更稳的顺序：
 
 1. 先跑 `node scripts/test-host.mjs`（进程外、隔离目录，直接打真实路由函数）
-2. 确认通过后再重启，重启后手动打一次 `/xiyoungtools/health` 和 `video_summary`
+2. 确认通过后再重启，重启后手动打一次 `/xiyoungtools/health` 和 `toolbox_analyze`
 
 只靠重启验证的话，一次失败就得再来一轮，很慢。
 
@@ -570,7 +587,7 @@ GPU: 4096 MiB 总显存，已用 2656 MiB
 | 文档 | 内容 |
 |---|---|
 | `README.md` | 功能说明 + 配置 + 接口（中文，最新） |
-| `README.en.md` | 英文版（**落后，需更新**） |
+| `README.en.md` | 英文版（已同步到语义优先方向） |
 | `INSTALL.md` | 安装步骤 |
 | `CHANGELOG.md` | 30 个版本的完整记录，含所有失败实验 |
 | `docs/DETAIL.md` | 实现细节 |

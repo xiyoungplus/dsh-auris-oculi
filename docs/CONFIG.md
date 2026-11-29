@@ -10,10 +10,17 @@
 
 | 后端 | 协议 | 适合 |
 |---|---|---|
+| **DSH** | DSH 自带模型服务 | 用 DSH 已有模型，立即能用，消耗账号 token |
 | Ollama | `/api/generate` | 本机或远程 Ollama |
 | OpenAI 兼容 | `/v1/chat/completions` | LM Studio、vLLM、OneAPI、云端 API |
 
+**DSH 模型分角色**：语义分析用**文字模型**，画面理解用**视觉模型**，可以分开选
+（`dshTextModel` / `dshVisionModel`，留空则走 `dshModel`）。用贵模型做纯文字活不划算。
+
 **模型列表自动扫描**：界面里点「重新扫描」会去后端拉列表，只显示支持视觉的模型（带大小标记）。
+
+> DSH 的 `canSeeImage` 只是**声明**，不是事实。实测 22 个标 true 的模型里只有 10 个真能识图，
+> 最典型的 `loomy` 三个模型全标 true 却全部拒答。可用能力探测（`/xiyoungtools/model-probe`）实测。
 
 实测本机：
 

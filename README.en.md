@@ -5,33 +5,40 @@ No network calls, no uploads, no cloud services.
 
 ## What it does
 
-| Capability | Description |
-|---|---|
-| Video frame watch | Bilibili link → download → frame contact sheets → local vision model → report |
-| One-shot analysis | A video/audio file: look at frames and sound together |
-| Audio clip | Cut a segment; mp4 if it has video, mp3 if audio-only |
-| Prosody analysis | 23 objective numbers (pitch / range / jitter / spectrum / envelope / rate) + transcript |
-| Sound notes | Record an observation about a clip; searchable, find-similar |
-| Batch import | Drop in a folder; labels inferred, every file analysed |
-| Voiceprint compare | Are two clips the same person? |
-| Speaker clustering | Group a folder by speaker: "roughly how many people?" |
-| Speaker diarization | Which speaker said what, when |
-| Change detection | Where did this clip change (register shift / pitch jump / loudness jump / pause) |
-| Feature benchmark | Can these numbers actually separate people/emotions? |
-| Cache cleanup | Remove intermediates, keep reports and outputs |
+A person hearing a clip can say a lot: **what was said**, the tone, whether the voice trembles,
+whether there is background noise. But those *feelings* cannot be quantified, so they cannot be
+compared or checked.
+
+This plugin turns both into checkable output:
+
+- **Semantics**: what each sentence says and the language features it carries (fillers,
+  postposed adverbials, emphasis words, mis-starts…), **each backed by the original text** —
+  the emotion is left to the reader;
+- **Acoustics**: objective numbers (pitch, range, jitter, loudness, speech rate), each
+  reproducible and comparable.
+
+| Median F0 152 Hz | Range 11.3 semitones | Jitter 0.38 |
+|---|---|---|
+| Loudness swing 3.2 dB | 3.3 chars/sec | HNR 4.9 |
+
+27 acoustic numbers, every one reproducible, comparable, and verifiable by others.
+
+**It does not judge emotion**: 7-class classification on real speech reaches only **34.3%**
+against a 14.3% chance baseline. That road has already been walked. The plugin reports "what was
+said" and "how the voice is produced"; the judgement is left to you.
 
 ## Three things to know up front
 
-**1. It measures sound, it does not judge emotion.**
+**1. Semantics gives language features, not emotion verdicts.**
 
-All 27 numbers are verifiable (median F0 152 Hz, range 11 semitones, 3.3 chars/sec).
-But "what emotion is this" is out of reach — 7-class classification on real speech
-reaches only 34.3% against a 14.3% chance baseline. Those numbers carry *how* the
-voice is produced, not *what* it means.
+`prosody_analyze({ semantic: true })` uses a text model to tag each sentence with **checkable
+language features** (questions, interjections, repetition, mis-starts, emphasis words…), each
+backed by the original text. It does not judge emotion, and does not discuss confidence granularity
+— the real difficulty is model output stability.
 
-**2. Clustering and diarization are unreliable; read `caveats`.**
+**2. Speaker diarization is unreliable; read `caveats`.**
 
-Both rest on Resemblyzer embeddings, which lack discrimination on short clips:
+`speaker_diarize` rests on Resemblyzer embeddings, which lack discrimination on short clips:
 same-speaker 0.79 vs different-speaker 0.75 — a gap of 0.04.
 `speakerCount: 1` may mean "one person" or "I cannot tell".
 
@@ -63,9 +70,6 @@ The sidebar entry appears once enabled. There is no build step — edit and refr
 
 ## Requirements
 
-Three tiers: **runtime** (nothing works without it), **per feature**
-(that feature is disabled), **optional** (better results).
-
 The page footer probes every item on startup and marks what is missing.
 
 ### 1. Runtime (required)
@@ -90,7 +94,7 @@ Verify: `ffmpeg -version`
 
 ### 2. Per feature
 
-#### Python + scientific stack (prosody, batch import, all speaker tools)
+#### Python + scientific stack (prosody, all speaker tools)
 
 DSH ships a Python runtime — use that one:
 
@@ -112,7 +116,7 @@ Verify: `& $py -c "import librosa, soundfile, scipy, numpy; print('ok')"`
 A **SenseVoice model file** is also needed. Without it transcription is skipped
 (`transcriptStatus` becomes `no_model`) and prosody numbers are unaffected.
 
-#### Voiceprint (compare / cluster / diarize)
+#### Voiceprint (compare / diarize)
 
 Pick one backend, or install both:
 
@@ -148,18 +152,19 @@ The plugin probes `%APPDATA%\Python\Python*\Scripts\` itself, so no PATH edit is
 **`yt-dlp` changes often and Bilibili breaks it regularly.** On a download failure,
 run `yt-dlp -U` first before suspecting the plugin.
 
-#### Vision model (frame-by-frame video watch)
+#### Models (semantics + frame-by-frame video watch)
 
-```powershell
-winget install Ollama.Ollama
-ollama pull qwen3.5:4b        # 3.3 GB, recommended
-ollama list                    # confirm the service is up
-```
+Two routes, pick by machine:
 
-**Use `qwen3.5:4b`, not `qwen3-vl:4b`** — the latter returns empty content on this setup.
+- **DSH model** (`model.provider: "dsh"`): DSH's own model service, works immediately, uses
+  account tokens;
+- **Local Ollama** (`provider: "ollama"`): free locally, but requires installing Ollama and
+  pulling a model (~3 GB).
 
-Remote Ollama and OpenAI-compatible endpoints (LM Studio / vLLM / OneAPI) also work:
-set `model.provider` and `model.host` in the config.
+Any OpenAI-compatible endpoint also works (`provider: "openai"` — LM Studio / vLLM / OneAPI, etc.).
+
+Semantics uses a **text model** and frame understanding a **vision model**; they can be chosen
+separately (`dshTextModel` / `dshVisionModel`, falling back to `dshModel` when blank).
 
 ### 3. Optional
 
@@ -185,33 +190,29 @@ Plus at the system level: `ffmpeg` (required), `Ollama + qwen3.5:4b` (video only
 | Missing | Symptom |
 |---|---|
 | ffmpeg | every audio/video tool errors out |
-| librosa | prosody analysis and batch import unavailable |
+| librosa | prosody analysis unavailable |
 | yt-dlp | local files only; Bilibili links fail |
-| Ollama / model | video frame watch unavailable, rest fine |
+| model | semantics and video frame watch unavailable |
 | SenseVoice model | no `transcript`, speech-rate fields absent |
-| speaker backend | the three `speaker_*` tools report "model unavailable" |
+| speaker backend | the two `speaker_*` tools report "model unavailable" |
 | CAM++ model | silently falls back to Resemblyzer |
 
 ---
 
 ## Session tools
 
-Twelve tools are registered; any session can call them.
+**Eight tools** are registered; any session can call them.
 
 | Tool | Required | Notes |
 |---|---|---|
-| `toolbox_analyze` | `source` | Frames + sound together |
-| `video_summary` | `url` | Bilibili frame-by-frame watch |
+| `toolbox_analyze` | `source` | Frames + sound together (takes Bilibili links directly) |
 | `media_clip` | `source` `start` | Cut a segment |
-| `prosody_analyze` | `source` | 27 numbers + transcript + change points |
-| `prosody_label` | — | Sound notes (`action: 'list'` to read) |
-| `prosody_batch` | `dir` | Batch import a folder |
+| `prosody_analyze` | `source` | 27 numbers + transcript + change points + semantic features |
 | `speaker_compare` | `a` `b` | **Synchronous**; two clips, same person? |
-| `speaker_cluster` | `dir` | Rough grouping (see caveats) |
 | `speaker_diarize` | `source` | **Unreliable** — read caveats |
-| `toolbox_benchmark` | `dir` | Can these features separate the labels? |
-| `toolbox_job` | `id` | **Unified job lookup** (replaces 7 `_status` tools) |
+| `toolbox_job` | `id` | **Unified job lookup** (one entry for every job kind) |
 | `toolbox_cache_clean` | — | Clean intermediates |
+| `toolbox_doctor` | — | Environment health check |
 
 Job lookup is unified: `toolbox_job({ id })` infers the job kind from the id,
 so you never need to remember which `_status` tool to call.
@@ -261,11 +262,11 @@ Verified against pure tones at 16 kHz:
 ## Known limitations
 
 - **OCR may misread characters**: the 4B vision model is imperfect on Chinese screens; keep the raw description and verify key frames by hand
-- **One job per kind at a time**: video analysis, clipping, prosody and batch import each queue independently
-- **Prosody gives numbers, not verdicts**: no "is this urging or probing" — that needs labelled samples
+- **One job per kind at a time**: video analysis, clipping and prosody each queue independently
+- **No emotion verdicts**: semantics gives language features with evidence, prosody gives numbers; "is this urging or probing" is left to you and needs labelled samples
 - **Jitter needs multiple samples**: a single clip's jitter figure may just be noise
 - **Speaker tools need long clips**: below 4 seconds, "not the same person" is unreliable; 8 seconds is where it stabilises
-- **Emotion classification is out of scope**: 34.3% on real speech against a 14.3% baseline
+- **Not verified across devices**: a different microphone or a noisier environment has not been tested
 
 ## License
 

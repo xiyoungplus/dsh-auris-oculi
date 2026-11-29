@@ -275,7 +275,7 @@ batches/   批量导入结果
 
 1. 左侧栏出现 **Auris Oculi 感知工具箱**
 2. 页面底部显示 `Python: 已检测 · ffmpeg: OK · yt-dlp: OK · Ollama: 在线`
-3. 新建会话，工具表里能看到 `video_summary`、`prosody_analyze` 等 11 个
+3. 新建会话，工具表里能看到 `toolbox_analyze`、`prosody_analyze` 等 8 个
 
 ---
 

@@ -44,7 +44,6 @@
 |---|---|---|
 | 情绪识别不准 | **不会修** | 真实说话 34.3%（随机 14.3%），信噪比到头 |
 | `speaker_diarize` 分错人数 | 已知限制 | 嵌入区分力不足，同人 0.79 / 异人 0.75 |
-| `speaker_cluster` 分组太粗 | 已知限制 | 同上 |
 | 短音频声纹不可靠 | 已在 `caveats` 提示 | 4 秒以下不可信，8 秒才稳定 |
 | OCR 偶尔读错字 | 已知限制 | 4B 视觉模型能力边界 |
 | `qwen3-vl:4b` 返回空 | 已知 | 请用 `qwen3.5:4b` |
@@ -78,9 +77,10 @@ New-Item -ItemType Junction -Path "$prof\node_modules\dsh-auris-oculi" `
 **改完代码必须跑这四条**：
 
 ```powershell
-node scripts/test-host.mjs                      # 64 条断言：路由/配置/清理/编码/多后端
+node scripts/test-host.mjs                      # 路由/配置/清理/编码/多后端
 node scripts/smoke.mjs                          # client.js 真渲染
-node scripts/audit-config.mjs                   # 41 个配置项都有通路
+node scripts/audit-config.mjs                   # 47 个配置项都有通路
+python scripts/test_requirements.py             # 需求回归（语义/非言语/探测等）
 python scripts/regression_content_class.py      # nonverbal 分类（需要 testdata/）
 python scripts/test_oscillation.py              # 音高振荡 / 滑移（六条合成音频，自包含）
 node scripts/test-envcard.mjs                   # 安装卡片：状态分支、严格判 true、后端契约
@@ -151,7 +151,7 @@ if (semitoneRange > 18) { ... }
 | `XIYOUNG_*` 环境变量 | 用户的 `config.json` 在用 |
 | `~/.dsh/xiyoungtools/` | 里面有 **1212 条不可再生的标注** |
 | `toolbox_*` 工具名 | 调用方写死了 |
-| `/xiyoungtools/*` 路由 | `client.js` 有 48 处引用 |
+| `/xiyoungtools/*` 路由 | `client.js` 有 50 处引用（含已删工具的残留调用） |
 
 改名只改「对外标识」（包名、插件 id、显示名）。
 
