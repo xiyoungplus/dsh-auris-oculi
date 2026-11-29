@@ -936,13 +936,18 @@ async function analyzeSemantics(segments, options = {}) {
   // 所以「说明写得越细越好」是错的——对这个任务是越简短越好。
   const prompt = '逐句标出语言特征，格式：序号|特征。没有就写「—」。\n\n' + numbered
 
-  const result = await dshGenerate(prompt, {
-    // 语义分析是纯文字任务，用 dshTextModel（没配就退回 dshModel）
-    role: 'text',
-    temperature: 0.1,
-    maxTokens: Math.min(1500, 40 * usable.length + 200),
-    signal: options.signal,
-  })
+    // maxTokens：自检实测 4000 才能出正文（buddy/glm-5v-turbo 是推理模型，
+    // 思考就吃掉几千 token）。原来的 Math.min(1500, 40*句数+200) 在 5 句时
+    // 只给 400，连思考都不够，正文必然为空——这就是 facts 全空的真正原因。
+    // 每句正文约 100 token，思考留 3000，上限 8000。
+    const budget = Math.max(4000, Math.min(8000, 100 * usable.length + 3000))
+    const result = await dshGenerate(prompt, {
+      // 语义分析是纯文字任务，用 dshTextModel（没配就退回 dshModel）
+      role: 'text',
+      temperature: 0.1,
+      maxTokens: budget,
+      signal: options.signal,
+    })
   if (!result.ok) {
     return { ok: false, error: result.error, sentences: [] }
   }
