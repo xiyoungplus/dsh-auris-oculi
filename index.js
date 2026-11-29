@@ -112,13 +112,23 @@ function judgeProbe(text, errorMsg) {
   return { verdict: 'ok', why: '' }
 }
 
-// 探测结果缓存文件
-const PROBE_PATH = path.join(TOOLBOX_HOME, 'model-probe.json')
+// 探测结果缓存文件。
+//
+// 注意：必须用函数，不能写成模块顶层 const——
+// 这段代码在 TOOLBOX_HOME 定义**之前**（探测逻辑插得比较靠前），
+// 顶层 const 顺序执行，引用后定义的变量会直接抛
+// "Cannot access before initialization"，导致整个插件加载失败。
+//
+// 这个坑很隐蔽：语法检查过得去，只有真正 import 时才炸。
+// 所以那次「加载失败」是被 node 报错发现的，不是被测试发现的。
+function probePath() {
+  return path.join(TOOLBOX_HOME, 'model-probe.json')
+}
 
 function loadProbeCache() {
   try {
-    if (!existsSync(PROBE_PATH)) return { fingerprint: null, results: {} }
-    const d = JSON.parse(readFileSync(PROBE_PATH, 'utf8'))
+    if (!existsSync(probePath())) return { fingerprint: null, results: {} }
+    const d = JSON.parse(readFileSync(probePath(), 'utf8'))
     return d && typeof d === 'object' ? d : { fingerprint: null, results: {} }
   } catch {
     return { fingerprint: null, results: {} }
@@ -127,7 +137,7 @@ function loadProbeCache() {
 
 function saveProbeCache(cache) {
   try {
-    writeFileSync(PROBE_PATH, JSON.stringify(cache, null, 2), 'utf8')
+    writeFileSync(probePath(), JSON.stringify(cache, null, 2), 'utf8')
   } catch {
     /* 写不了就算了，探测结果不是关键数据 */
   }
