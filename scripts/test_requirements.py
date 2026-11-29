@@ -683,6 +683,118 @@ check("doctor 里两档并列且写清时间成本", t_two_tiers_in_doctor)
 check("配置里有 dsh 字段", t_config_has_dsh)
 check("health 返回 dsh 字段", t_health_reports_dsh)
 
+
+def t_client_has_dsh_option():
+    """配置页的后端下拉里必须有 dsh 选项。
+
+    使用者反馈：「配置中并不存在 DSH 本身的模型列表」——
+    我上一版只做了 Host 侧，前端完全没改。
+    """
+    src = io.open(os.path.join(ROOT, "client.js"), encoding="utf-8").read()
+    if "value: 'dsh'" not in src:
+        return "后端下拉里没有 dsh 选项"
+    return True
+
+
+def t_client_reads_health_dsh():
+    """前端必须真的从 health 取 dshModels，而不是空数组。
+
+    2026-11-29 加强：原来只查 `"health.dshModels" in src`，
+    变异把定义换成 `[]` 时仍能通过（字符串还在注释/别处）。
+
+    改成：找到 dshModels 的赋值语句，那一行必须真的读 health。
+    """
+    src = io.open(os.path.join(ROOT, "client.js"), encoding="utf-8").read()
+
+    # 1. 找 const dshModels = ... 的赋值行
+    idx = src.find("const dshModels =")
+    if idx < 0:
+        return "没有 const dshModels 定义"
+    line_end = src.find("\n", idx)
+    assign = src[idx:line_end]
+    if "health.dshModels" not in assign:
+        return "dshModels 不是从 health 取的：" + assign[:70]
+
+    # 2. 必须有可用性判断字段
+    if "health.dshLlmAvailable" not in src:
+        return "没读 health.dshLlmAvailable"
+
+    # 3. 必须真的用了它（遍历或过滤）
+    if "dshModels.map" not in src and "dshModels.filter" not in src:
+        return "没遍历 dshModels"
+
+    return True
+
+
+def t_client_saves_dsh_fields():
+    """选 DSH 模型时要存到 dshProvider / dshModel，不是 name。"""
+    src = io.open(os.path.join(ROOT, "client.js"), encoding="utf-8").read()
+    if "dshModel: val" not in src:
+        return "没存 dshModel"
+    if "dshProvider:" not in src:
+        return "没存 dshProvider"
+    return True
+
+
+def t_dsh_item_first():
+    """dsh 选项要排在最前面——顺序本身就是引导。"""
+    src = io.open(os.path.join(ROOT, "client.js"), encoding="utf-8").read()
+    i_dsh = src.find("value: 'dsh'")
+    i_ollama = src.find("value: 'ollama'", i_dsh - 200 if i_dsh > 200 else 0)
+    if i_dsh < 0:
+        return "没有 dsh 选项"
+    # dsh 第一次出现应该在 ollama 附近（同一个 select 里）且更靠前
+    seg_start = max(0, i_dsh - 600)
+    seg = src[seg_start:i_dsh + 600]
+    if "'ollama'" in seg and seg.find("'dsh'") > seg.find("'ollama'"):
+        return "dsh 排在 ollama 后面（应该在前）"
+    return True
+
+
+def t_client_dsh_no_rescan():
+    """dsh 后端不该显示「重新扫描」按钮（模型列表来自 DSH 本身）。"""
+    src = io.open(os.path.join(ROOT, "client.js"), encoding="utf-8").read()
+    if "m.provider === 'dsh' ? null : h('button'" not in src:
+        return "dsh 下还显示重新扫描按钮"
+    return True
+
+
+check("配置页有 dsh 后端选项", t_client_has_dsh_option)
+check("前端读 health.dshModels", t_client_reads_health_dsh)
+check("选 DSH 模型存到 dsh 字段", t_client_saves_dsh_fields)
+check("dsh 选项排在最前", t_dsh_item_first)
+check("dsh 下不显示重新扫描", t_client_dsh_no_rescan)
+
+
+def t_client_null_safe_m():
+    """配置页里取 m.xxx 之前必须判 m 存在。
+
+    2026-11-29 实测：tab=config 一进去就崩
+    「Cannot read properties of null (reading 'provider')」——
+    因为 m 来自 `cfg ? cfg.model : null`，config 没加载完时是 null，
+    而我写的 `m.provider === 'dsh'` 直接取值。
+
+    smoke 抓到了这个，但把它固化成断言，下次改配置页才不会重犯。
+    """
+    src = io.open(os.path.join(ROOT, "client.js"), encoding="utf-8").read()
+
+    # 1. 必须有一个空值保护的 providerNow
+    if "const providerNow = (m && m.provider)" not in src:
+        return "没有 providerNow 空值保护"
+
+    # 2. modelOptions 那行不能直接用 m.provider
+    i = src.find("const modelOptions =")
+    if i < 0:
+        return "找不到 modelOptions"
+    line = src[i:src.find("\n", i)]
+    if "m.provider" in line and "m && m.provider" not in line:
+        return "modelOptions 直接用了 m.provider（m 可能为 null）"
+
+    return True
+
+
+check("配置页对 m 为 null 有保护", t_client_null_safe_m)
+
 # ══════════════════════════════════════════════════════
 print()
 print("=" * 74)

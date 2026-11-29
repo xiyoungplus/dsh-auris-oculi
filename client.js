@@ -2459,14 +2459,33 @@ window.__ModuleLoader__.load({
       const visionModels = models && models.ok
         ? (models.models || []).filter((x) => x.vision !== false)
         : []
-      const modelOptions = visionModels.length
-        ? visionModels.map((x) => ({
-            value: x.name,
-            label: x.name
-              + (x.size ? ' · ' + (x.size / 1e9).toFixed(1) + 'GB' : '')
-              + (x.vision === true ? ' · 视觉' : '')
+      // 模型选项：按后端分开（2026-11-29）。
+      //
+      // provider=ollama 时用扫描到的本地模型；
+      // provider=dsh   时用 DSH 自己配的模型（health.dshModels）。
+      //
+      // 之前只有第一路，所以「用 DSH 的模型」这一档在界面上根本不存在。
+      const dshModels = (health && Array.isArray(health.dshModels)) ? health.dshModels : []
+      const dshLlmOK = Boolean(health && health.dshLlmAvailable)
+      // m 可能为 null（config 还没加载完）——不能直接取 m.provider。
+      // 实测：tab=config 一进去就崩在 m.provider 上。
+      const providerNow = (m && m.provider) || 'ollama'
+      const modelOptions = providerNow === 'dsh'
+        ? dshModels.map((x) => ({
+            value: x.model,
+            label: x.model
+              + (x.provider ? ' · ' + x.provider : '')
+              + (x.canSeeImage === true ? ' · 可看图片'
+                 : x.canSeeImage === false ? ' · 仅文字' : '')
           }))
-        : []
+        : (visionModels.length
+            ? visionModels.map((x) => ({
+                value: x.name,
+                label: x.name
+                  + (x.size ? ' · ' + (x.size / 1e9).toFixed(1) + 'GB' : '')
+                  + (x.vision === true ? ' · 视觉' : '')
+              }))
+            : [])
 
       return h('section', { style: S.card },
         h('div', { style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 } },
@@ -2486,18 +2505,42 @@ window.__ModuleLoader__.load({
 
           row('后端',
             select(m.provider, [
-              { value: 'ollama', label: 'Ollama（本机或远程）' },
+              // dsh 放第一个（2026-11-29）。
+              // 列表顺序就是引导：先说「不用装东西」的那档。
+              {
+                value: 'dsh',
+                label: dshLlmOK
+                  ? 'DSH 自带的模型（快，消耗 token）'
+                  : 'DSH 自带的模型（这台 DSH 没有）'
+              },
+              { value: 'ollama', label: 'Ollama（省 token，但装起来要 1-2 小时）' },
               { value: 'openai', label: 'OpenAI 兼容（LM Studio / vLLM / 云端）' }
             ], (val) => {
               // 切后端时给个合理默认地址
               const patch = { model: { provider: val } }
               if (val === 'ollama' && !m.host) patch.model.host = 'http://127.0.0.1:11434'
-              save(patch, '后端已切换，正在重新扫描模型…')
+              if (val === 'dsh') {
+                // 切到 dsh 时，如果还没选过模型，自动挑第一个能看图的
+                if (!m.dshProvider || !m.dshModel) {
+                  const vision = dshModels.filter((x) => x.canSeeImage === true)
+                  const pick = vision[0] || dshModels[0]
+                  if (pick) {
+                    patch.model.dshProvider = pick.provider
+                    patch.model.dshModel = pick.model
+                  }
+                }
+              }
+              save(patch, '后端已切换' + (val === 'dsh' ? '' : '，正在重新扫描模型…'))
             }),
-            m.provider === 'openai' ? '需要填地址和 API Key' : null
+            m.provider === 'openai' ? '需要填地址和 API Key'
+              : m.provider === 'dsh'
+                ? (dshLlmOK
+                    ? '用你 DSH 账号的额度，会消耗 token'
+                    : '这台 DSH 没有模型服务，只能选下面两档')
+                : null
           ),
 
-          row('服务地址',
+          m.provider === 'dsh' ? null : row('服务地址',
             h('input', {
               style: Object.assign({}, S.input, { width: 280, padding: '5px 9px', fontSize: 12 }),
               defaultValue: m.host,
@@ -2527,17 +2570,39 @@ window.__ModuleLoader__.load({
 
           row('模型',
             modelOptions.length
-              ? select(m.name, modelOptions, (val) => save({ model: { name: val } }), 280)
-              : h('input', {
-                  style: Object.assign({}, S.input, { width: 280, padding: '5px 9px', fontSize: 12 }),
-                  defaultValue: m.name,
-                  disabled: busy,
-                  onBlur: (event) => {
-                    const val = String(event.target.value).trim()
-                    if (val && val !== m.name) save({ model: { name: val } })
-                  }
-                }),
-            h('button', {
+              ? select(
+                  m.provider === 'dsh' ? m.dshModel : m.name,
+                  modelOptions,
+                  (val) => save(m.provider === 'dsh'
+                    ? {
+                        model: {
+                          dshModel: val,
+                          // provider 也要一起存：同名模型可能在多个 provider 下
+                          dshProvider: (dshModels.find((x) => x.model === val) || {}).provider || m.dshProvider
+                        }
+                      }
+                    : { model: { name: val } }),
+                  280
+                )
+              : (m.provider === 'dsh'
+                  // dsh 后端没有模型可选时，不该给输入框——
+                  // 模型是从 DSH 枚举来的，手填一个名字没用（provider 也对不上）
+                  ? h('span', { style: { fontSize: 12, color: C.faint, width: 280 } },
+                      dshLlmOK
+                        ? '这台 DSH 里还没有可用的模型。先在 DSH 设置里配一个。'
+                        : '这台 DSH 没有模型服务，改用 Ollama 或 OpenAI 兼容接口。')
+                  : h('input', {
+                      style: Object.assign({}, S.input, { width: 280, padding: '5px 9px', fontSize: 12 }),
+                      defaultValue: m.name,
+                      disabled: busy,
+                      onBlur: (event) => {
+                        const val = String(event.target.value).trim()
+                        if (val && val !== m.name) save({ model: { name: val } })
+                      }
+                    })),
+            // 「重新扫描」只对 ollama / openai 有意义：
+            // dsh 的模型列表来自 DSH 本身，刷新页面就会重拉
+            m.provider === 'dsh' ? null : h('button', {
               style: Object.assign({}, S.secondarySmall, scanning ? S.buttonDisabled : null),
               disabled: scanning,
               onClick: scanModels
