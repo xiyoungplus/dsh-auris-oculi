@@ -12,6 +12,7 @@
 按笔记第十四节：写完后要能通过变异测试。
 """
 import io
+import re
 import json
 import os
 import sys
@@ -540,6 +541,147 @@ check("走预下载（prosody 读不了 http）", t_bili_predownload)
 check("startAnalyze 是 async 且有 await", t_async_start)
 check("标题不是文件名", t_title_not_filename)
 check("title/uploader 在 schema 里", t_title_in_schema)
+
+# ══════════════════════════════════════════════════════
+print()
+print("=== DSH 模型后端（2026-11-29）===")
+
+
+def t_llm_optional():
+    """llm 必须是 optional，不能是硬依赖。
+
+    写成硬依赖会让插件在没 llm 服务的 DSH 上根本起不来。
+    """
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    if "export const optional = ['llm']" not in src:
+        return "没有 export const optional = ['llm']"
+    # 不能出现在 inject 里
+    m = re.search(r"export const inject = \[([^\]]*)\]", src)
+    if m and "llm" in m.group(1):
+        return "llm 被写进了 inject（会是硬依赖）"
+    return True
+
+
+def t_dsh_guards():
+    """所有 dsh 调用前必须有可用性判断。"""
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    # dshGenerate 和 analyzeSemantics 都要先判
+    i = src.find("async function dshGenerate(")
+    j = src.find("async function analyzeSemantics(")
+    if i < 0 or j < 0:
+        return "缺函数"
+    seg1 = src[i:i + 400]
+    seg2 = src[j:j + 500]
+    bad = []
+    if "!dshLlmAvailable()" not in seg1:
+        bad.append("dshGenerate 没判可用性")
+    if "!dshLlmAvailable()" not in seg2:
+        bad.append("analyzeSemantics 没判可用性")
+    return True if not bad else ", ".join(bad)
+
+
+def t_semantic_default_off():
+    """语义分析必须默认关闭——它花 token，不能偷偷扣钱。"""
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    if "args.semantic === true" not in src:
+        return "没有严格判 semantic === true"
+    # 逐个人工看：每个 args.semantic 后面必须紧跟 === true
+    idx = 0
+    loose = []
+    while True:
+        i = src.find("args.semantic", idx)
+        if i >= 0 and src[i+13:i+14].isalnum():
+            idx = i + 13
+            continue
+        if i < 0:
+            break
+        after = src[i:i + 40]
+        if "=== true" not in after:
+            loose.append(after[:40].replace(chr(10), " "))
+        idx = i + 1
+    return True if not loose else "这些地方用了宽松判断：" + " | ".join(loose[:2])
+
+
+def t_semantic_no_emotion():
+    """语义分析的 prompt 必须明确禁止输出情绪词。"""
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    i = src.find("async function analyzeSemantics(")
+    seg = src[i:i + 3000]
+    if "严格禁止" not in seg:
+        return "prompt 里没有「严格禁止」"
+    if "愤怒" not in seg:
+        return "没列举禁止的情绪词"
+    if "不要判断情绪" not in seg:
+        return "没说清不要判断情绪"
+    return True
+
+
+def t_two_tiers_in_doctor():
+    """doctor 里要把两档都列出来，且写清时间成本。"""
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    bad = []
+    if "花 token" not in src:
+        return "没有「花 token」这个说法"
+    if "省 token" not in src:
+        return "没有「省 token」这个说法"
+    # Ollama 那项必须提时间成本。
+    # 2026-11-29 加强：原来只查「小时」在不在附近，
+    # 变异测试发现别处的「小时」能蒙混过关。
+    # 改成：截取 Ollama 项的 fix 字段，必须含数字+小时，且要提到安装包/模型大小。
+    i = src.find("Ollama（省 token 那档）")
+    if i < 0:
+        bad.append("Ollama 项没标「省 token 那档」")
+    else:
+        # 找这一项的 fix: '...'
+        fi = src.find("fix:", i)
+        if fi < 0:
+            bad.append("Ollama 项没有 fix")
+        else:
+            fs = src.find("'", fi)
+            fe = src.find("',", fs)
+            fixtext = src[fs:fe] if fe > fs > 0 else ""
+            if "小时" not in fixtext:
+                bad.append("Ollama 的 fix 里没写耗时（小时）")
+            if not any(ch.isdigit() for ch in fixtext):
+                bad.append("Ollama 的 fix 里没有具体数字")
+            if "GB" not in fixtext and "MB" not in fixtext:
+                bad.append("Ollama 的 fix 里没写下载量")
+    if "dshModel: {" not in src:
+        bad.append("没有 dshModel 检查项")
+    return True if not bad else "; ".join(bad)
+
+
+def t_config_has_dsh():
+    """配置里要有 dshProvider / dshModel。"""
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    bad = []
+    if '"dshProvider"' not in src:
+        bad.append("dshProvider")
+    if '"dshModel"' not in src:
+        bad.append("dshModel")
+    if "XIYOUNG_MODEL_PROVIDER" not in src:
+        bad.append("没告诉 Python 用哪个 provider")
+    return True if not bad else "缺：" + ", ".join(bad)
+
+
+def t_health_reports_dsh():
+    """health 要返回 dsh 相关字段（前端据此显示下拉）。"""
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    bad = []
+    if "dshLlmAvailable: dshLlmAvailable()" not in src:
+        bad.append("dshLlmAvailable")
+    if "dshModels: await cachedDshModels()" not in src:
+        bad.append("dshModels")
+    return True if not bad else "缺：" + ", ".join(bad)
+
+
+check("llm 是 optional 不是硬依赖", t_llm_optional)
+check("dsh 调用前有可用性判断", t_dsh_guards)
+check("语义分析默认关闭", t_semantic_default_off)
+check("语义 prompt 禁止输出情绪词", t_semantic_no_emotion)
+check("doctor 里两档并列且写清时间成本", t_two_tiers_in_doctor)
+check("配置里有 dsh 字段", t_config_has_dsh)
+check("health 返回 dsh 字段", t_health_reports_dsh)
 
 # ══════════════════════════════════════════════════════
 print()

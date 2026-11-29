@@ -20,12 +20,104 @@ import { fileURLToPath } from 'node:url'
 
 export const name = 'xiyoungtools'
 export const inject = ['webServer', 'tools']
+// llm 是可选的（2026-11-29）：有它就能用 DSH 自带模型（花 token），
+// 没有就只能走 Ollama（省 token）。写成硬依赖会让插件在没 llm 的 DSH 上起不来。
+export const optional = ['llm']
 
 const SCRIPT = fileURLToPath(new URL('./lib/video_watch.py', import.meta.url))
 // 模型名一律在运行时用 resolveModel() 解析：工具参数 > config.json model.name > 内置默认。
 // 这里只保留一个兜底常量，绝不参与判断——之前的 `=== DEFAULT_MODEL` 守卫就是因为
 // 它是 null、而模型名是 'qwen3.5:4b'，永远不相等，把 video_summary 整个拦死了。
 const FALLBACK_MODEL = 'qwen3.5:4b'
+
+// ---------------------------------------------------------------------------
+// DSH 自带的模型服务（2026-11-29）
+//
+// 为什么加：之前只支持 Ollama，等于强迫所有人装 Ollama + 拉 3 GB 模型。
+// 实测有人装了 1-2 小时还没完，直接放弃。
+//
+// 定位是「两档」：
+//   花 token —— 用 DSH 已有的模型，立即能用
+//   省 token —— 装本地 Ollama，1-2 小时，但本地免费
+//
+// _dshLlm 在 apply() 里赋值（模块级工具定义拿不到 ctx）。
+// 可能是 null（DSH 没有 llm 服务时）。
+// ---------------------------------------------------------------------------
+let _dshLlm = null
+
+// DSH 模型列表的缓存。
+// 为什么缓存：listDshModels 要对每个模型调一次 resolveModelInfo，
+// 模型多的机器上可能几秒。health 路由会被频繁调用，不能每次都枚举。
+let _dshModelsCache = { at: 0, value: null }
+
+function dshLlmAvailable() {
+  return Boolean(_dshLlm && typeof _dshLlm.stream === 'function')
+}
+
+/**
+ * 带缓存的模型列表（60 秒）。
+ *
+ * health 路由会被频繁调用，而 listDshModels 要对每个模型
+ * 调一次 resolveModelInfo，不能每次重算。
+ */
+async function cachedDshModels() {
+  const now = Date.now()
+  if (_dshModelsCache.value && now - _dshModelsCache.at < 60000) {
+    return _dshModelsCache.value
+  }
+  const value = await listDshModels()
+  _dshModelsCache = { at: now, value }
+  return value
+}
+
+/**
+ * 枚举 DSH 里已配置的模型。
+ *
+ * canSeeImage 是关键：画面理解要视觉模型，语义分析只要文字模型。
+ * 分开之后，用户配的「纯文字模型」也能用于语义那一半。
+ */
+async function listDshModels() {
+  if (!dshLlmAvailable()) return []
+  const out = []
+  let providers = []
+  try {
+    providers = (await _dshLlm.listProviders()) || []
+  } catch {
+    return []
+  }
+  for (const p of providers) {
+    const providerId = String((p && (p.id || p.provider)) || '')
+    if (!providerId) continue
+    let models = []
+    try {
+      models = (await _dshLlm.listModels(providerId)) || []
+    } catch {
+      continue
+    }
+    for (const m of models) {
+      const modelId = String((m && (m.id || m.name)) || '')
+      if (!modelId) continue
+      let canSeeImage = null
+      let contextWindow = null
+      try {
+        const info = await _dshLlm.resolveModelInfo(providerId, modelId)
+        const mods = (info && info.inputModalities) || []
+        canSeeImage = mods.includes('image')
+        contextWindow = (info && info.context && info.context.contextWindow) || null
+      } catch {
+        /* 拿不到元信息也列出来，只是标成不确定 */
+      }
+      out.push({
+        provider: providerId,
+        model: modelId,
+        name: String((m && m.name) || modelId),
+        canSeeImage,
+        contextWindow,
+      })
+    }
+  }
+  return out
+}
 
 // DSH 的数据根目录：优先用它自己的 DSH_HOME，回退到 ~/.dsh。
 // 写死 homedir()/.dsh 在自定义安装位置（或换了 DSH_HOME）时会指错地方。
@@ -54,9 +146,17 @@ const TOOLBOX_HOME = path.join(DSH_HOME, 'xiyoungtools')
 const BUILTIN_DEFAULTS = {
   // --- 模型与推理 ---
   "model": {
-    // provider: ollama（本机/远程 Ollama）| openai（任何 OpenAI 兼容接口）
-    // openai 兼容的包括 LM Studio、vLLM、OneAPI、各类云厂商
+    // provider 三个取值（2026-11-29 加 dsh）：
+    //   dsh     —— DSH 自己的模型服务。立即能用，消耗账号 token（花 token 那档）
+    //   ollama  —— 本机/远程 Ollama。要装 + 拉模型（1-2 小时），但本地免费（省 token 那档）
+    //   openai  —— 任何 OpenAI 兼容接口（LM Studio、vLLM、OneAPI、各家云）
+    //
+    // ⚠ 默认仍是 ollama（保守）。升级上来的老用户行为不变；
+    //   新用户第一次打开配置页会看到「两条路」的说明。
     "provider": "ollama",
+    // provider=dsh 时用这两个（从 DSH 的 listProviders/listModels 拉，前端是下拉框）
+    "dshProvider": "",
+    "dshModel": "",
     "name": "qwen3.5:4b",
     "host": "http://127.0.0.1:11434",
     "apiKey": "",
@@ -428,6 +528,169 @@ function OLLAMA() { return String(cfg('model', 'host', 'http://127.0.0.1:11434')
 function resolveModel(explicit) {
   if (explicit) return String(explicit)
   return String(cfg('model', 'name', 'qwen3.5:4b'))
+}
+
+/**
+ * 用 DSH 的模型生成一段文字（2026-11-29）。
+ *
+ * 只用于文字任务（语义分析）。画面照旧走 Ollama——
+ * 把抽帧循环从 Python 搬到 JS 是另一次重构，不能和这件事混在一起。
+ *
+ * 返回 { ok, text, error, provider, model }
+ */
+async function dshGenerate(prompt, options = {}) {
+  if (!dshLlmAvailable()) {
+    return { ok: false, error: '这台 DSH 没有模型服务', text: null }
+  }
+  const provider = String(options.provider || cfg('model', 'dshProvider', '') || '')
+  const model = String(options.model || cfg('model', 'dshModel', '') || '')
+  if (!provider || !model) {
+    return {
+      ok: false,
+      error: '还没选 DSH 的模型（在配置页选，或改用 Ollama）',
+      text: null,
+    }
+  }
+  const chunks = []
+  try {
+    const stream = _dshLlm.stream({
+      provider,
+      model,
+      messages: [{ role: 'user', content: [{ type: 'text', text: String(prompt) }] }],
+      system: options.system,
+      temperature: options.temperature,
+      maxTokens: options.maxTokens,
+      signal: options.signal,
+    })
+    for await (const chunk of stream) {
+      if (chunk && chunk.type === 'text-delta' && chunk.text) {
+        chunks.push(String(chunk.text))
+      }
+      if (chunk && chunk.type === 'finish' && chunk.reason) {
+        if (chunk.reason.kind === 'error') {
+          return {
+            ok: false,
+            error: String((chunk.reason.failure && chunk.reason.failure.message) || '模型返回错误'),
+            text: chunks.join(''),
+            provider,
+            model,
+          }
+        }
+        if (chunk.reason.kind === 'aborted') {
+          return { ok: false, error: '调用被取消', text: chunks.join(''), provider, model }
+        }
+      }
+    }
+    return { ok: true, text: chunks.join(''), error: null, provider, model }
+  } catch (error) {
+    return {
+      ok: false,
+      error: String(error && error.message ? error.message : error),
+      text: chunks.join(''),
+      provider,
+      model,
+    }
+  }
+}
+
+/**
+ * 语义分析（2026-11-29）。
+ *
+ * 为什么加：使用者提出「语义的重要性严重被低估」——
+ * 我们之前全力做声学测情绪（34.3%，接近随机），
+ * 但情绪主要承载在「说了什么」里，那部分一直没算。
+ *
+ * 严格边界（这条最重要）：
+ *   只给「可核对的观察」，不给「这是什么情绪」。
+ *
+ *   错：「这句听起来很生气」——读的人没法核对
+ *   对：「这句有感叹号；音高 24 半音（全段中位 8.2）」——能核对
+ *
+ * 所以 facts 全是能追回原文或数字的陈述，不含情绪词。
+ */
+async function analyzeSemantics(segments, options = {}) {
+  if (!Array.isArray(segments) || !segments.length) {
+    return { ok: false, error: '没有分句，无法做语义分析', sentences: [] }
+  }
+  if (!dshLlmAvailable()) {
+    return {
+      ok: false,
+      error: '这台 DSH 没有模型服务（语义分析需要文字模型）',
+      sentences: [],
+    }
+  }
+
+  // 只取有文字的句子，并限制条数（长视频会很多句）
+  const maxSentences = Math.max(1, Math.min(60, Number(options.maxSentences) || 24))
+  const usable = segments
+    .filter((s) => s && String(s.text || '').trim())
+    .slice(0, maxSentences)
+  if (!usable.length) {
+    return { ok: false, error: '分句里没有文字', sentences: [] }
+  }
+
+  const numbered = usable
+    .map((s, i) => String(i + 1) + '. ' + String(s.text).trim())
+    .join('\n')
+
+  const prompt = [
+    '下面是一段录音按句切开的文字。请对每一句，只标出「可核对的事实」，不要判断情绪。',
+    '',
+    '允许标的事实类型（只能从这几类里选，最多标 2 条）：',
+    '  - 疑问句 / 感叹句 / 陈述句（看标点和句式）',
+    '  - 有明显的语气助词（啊、呢、吧、嘛、呀）',
+    '  - 有重复强调（同一个词说了两遍以上）',
+    '  - 有称呼或直接对话（你、您、咱、兄弟们）',
+    '  - 句子很短（少于 5 个字）/ 很长（多于 30 个字）',
+    '',
+    '严格禁止：不要写「愤怒」「悲伤」「激动」「高兴」这类情绪词，',
+    '也不要写「听起来像……」。只写上面那几类事实。',
+    '',
+    '输出格式：每行一句，形如',
+    '  1|感叹句；有语气助词',
+    '  2|（没有可标的事实）',
+    '',
+    '句子：',
+    numbered,
+  ].join('\n')
+
+  const result = await dshGenerate(prompt, {
+    temperature: 0.1,
+    maxTokens: Math.min(1500, 40 * usable.length + 200),
+    signal: options.signal,
+  })
+  if (!result.ok) {
+    return { ok: false, error: result.error, sentences: [] }
+  }
+
+  // 解析「序号|事实」
+  const factsByIdx = new Map()
+  for (const line of String(result.text || '').split(/\r?\n/)) {
+    const m = line.match(/^\s*(\d+)\s*[|｜]\s*(.*)$/)
+    if (!m) continue
+    const idx = Number(m[1]) - 1
+    const body = String(m[2] || '').trim()
+    if (idx < 0 || idx >= usable.length) continue
+    if (!body || /^没有|^无|none/i.test(body)) {
+      factsByIdx.set(idx, [])
+      continue
+    }
+    factsByIdx.set(idx, body.split(/[;；,，]/).map((x) => x.trim()).filter(Boolean).slice(0, 2))
+  }
+
+  return {
+    ok: true,
+    error: null,
+    provider: result.provider,
+    model: result.model,
+    sentences: usable.map((s, i) => ({
+      start: s.start,
+      end: s.end,
+      text: s.text,
+      facts: factsByIdx.get(i) || [],
+    })),
+    note: '这些是句子层面的事实标注，不是情绪判断。情绪由读的人根据原话判断。',
+  }
 }
 
 /** @type {Map<string, any>} */
@@ -2104,19 +2367,48 @@ const toolboxDoctorTool = {
       },
       ollama: {
         ok: Boolean(h.ollamaOK),
-        label: 'Ollama',
+        label: 'Ollama（省 token 那档）',
         value: h.ollama,
-        blocks: ['视频逐帧观看'],
-        fix: '对 DSH 说一句「帮我装 Ollama」。装完要重启一次 DSH。',
-        autoInstall: false
+        blocks: ['视频逐帧观看（走本地模型时）'],
+        // 2026-11-29：把时间成本写出来。
+        // 之前只写「帮我装 Ollama」，用户以为是几分钟，
+        // 实测有人装了 1-2 小时还没完，直接放弃。
+        fix: '装 Ollama + 拉模型大约要 1-2 小时（安装包约 100 MB，模型约 3 GB），'
+          + '网络慢更久。装完要重启一次 DSH。'
+          + '——如果不想等，可以改用上面那个「DSH 自带模型」，立刻能用，只是花 token。',
+        autoInstall: false,
+        // 这一项不是「必须」，是「选这条路才要」
+        optional: true
+      },
+      // 「花 token」那一档：DSH 自带的模型（2026-11-29 新增）
+      //
+      // 放在 Ollama 前面，因为它是**快的那条路**。
+      // doctor 的列表顺序本身就是引导：先说快的，再说慢的。
+      dshModel: {
+        ok: Boolean(h.dshLlmAvailable && Array.isArray(h.dshModels) && h.dshModels.length > 0),
+        label: 'DSH 自带的模型（花 token 那档）',
+        value: Array.isArray(h.dshModels) && h.dshModels.length
+          ? (h.dshModels.filter((m) => m.canSeeImage).map((m) => m.model).slice(0, 3).join(', ')
+             || (h.dshModels.length + ' 个模型，但没有支持图片的'))
+          : null,
+        blocks: ['视频逐帧观看（走 DSH 模型时）'],
+        fix: h.dshLlmAvailable
+          ? '在配置页把「模型来源」选成 DSH，然后选一个支持图片的模型。'
+            + '不需要装任何东西，立即能用，但会消耗你 DSH 账号的 token。'
+          : '这台 DSH 没有模型服务，只能走 Ollama 那一档。',
+        autoInstall: false,
+        optional: true
       },
       visionModel: {
         ok: Array.isArray(h.models) && h.models.length > 0,
-        label: '视觉模型',
+        label: '本地视觉模型',
         value: (h.models || []).slice(0, 3).join(', ') || null,
-        blocks: ['视频逐帧观看'],
-        fix: '对 DSH 说一句「帮我拉 qwen3.5:4b 模型」（约 3 GB）。',
-        autoInstall: false
+        blocks: ['视频逐帧观看（走本地模型时）'],
+        fix: '对 DSH 说一句「帮我拉 qwen3.5:4b 模型」。'
+          + '约 3 GB，下载时间看网速（可能几十分钟到几小时）。'
+          + '——不想等就用上面那个「DSH 自带的模型」。',
+        autoInstall: false,
+        optional: true
       },
       resemblyzer: {
         ok: Boolean(h.speakerModelAvailable),
@@ -3755,6 +4047,18 @@ const prosodyAnalyzeTool = {
   parameters: {
     type: 'object',
     properties: {
+      semantic: {
+        type: 'boolean',
+        description: '是否做语义分析（默认 false）。'
+          + '用 DSH 的文字模型给每句标「可核对的事实」（疑问句/感叹词/重复等），不判断情绪。'
+          + '会消耗 token，所以默认关闭。需要 provider=dsh 或配好文字模型。',
+      },
+      semanticMaxSentences: {
+        type: 'integer',
+        minimum: 1,
+        maximum: 60,
+        description: '语义分析最多处理几句，默认 24。长视频句子多，限制条数省 token。',
+      },
       source: { type: 'string', description: '本地文件路径、直链，或 B 站链接 / BV 号。' },
       start: { type: 'number', description: '从第几秒开始分析，默认从头。' },
       duration: { type: 'number', description: '分析多长，默认整段。' },
@@ -4000,12 +4304,35 @@ const prosodyAnalyzeTool = {
       baseline: args && args.baseline ? String(args.baseline).trim().replace(/^"(.*)"$/, '$1').trim() : null
     })
     const finished = await waitForProsody(job, 180000)
-    return prosodyToolResult(
+    const result = prosodyToolResult(
       finished,
       args && args.includeCurves === true,      // 默认不带曲线：3MB 的回执对模型没用
       Number(args && args.curveStep) || 10,     // 带的时候也默认降采样到 0.1 秒一帧
       args && args.rawSpeaker === true
     )
+
+    // 语义分析（2026-11-29）。
+    //
+    // 默认关闭：它花 token，用户没要求就不该扣钱。
+    // 只有显式传 semantic: true 才跑。
+    //
+    // 为什么不默认开：这是「花 token」那一档的功能，
+    // 使用者应该自己决定要不要花。
+    if (args && args.semantic === true && result && Array.isArray(result.segments)) {
+      try {
+        const sem = await analyzeSemantics(result.segments, {
+          maxSentences: args && args.semanticMaxSentences,
+        })
+        result.semantic = sem
+        if (!sem.ok) {
+          result.semanticWarning = '语义分析没跑成：' + sem.error
+        }
+      } catch (error) {
+        result.semanticWarning = '语义分析出错：'
+          + String(error && error.message ? error.message : error)
+      }
+    }
+    return result
   }
 }
 
@@ -5972,6 +6299,10 @@ async function collectHealth() {
     // Python 包状态（2026-11-27）：前端据此显示「缺哪些包」并给安装按钮。
     // probePythonDeps 已经缓存 60 秒，不会每次都起 python。
     pythonDeps: probePythonDeps(),
+    // DSH 自带模型（2026-11-29）：「花 token」那一档。
+    // 前端据此显示下拉，doctor 据此判断这一档可不可用。
+    dshLlmAvailable: dshLlmAvailable(),
+    dshModels: await cachedDshModels(),
     speakerModelAvailable: probeResemblyzer(),
     model: currentModel,
     ollama: OLLAMA(),
