@@ -86,11 +86,9 @@ for (const full of allCfg) {
   const [group, key] = full.split('.')
   const envName = toEnvName(full)
   // 判定：agent 能覆盖 = 有工具参数 或 (有 env 注入 且 能通过别的工具参数间接设)
-  // 注意 speaker.clusterSeed → 工具参数叫 seed（不是 clusterSeed），
-  // 这类改名必须显式列出，否则审计会把"有通路"误判成"无通路"。
+  // 注意：配置项名和工具参数名不同时，必须显式列在这里，
+  // 否则审计会把"有通路"误判成"无通路"。
   const ALIAS = {
-    'speaker.clusterSeed': 'seed',
-    'speaker.clusterMerge': 'merge',
     'speaker.diarizeWindow': 'window',
   }
   const paramName = ALIAS[full] || key
@@ -147,8 +145,6 @@ const expectInTool = [
   ['model.numCtx', 'numCtx'],
   ['model.numPredict', 'numPredict'],
   ['model.timeoutSec', 'timeoutSec'],
-  ['speaker.clusterSeed', 'seed'],
-  ['speaker.clusterMerge', 'merge'],
   ['speaker.diarizeWindow', 'window'],
   ['changes.minPauseSec', 'minPauseSec'],
   ['changes.loudnessFloorDb', 'loudnessFloorDb'],
@@ -181,10 +177,8 @@ for (const name of ['XIYOUNG_VIDEO_MIN_INTERVAL', 'XIYOUNG_VIDEO_DENSITY', 'XIYO
 // 死键检查：index 注入但 python 完全没人读的
 console.log('\n=== 死键检查（注入但无人读）===')
 const allPy = PROSODY + readFileSync(path.join(ROOT, 'lib', 'video_watch.py'), 'utf8')
-      + readFileSync(path.join(ROOT, 'lib', 'speaker_cluster.py'), 'utf8')
       + readFileSync(path.join(ROOT, 'lib', 'speaker_diarize.py'), 'utf8')
-      + readFileSync(path.join(ROOT, 'lib', 'batch_import.py'), 'utf8')
-      + readFileSync(path.join(ROOT, 'lib', 'benchmark.py'), 'utf8')
+      + readFileSync(path.join(ROOT, 'lib', 'speaker_compare.py'), 'utf8')
 const dead = [...envInjected].filter((n) => !allPy.includes(n) && n.startsWith('XIYOUNG_'))
 if (dead.length === 0) ok('没有死键')
 else for (const d of dead) fail(d + ' 注入但所有 python 脚本都没读')

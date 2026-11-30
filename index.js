@@ -399,8 +399,6 @@ const BUILTIN_DEFAULTS = {
   },
   // --- 说话人 ---
   "speaker": {
-    "clusterSeed": 0.82,
-    "clusterMerge": 0.75,
     "diarizeWindow": 2.0,
     "backend": "auto",
     "modelPath": ""
@@ -558,8 +556,6 @@ function envOverrides() {
     ['XIYOUNG_AUDIO_F0_MAX', 'audio', 'f0Max', num],
     ['XIYOUNG_AUDIO_LANGUAGE', 'audio', 'language', String],
     ['XIYOUNG_AUDIO_HOP', 'audio', 'hop', num],
-    ['XIYOUNG_SPEAKER_CLUSTER_SEED', 'speaker', 'clusterSeed', num],
-    ['XIYOUNG_SPEAKER_CLUSTER_MERGE', 'speaker', 'clusterMerge', num],
     ['XIYOUNG_SPEAKER_DIARIZE_WINDOW', 'speaker', 'diarizeWindow', num],
     ['XIYOUNG_SPEAKER_BACKEND', 'speaker', 'backend', String],
     ['XIYOUNG_SPEAKER_MODEL', 'speaker', 'modelPath', String],
@@ -705,7 +701,7 @@ function fixLegacyPathsInRecords() {
       }
     }
   }
-  for (const kind of ['clips', 'prosody', 'runs', 'batches', 'analyze', 'clusters', 'diarize', 'bench']) {
+  for (const kind of ['clips', 'prosody', 'runs', 'analyze', 'diarize']) {
     const dir = path.join(TOOLBOX_HOME, kind)
     if (existsSync(dir)) visit(dir)
   }
@@ -1587,8 +1583,6 @@ function pythonEnv(extra = {}) {
     XIYOUNG_AUDIO_LANGUAGE: String(c.audio.language || 'zh'),
     XIYOUNG_AUDIO_HOP: String(c.audio.hop || 0.01),
     // 说话人
-    XIYOUNG_SPEAKER_CLUSTER_SEED: String(c.speaker.clusterSeed || 0.82),
-    XIYOUNG_SPEAKER_CLUSTER_MERGE: String(c.speaker.clusterMerge || 0.75),
     XIYOUNG_SPEAKER_DIARIZE_WINDOW: String(c.speaker.diarizeWindow || 2.0),
     XIYOUNG_SPEAKER_BACKEND: String(c.speaker.backend || 'auto'),
     XIYOUNG_SPEAKER_MODEL: String(c.speaker.modelPath || ''),
@@ -1852,10 +1846,7 @@ const JOB_KINDS = [
   { kind: 'video', map: () => jobs, root: () => WORK_ROOT, public: publicJob, result: finishedToolResult },
   { kind: 'clip', map: () => clips, root: () => CLIP_ROOT, public: publicClip, result: clipToolResult },
   { kind: 'prosody', map: () => prosodies, root: () => PROSODY_ROOT, public: publicProsody, result: prosodyToolResult },
-  { kind: 'batch', map: () => batches, root: () => BATCH_ROOT, public: publicBatch, result: batchToolResult },
-  { kind: 'cluster', map: () => clusterJobs, root: () => CLUSTER_ROOT, public: publicCluster, result: clusterToolResult },
   { kind: 'diarize', map: () => diarizeJobs, root: () => DIARIZE_ROOT, public: publicDiarize, result: diarizeToolResult },
-  { kind: 'bench', map: () => benchJobs, root: () => BENCH_ROOT, public: publicBench, result: benchToolResult },
   // 一站式分析：toolbox_analyze 的回执里让调用方用 toolbox_job 查，这里必须能被找到
   { kind: 'analyze', map: () => analyzeJobs, root: () => ANALYZE_ROOT, public: publicAnalyze, result: analyzeToolResult },
 ]
@@ -2308,6 +2299,11 @@ const analyzeTool = {
       frameWidth: { type: 'integer', minimum: 256, maximum: 2400, description: '单帧缩放后的宽度，默认取配置（1000）。' },
       height: { type: 'integer', minimum: 120, maximum: 2160, description: '本地文件不用下载，此项无意义；直链时控制下载短边上限。' },
       concurrency: { type: 'integer', minimum: 1, maximum: 8, description: '画面并发数，默认 1。' },
+      // 模型推理参数（2026-11-30 补）。execute 里一直在传，但 schema 没声明，
+      // 导致 agent 调不动，配置项只能靠配置页改。
+      numCtx: { type: 'integer', minimum: 512, maximum: 131072, description: '上下文窗口，默认取配置（8192）。调大能塞更多拼图，但更吃显存。' },
+      numPredict: { type: 'integer', minimum: 64, maximum: 8192, description: '单次最多生成多少 token，默认取配置（600）。' },
+      timeoutSec: { type: 'integer', minimum: 30, maximum: 7200, description: '单次模型调用超时秒数，默认取配置（600）。' },
       summary: { type: 'boolean', description: '画面是否让模型写摘要，默认 true。' },
       waitSeconds: { type: 'integer', minimum: 30, maximum: 3600, description: '最多等多少秒，默认 900。' },
     },
@@ -2446,7 +2442,7 @@ const toolboxJobTool = {
       list: { type: 'boolean', description: 'true 时列出最近的任务，不需要 id。' },
       kind: {
         type: 'string',
-        enum: ['video', 'clip', 'prosody', 'batch', 'cluster', 'diarize', 'bench', 'analyze'],
+        enum: ['video', 'clip', 'prosody', 'diarize', 'analyze'],
         description: '和 list 一起用，只列某一类。',
       },
       limit: { type: 'integer', minimum: 1, maximum: 100, description: 'list 时最多列几条，默认 20。' },
@@ -2817,7 +2813,7 @@ const cacheCleanTool = {
     properties: {
       kind: {
         type: 'string',
-        enum: ['all', 'runs', 'clips', 'prosody', 'analyze', 'batches', 'clusters', 'diarize', 'bench', 'cache'],
+        enum: ['all', 'runs', 'clips', 'prosody', 'analyze', 'diarize', 'cache'],
         description: '清哪一类，默认 all。'
       },
       all: { type: 'boolean', description: '连任务目录一起删，默认只清中间产物。' },
@@ -2853,304 +2849,6 @@ const cacheCleanTool = {
     return kind === 'all' ? cleanAll(options) : cleanKind(kind, options)
   }
 }
-
-const videoSummaryTool = {
-  name: 'video_summary',
-  description:
-    '用本机 Ollama 视觉模型逐帧观看并总结一条 B 站视频：下载最高可用清晰度、抽帧、拼成带时间戳的拼图，再逐张识别，最后返回摘要与报告路径。'
-    + '适合用户说「总结/看看这条 B 站视频」。默认 maxSheets=12（覆盖 12 个时间段），单张约 50–70 秒。'
-    + '抽帧密度可调：想看得更细就给 interval（比如 0.5 秒一帧）、maxSheets 调大（上限 500）、或 density:"max"。'
-    + '本机不在意时间成本时，interval:0.5 + maxSheets:100 能把一部长片逐半秒看一遍。'
-    + '若返回 status=running，用 toolbox_job({ id }) 带 jobId 查询，不要重复启动。'
-    + 'height 控制下载分辨率（短边，默认 1080）。'
-    + '推荐 qwen3.5:4b；qwen3-vl:4b 在这台机器上会返回空内容，不要用。',
-  parameters: {
-    type: 'object',
-    properties: {
-      url: {
-        type: 'string',
-        description: 'B 站视频链接或 BV 号。'
-      },
-      model: {
-        type: 'string',
-        enum: ['qwen3.5:4b'],
-        description: '本地视觉模型；目前只支持推荐的 qwen3.5:4b。'
-      },
-      maxSheets: {
-        type: 'integer',
-        minimum: 1,
-        maximum: 500,
-        description: '最多拼图张数，默认 12。越大覆盖越细，耗时越长。本机不怕慢可以给到 100 以上。'
-      },
-      interval: {
-        type: 'number',
-        minimum: 0.05,
-        maximum: 3600,
-        description: '抽帧间隔秒数。给了就严格按它走（不再有 1 秒下限）。0.5 = 每半秒一帧，1 = 每秒一帧。不填则按时长和 maxSheets 自动算。'
-      },
-      minInterval: {
-        type: 'number',
-        minimum: 0.05,
-        maximum: 60,
-        description: '自动规划时的间隔下限，默认取配置（1.0）。配合 density:"max" 决定抽多密。'
-      },
-      density: {
-        type: 'string',
-        enum: ['budget', 'max', 'smart'],
-        description: 'budget=在 maxSheets 预算内均匀铺满（默认，快）；max=不管预算，按 minInterval 抽到最密（细，慢）。'
-      },
-      framesPerSheet: {
-        type: 'integer',
-        minimum: 1,
-        maximum: 12,
-        description: '每张拼图放几帧，默认 4。9 能一屏看更多但每格更小。'
-      },
-      perRow: {
-        type: 'integer',
-        minimum: 1,
-        maximum: 4,
-        description: '拼图每行几格，默认 2。'
-      },
-      numCtx: {
-        type: 'integer',
-        minimum: 1024,
-        maximum: 131072,
-        description: '模型上下文长度，默认取配置（8192）。图大时调大能减少截断。'
-      },
-      numPredict: {
-        type: 'integer',
-        minimum: 100,
-        maximum: 8192,
-        description: '单张拼图最多生成多少 token，默认取配置（600）。'
-      },
-      timeoutSec: {
-        type: 'integer',
-        minimum: 30,
-        maximum: 3600,
-        description: '单次模型调用超时秒数，默认取配置（600）。'
-      },
-      sheetWidth: {
-        type: 'integer',
-        minimum: 256,
-        maximum: 2400,
-        description: '拼图总宽，默认取配置（1000）。单格宽 = 这个值 ÷ perRow。直接决定模型能读出多少字。'
-      },
-      frameWidth: {
-        type: 'integer',
-        minimum: 256,
-        maximum: 2400,
-        description: '单帧缩放后的宽度，默认取配置（1000）。'
-      },
-      summary: {
-        type: 'boolean',
-        description: '是否额外让模型写一段摘要，默认 true。'
-      },
-      includeReport: {
-        type: 'boolean',
-        description: '是否在返回值里带完整逐格报告（最多 12000 字），默认 true。'
-      },
-      waitSeconds: {
-        type: 'integer',
-        minimum: 30,
-        maximum: 14400,
-        description: '本次工具调用最多等待多少秒；超时返回 running 和 jobId。默认 900，细抽帧时可以给到 3600 以上。'
-      },
-      height: {
-        type: 'integer',
-        minimum: 120,
-        maximum: 2160,
-        description: '下载分辨率上限（短边），默认 1080。竖屏片也适用——判据是短边而不是 height。'
-      },
-      start: {
-        oneOf: [{ type: 'string' }, { type: 'number' }],
-        description: '只看这一段：起始时间。支持 "90"、"1:30"、"0:01:30" 三种写法。给了 start 就不再看整条。'
-      },
-      end: {
-        oneOf: [{ type: 'string' }, { type: 'number' }],
-        description: '只看这一段：结束时间（和 start 配对）。和 duration 二选一。'
-      },
-      duration: {
-        oneOf: [{ type: 'string' }, { type: 'number' }],
-        description: '只看这一段：长度（和 start 配对）。和 end 二选一。'
-      },
-      concurrency: {
-        type: 'integer',
-        minimum: 1,
-        maximum: 8,
-        description: '同时分析几张拼图，默认 1（串行）。'
-          + '只在显卡够大、模型能全部进显存时调大才有意义（2-3 通常最快）；'
-          + '模型只能部分进显存（GPU/CPU 混合）时，并发会让推理互相争抢，可能比串行还慢。'
-      }
-    },
-    required: ['url']
-  },
-  output: {
-    schema: {
-      type: 'object',
-      additionalProperties: true,
-      properties: {
-        ok: { type: 'boolean' },
-        jobId: { type: 'string' },
-        status: { type: 'string' },
-        stage: { oneOf: [{ type: 'string' }, { type: 'null' }] },
-        title: { oneOf: [{ type: 'string' }, { type: 'null' }] },
-        requestedRange: { oneOf: [{ type: 'object' }, { type: 'null' }] },
-        watchedRange: { oneOf: [{ type: 'string' }, { type: 'null' }] },
-        uploader: { oneOf: [{ type: 'string' }, { type: 'null' }] },
-        videoDescription: { oneOf: [{ type: 'string' }, { type: 'null' }] },
-        summaryIsModelGenerated: { type: 'boolean' },
-        summaryCaveat: { oneOf: [{ type: 'string' }, { type: 'null' }] },
-        unstableOcr: { type: 'array' },
-        sheets: { type: 'number' },
-        analyzed: { type: 'number' },
-        total: { type: 'number' },
-        summary: { type: 'string' },
-        report: { type: 'string' },
-        reportTruncated: { type: 'boolean' },
-        outDir: { type: 'string' },
-        reportPath: { type: 'string' },
-        // 2026-11-28：这些早就在返回里了，schema 没声明。
-        // 使用者反馈「回执只印一格画面」——排查发现 render 没用 entries，
-        // schema 缺声明也可能让数据被过滤，补齐。
-        entries: {
-          type: 'array',
-          description: '逐格内容（时间/场景/动作/画面文字），按时间排序。'
-            + '默认前 80 条；更多见 entriesPath。'
-        },
-        entriesTotal: { type: 'number' },
-        entriesOmitted: { type: 'number' },
-        entriesPath: { type: 'string' },
-        analysisPath: { type: 'string' },
-        maxSheetsCapped: { type: 'boolean' },
-        effectiveMaxSheets: { type: 'number' },
-        wantedMaxSheets: { oneOf: [{ type: 'number' }, { type: 'null' }] },
-        error: { oneOf: [{ type: 'string' }, { type: 'null' }] },
-        progress: { type: 'object' },
-        note: { type: 'string' },
-        log: { type: 'array' }
-      }
-    },
-    render: (_args, value) => {
-      if (!value || !value.ok) {
-        return [{ type: 'text', text: '视频总结未完成（' + String((value && value.status) || '') + '）：' + String((value && (value.error || value.note)) || '') }]
-      }
-      const lines = [
-        '视频总结完成：' + (value.title || value.jobId) + ' · ' + value.analyzed + '/' + value.total + ' 张拼图'
-      ]
-      if (value.uploader) lines.push('UP 主：' + value.uploader)
-      // 只看了某一段必须写在前面，否则会以为整条都看过了
-      if (value.watchedRange) {
-        lines.push('')
-        lines.push('⚠ 只看了 ' + value.watchedRange + ' 这一段，不是整条视频')
-      }
-      // OCR 不稳定：必须在摘要前面说，否则读者会先信了摘要里的人名
-      if (value.unstableOcr && value.unstableOcr.length) {
-        lines.push('')
-        lines.push('⚠ 画面文字 OCR 不稳定（同一处被读成多种写法，真实内容可能都不是）：')
-        for (const u of value.unstableOcr.slice(0, 5)) lines.push('  ' + u)
-      }
-      if (value.summary) {
-        lines.push('')
-        lines.push('摘要（模型生成，仅供参考）：')
-        lines.push(String(value.summary).slice(0, 600))
-      }
-      if (value.summaryCaveat) {
-        lines.push('')
-        lines.push('⚠ ' + value.summaryCaveat)
-      }
-      lines.push('')
-      // 逐格内容（2026-11-28）。
-      // 使用者：「回执只印了一格画面，盘上 48 格是齐的。
-      // 这意味着我不能只读回执，每次都得记得去翻盘。」
-      // 根因：entries 早就算好并返回了，但 render 里没用它。
-      if (Array.isArray(value.entries) && value.entries.length) {
-        lines.push('')
-        lines.push('逐格内容（' + value.entries.length + ' 条'
-          + (value.entriesOmitted ? '，另有 ' + value.entriesOmitted + ' 条见文件' : '')
-          + '）：')
-        for (const e of value.entries) {
-          const parts = []
-          if (e.scene) parts.push(e.scene)
-          if (e.action) parts.push(e.action)
-          if (e.text) parts.push('「' + e.text + '」')
-          lines.push('  ' + (e.time || '--:--') + '  ' + parts.join(' · '))
-        }
-        if (value.entriesPath) {
-          lines.push('  （完整清单：' + value.entriesPath + '）')
-        }
-      }
-
-      lines.push('输出：' + value.outDir)
-      return [{ type: 'text', text: lines.join('\n') }]
-    }
-  },
-  async execute(args) {
-    const input = normalizeInput(args && args.url)
-    if (!input) throw new Error('video_summary: 需要一个 B 站视频链接或 BV 号')
-    if (!isAllowedHost(input)) throw new Error('video_summary: 目前只支持 bilibili.com / b23.tv 的链接')
-    const running = activeJob()
-    if (running) throw new Error('video_summary: 已有任务在运行（' + running.id + '），请用 toolbox_job({ id }) 查询')
-    // 慢模型（qwen3-vl:4b）在这台机器上返回空内容——按 SLOW_MODELS 名单拦，
-    // 不再拿模型名和某个常量比相等（那个常量为 null，永远比不中）。
-    const model = String(resolveModel(args && args.model))
-    if (SLOW_MODELS().has(model)) {
-      throw new Error('video_summary: ' + model + ' 在显存不足的机器上会返回空内容；请改用 ' + FALLBACK_MODEL
-        + '（或在配置里把 model.name 改回去）')
-    }
-    const sheetCap = Number(cfg('video', 'maxSheetsHardCap', 200)) || 200
-    const wantSheets = Math.max(1, Number(args && args.maxSheets) || 12)
-    const maxSheets = Math.max(1, Math.min(sheetCap, wantSheets))
-    // schema 允许到 500，但实际被 maxSheetsHardCap 夹住。用户传 300 会变 200，
-    // 之前完全静默——现在记下来，回执里说明。
-    const maxSheetsCapped = wantSheets > sheetCap
-    const interval = Number(args && args.interval)
-    const waitSeconds = Math.max(30, Math.min(14400, Number(args && args.waitSeconds) || 900))
-    const includeReport = !(args && args.includeReport === false)
-    if (Number.isFinite(interval) && interval > 0 && interval < 0.05) {
-      throw new Error('video_summary: interval 最小 0.05 秒（ffmpeg 抽帧的实用下限）')
-    }
-    const start = args && args.start !== undefined && String(args.start).trim() !== '' ? args.start : undefined
-    const end = args && args.end !== undefined && String(args.end).trim() !== '' ? args.end : undefined
-    const segDuration = args && args.duration !== undefined && String(args.duration).trim() !== '' ? args.duration : undefined
-    if (end !== undefined && segDuration !== undefined) {
-      throw new Error('video_summary: end 和 duration 只能给一个')
-    }
-    const job = startJob(input, {
-      maxSheetsCapped,
-      wantSheets,
-      effectiveMaxSheets: maxSheets,
-      model,
-      summary: !(args && args.summary === false),
-      maxSheets,
-      interval: Number.isFinite(interval) && interval > 0 ? interval : undefined,
-      minInterval: Number(args && args.minInterval) || undefined,
-      density: args && args.density === 'max' ? 'max' : undefined,
-      framesPerSheet: Number(args && args.framesPerSheet) || undefined,
-      perRow: Number(args && args.perRow) || undefined,
-      sheetWidth: Number(args && args.sheetWidth) || undefined,
-      frameWidth: Number(args && args.frameWidth) || undefined,
-      height: Number(args && args.height) || undefined,
-      numCtx: Number(args && args.numCtx) || undefined,
-      numPredict: Number(args && args.numPredict) || undefined,
-      timeoutSec: Number(args && args.timeoutSec) || undefined,
-      concurrency: Number(args && args.concurrency) || 1,
-      start,
-      end,
-      duration: segDuration
-    })
-    // 记下本次请求的时间段，回执里要说明"只看了这一段"
-    job.requestedRange = (start !== undefined || end !== undefined || segDuration !== undefined)
-      ? { start: start ?? null, end: end ?? null, duration: segDuration ?? null }
-      : null
-    const finished = await waitForJob(job, waitSeconds * 1000)
-    if (finished.status === 'done' || finished.status === 'error') {
-      return finishedToolResult(finished, includeReport)
-    }
-    return runningToolResult(finished)
-  }
-}
-
-
 // ---------------------------------------------------------------------------
 // 片段截取：本地文件 / 直链 / B 站链接 → 截取指定起始与长度的片段
 // ---------------------------------------------------------------------------
@@ -3945,62 +3643,6 @@ function loadProsodies() {
   }
 }
 
-function loadBatches() {
-  try {
-    const entries = readdirSync(BATCH_ROOT, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => {
-        let mtime = 0
-        try {
-          mtime = statSync(path.join(BATCH_ROOT, entry.name)).mtimeMs
-        } catch {
-          mtime = 0
-        }
-        return { name: entry.name, mtime }
-      })
-      .sort((a, b) => b.mtime - a.mtime)
-      .slice(0, MAX_JOBS())
-    for (const entry of entries) {
-      if (batches.has(entry.name)) continue
-      const outDir = path.join(BATCH_ROOT, entry.name)
-      let meta = {}
-      try {
-        meta = JSON.parse(readFileSync(path.join(outDir, "job.json"), "utf8"))
-      } catch {
-        meta = {}
-      }
-      let payload = null
-      try {
-        payload = JSON.parse(readFileSync(path.join(outDir, "batch.json"), "utf8"))
-      } catch {
-        payload = null
-      }
-      batches.set(entry.name, {
-        id: entry.name,
-        kind: "batch",
-        dir: meta.dir || "",
-        labelFrom: meta.labelFrom || "auto",
-        dataset: meta.dataset || "tone",
-        outDir,
-        status: payload ? "done" : "error",
-        stage: payload ? "已完成" : "失败",
-        createdAt: meta.createdAt || entry.mtime,
-        endedAt: meta.endedAt || null,
-        error: payload ? null : (meta.error || "上次运行被中断"),
-        total: payload ? (payload.total || 0) : (meta.total || 0),
-        analyzed: payload ? (payload.analyzed || 0) : (meta.analyzed || 0),
-        byLabel: payload ? (payload.byLabel || {}) : (meta.byLabel || {}),
-        log: [],
-        child: null,
-        logStream: null,
-        finalized: true
-      })
-    }
-  } catch {
-    /* history is best effort */
-  }
-}
-
 /**
  * 从磁盘恢复一站式分析任务。
  *
@@ -4744,122 +4386,6 @@ const prosodyAnalyzeTool = {
     return result
   }
 }
-
-const prosodyLabelTool = {
-  name: 'prosody_label',
-  description:
-    '记一条声音笔记：你对某段音频的观察，可以带一个短标签。'
-    + 'note 是正文（主要用法），label 可选。'
-    + '例如 note:"7.76 秒里断了 9 次，平均 0.86 秒一次"，label:"哭腔"。'
-    + '这个功能**不是**攒情绪训练样本——实测情绪分类 13.9% 低于随机 16.7%，那条路已证伪。'
-    + '但"断几次""自相关多少 Hz""响度标准差多大"这类观察是可靠的，值得记下来回看。'
-    + 'action=list 列出已有笔记，dataset 填 note 只看自己的，limit 限制条数。',
-  parameters: {
-    type: 'object',
-    properties: {
-      action: {
-        type: 'string',
-        enum: ['add', 'list'],
-        description: 'add（默认）记一条笔记；list 列出已有记录。'
-      },
-      note: { type: 'string', description: '笔记正文：你观察到什么。这是主要字段。' },
-      label: { type: 'string', description: '短标签（可选）：哭腔 / 雨声 / 鼓点 ……' },
-      dataset: { type: 'string', description: '属于哪个数据集，默认 tone；自己写的笔记用 note。' },
-      prosodyId: { type: 'string', description: '关联到某个韵律分析结果。' },
-      source: { type: 'string', description: '音频路径或来源（没有 prosodyId 时用）。' },
-      start: { type: 'number', description: '这段从第几秒开始。' },
-      end: { type: 'number', description: '这段到第几秒结束。' },
-      text: { type: 'string', description: '这段说的是什么（可选）。' },
-      limit: { type: 'integer', description: 'list 时最多列几条，默认 50。' }
-    }
-  },
-  output: {
-    schema: {
-      type: 'object',
-      additionalProperties: true,
-      properties: {
-        ok: { type: 'boolean' },
-        label: { type: 'object' },
-        labels: { type: 'array' },
-        count: { type: 'number' },
-        total: { type: 'number' },
-        tally: { type: 'object' },
-        datasets: { type: 'object' },
-        file: { type: 'string' },
-        note: { type: 'string' }
-      }
-    },
-    render: (_args, value) => {
-      if (value && Array.isArray(value.labels)) {
-        // 用返回值里现成的 tally（按筛选后集合统计），不再自己数 labels——
-        // labels 受 limit 截断，自己数会得出"只有 50 条"这种错结论。
-        const tally = (value && value.tally) || {}
-        const parts = Object.keys(tally).map((k) => k + ' ' + tally[k]).join(' · ')
-        const shown = value.labels.length
-        const hit = Number(value.count) || 0
-        const tail = shown < hit ? '（列出最近 ' + shown + ' 条）' : ''
-        return [{ type: 'text', text: '命中 ' + hit + ' 条' + tail + '：' + (parts || '（空）') }]
-      }
-      return [{ type: 'text', text: '已记下标签：' + String((value && value.label && value.label.label) || '') }]
-    }
-  },
-  async execute(args) {
-    const action = (args && args.action) || 'add'
-    if (action === 'list') {
-      // dataset / label 筛选是从 prosody_labels 合并过来的——
-      // 那个工具只是本工具的 list 快捷方式，没必要占一个工具位。
-      const datasetFilter = args && args.dataset ? String(args.dataset).trim() : null
-      const labelFilter = args && args.label ? String(args.label).trim() : null
-      const all = readLabels()
-      // dataset 筛选用共用的 filterByDataset（和路由那边同一套逻辑），
-      // 别在这里重写一份——0.18.0 之前那个 list 快捷工具和路由各写过一遍，
-      // 两边对 "未标 dataset" 的处理不一样，是隐患。
-      const scoped = filterByDataset(all, datasetFilter)
-      const filtered = labelFilter
-        ? scoped.filter((item) => String(item.label || '') === labelFilter)
-        : scoped
-      const limit = Math.max(1, Math.min(500, Number(args && args.limit) || 50))
-      // count 是"筛选后命中多少条"（和返回的 labels 上限无关），
-      // total 是"标注池一共多少条"——这两个以前分开在旧工具里，容易看混，
-      // 现在都在同一个返回值里，并在 count 的描述里写清楚。
-      return {
-        ok: true,
-        labels: filtered.slice(-limit),
-        count: filtered.length,
-        total: all.length,
-        // tally 按筛选后的集合统计（不是全池），这样"只看 caisa"时看到的分布
-        // 就是 caisa 内部的分布，不会混进 tone/note。
-        tally: (() => {
-          const t = {}
-          for (const item of scoped) {
-            const key = String(item.label || '未标')
-            t[key] = (t[key] || 0) + 1
-          }
-          return t
-        })(),
-        datasets: datasetTally(all),
-        file: LABELS_FILE
-      }
-    }
-    const label = String((args && args.label) || '').trim()
-    const note = String((args && args.note) || '').trim()
-    // 笔记为主：只要有一边内容就能存
-    if (!label && !note) throw new Error('prosody_label: 至少给 note（观察正文）或 label（短标签）')
-    const record = addLabel({
-      dataset: args && args.dataset ? String(args.dataset) : (note ? 'note' : 'tone'),
-      label,
-      note,
-      prosodyId: args && args.prosodyId ? String(args.prosodyId) : null,
-      source: args && args.source ? String(args.source) : null,
-      start: Number.isFinite(Number(args && args.start)) ? Number(args.start) : null,
-      end: Number.isFinite(Number(args && args.end)) ? Number(args.end) : null,
-      text: args && args.text ? String(args.text) : null
-    })
-    return { ok: true, label: record, note: '已存到 ' + LABELS_FILE }
-  }
-}
-
-
 // ---------------------------------------------------------------------------
 // 缓存清理：报告生成后，中间产物（源视频、解码 wav、抽出的帧）就没用了
 // ---------------------------------------------------------------------------
@@ -4996,10 +4522,7 @@ const CLEAN_ROOTS = {
   clips: () => CLIP_ROOT,
   prosody: () => PROSODY_ROOT,
   analyze: () => ANALYZE_ROOT,
-  batches: () => BATCH_ROOT,
-  clusters: () => CLUSTER_ROOT,
   diarize: () => DIARIZE_ROOT,
-  bench: () => BENCH_ROOT
 }
 
 /**
@@ -5136,10 +4659,7 @@ function cleanKind(kind, options = {}) {
       clips: () => clips,
       prosody: () => prosodies,
       analyze: () => analyzeJobs,
-      batches: () => batches,
-      clusters: () => clusterJobs,
       diarize: () => diarizeJobs,
-      bench: () => benchJobs
     }
     const map = mapOf[kind] ? mapOf[kind]() : null
     if (map) {
@@ -5188,43 +4708,8 @@ function safeCount(dir) {
 // 批量导入：一个文件夹的音频 → 逐条韵律分析 → 特征和标签攒成对照表
 // ---------------------------------------------------------------------------
 
-const BATCH_SCRIPT = fileURLToPath(new URL('./lib/batch_import.py', import.meta.url))
-const BATCH_ROOT = process.env.XIYOUNG_BATCH_ROOT || path.join(TOOLBOX_HOME, 'batches')
 
 /** @type {Map<string, any>} */
-const batches = new Map()
-
-function activeBatch() {
-  return [...batches.values()].find((job) => job.status === 'running' || job.status === 'queued')
-}
-
-function publicBatch(job) {
-  return {
-    id: job.id,
-    kind: 'batch',
-    dir: job.dir,
-    labelFrom: job.labelFrom,
-    dataset: job.dataset || 'tone',
-    status: job.status,
-    stage: job.stage || null,
-    createdAt: job.createdAt,
-    endedAt: job.endedAt || null,
-    error: job.error || null,
-    total: job.total || 0,
-    analyzed: job.analyzed || 0,
-    byLabel: job.byLabel || {},
-    outDir: job.outDir,
-    log: job.log.slice(-120)
-  }
-}
-
-function writeBatchMeta(job) {
-  try {
-    writeFileSync(path.join(job.outDir, 'job.json'), JSON.stringify(publicBatch(job), null, 2), 'utf8')
-  } catch {
-    /* best effort */
-  }
-}
 
 function appendBatchLog(job, chunk) {
   pumpLog(job, chunk, {
@@ -5239,130 +4724,6 @@ function appendBatchLog(job, chunk) {
     },
   })
 }
-
-function startBatch(dir, options = {}) {
-  // 空目录（或没有音频）提前拦下，别跑一遍 python 再报"没有生成 batch.json"
-  const audioExt = /\.(wav|mp3|m4a|flac|ogg|opus|aac|wma|webm|mp4|mkv|mov|avi|flv|ts|m4v)$/i
-  let audioCount = 0
-  const countAudio = (d, depth = 0) => {
-    if (depth > 6) return
-    let entries = []
-    try {
-      entries = readdirSync(d, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const entry of entries) {
-      if (entry.isDirectory()) countAudio(path.join(d, entry.name), depth + 1)
-      else if (audioExt.test(entry.name)) audioCount += 1
-    }
-  }
-  countAudio(dir)
-  if (audioCount === 0) {
-    throw new BadRequestError(
-      '这个文件夹里没有音频文件（支持 wav/mp3/m4a/flac/ogg/mp4/mkv/mov 等）：' + dir
-    )
-  }
-
-  const id = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14) + '-' + randomUUID().slice(0, 8)
-  const outDir = path.join(BATCH_ROOT, id)
-  mkdirSync(outDir, { recursive: true })
-  let logStream = null
-  try {
-    logStream = createWriteStream(path.join(outDir, 'job.log'), { flags: 'a' })
-    logStream.on('error', () => {})
-  } catch {
-    logStream = null
-  }
-
-  const job = {
-    id,
-    kind: 'batch',
-    dir,
-    labelFrom: options.labelFrom || 'auto',
-    csv: options.csv || null,
-    dataset: options.dataset || 'tone',
-    outDir,
-    status: 'running',
-    stage: '准备中',
-    createdAt: Date.now(),
-    endedAt: null,
-    error: null,
-    total: 0,
-    analyzed: 0,
-    byLabel: {},
-    log: [],
-    child: null,
-    logStream,
-    finalized: false
-  }
-  batches.set(id, job)
-  pruneMap(batches)
-  writeBatchMeta(job)
-
-  const args = [BATCH_SCRIPT, dir, '--outdir', outDir, '--label-from', job.labelFrom]
-  if (job.csv) args.push('--csv', job.csv)
-
-  const child = spawn(PYTHON, args, {
-    cwd: BATCH_ROOT,
-    env: pythonEnv(),
-    windowsHide: true
-  })
-  job.child = child
-  child.stdout.setEncoding('utf8')
-  child.stderr.setEncoding('utf8')
-  child.stdout.on('data', (chunk) => appendBatchLog(job, chunk))
-  child.stderr.on('data', (chunk) => appendBatchLog(job, chunk))
-  child.on('error', (error) => {
-    job.error = String(error && error.message ? error.message : error)
-    finishBatch(job)
-  })
-  child.on('close', (code) => finishBatch(job, code === null ? 1 : code))
-  return job
-}
-
-function finishBatch(job, code) {
-  if (job.finalized) return
-  job.finalized = true
-  job.endedAt = Date.now()
-  const jsonPath = path.join(job.outDir, 'batch.json')
-  let payload = null
-  try {
-    if (existsSync(jsonPath)) payload = JSON.parse(readFileSync(jsonPath, 'utf8'))
-  } catch {
-    payload = null
-  }
-  if (payload) {
-    job.status = 'done'
-    job.stage = '已完成'
-    job.total = payload.total || job.total
-    job.analyzed = payload.analyzed || 0
-    job.byLabel = payload.byLabel || {}
-  } else {
-    job.status = 'error'
-    job.stage = '失败'
-    if (!job.error) job.error = '没有生成 batch.json'
-    appendBatchLog(job, '[batch] ' + job.error)
-  }
-  if (job.logStream) {
-    try {
-      job.logStream.end()
-    } catch {
-      /* closed */
-    }
-    job.logStream = null
-  }
-  writeBatchMeta(job)
-}
-
-function readBatchPayload(job) {
-  try {
-    return JSON.parse(readFileSync(path.join(job.outDir, 'batch.json'), 'utf8'))
-  } catch {
-    return null
-  }
-}
-
 /** 把批量结果里的每条写进 labels.json，和手工标注同一个池子。 */
 function importBatchLabels(job, payload, dataset) {
   if (!payload || !Array.isArray(payload.records)) return { added: 0 }
@@ -5435,169 +4796,12 @@ function importBatchLabels(job, payload, dataset) {
   if (added > 0) writeLabels(existing)
   return { added, skipped: skipped.length ? skipped : undefined }
 }
-
-async function waitForBatch(job, timeoutMs) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (job.status === 'done' || job.status === 'error') return job
-    await new Promise((resolve) => setTimeout(resolve, 900))
-  }
-  return job
-}
-
-function batchToolResult(job, options = {}) {
-  const payload = readBatchPayload(job)
-  const records = payload && Array.isArray(payload.records) ? payload.records : []
-  const includeRecords = options.includeRecords !== false
-  let imported = null
-  if (job.status === 'done' && options.importLabels !== false) {
-    try {
-      imported = importBatchLabels(job, payload)
-    } catch (error) {
-      imported = { added: 0, error: String(error && error.message ? error.message : error) }
-    }
-  }
-  return {
-    ok: job.status === 'done',
-    batchId: job.id,
-    status: job.status,
-    stage: job.stage || null,
-    dir: job.dir,
-    labelFrom: job.labelFrom,
-    total: payload ? payload.total : job.total,
-    analyzed: payload ? payload.analyzed : job.analyzed,
-    byLabel: payload ? payload.byLabel : job.byLabel,
-    skipped: payload ? payload.skipped : [],
-    records: includeRecords ? records : records.length,
-    importedLabels: imported,
-    outDir: job.outDir,
-    reportPath: path.join(job.outDir, 'batch.md'),
-    error: job.error || null,
-    note: job.status === 'done' ? null : '批量导入仍在运行；用 toolbox_job({ id }) 查询。',
-    log: job.log.slice(-15)
-  }
-}
-
-const prosodyBatchTool = {
-  name: 'prosody_batch',
-  description:
-    '批量导入一个文件夹里的音频：逐条跑本机韵律分析，按目录名或文件名推出语气标签，攒成"数字 ↔ 标签"的对照表。'
-    + '认三种摆法：<dir>/催/001.m4a（目录名）、<dir>/催-001.m4a（文件名前缀）、<dir>/labels.csv（两列：文件名,标签）。'
-    + '完成后默认把每条写进标注池（用 prosody_label 传 action:list 能查到），features 字段带上该条的全部韵律数字。'
-    + '返回每个标签的条数和汇总；includeRecords=false 只返回统计不返回逐条。',
-  parameters: {
-    type: 'object',
-    properties: {
-      dir: { type: 'string', description: '要导入的文件夹（绝对路径）。' },
-      labelFrom: {
-        type: 'string',
-        enum: ['auto', 'directory', 'filename', 'csv'],
-        description: '标签从哪来，默认 auto（优先 csv，其次目录名，再文件名前缀）。'
-      },
-      csv: { type: 'string', description: '标签 CSV 路径（可选，默认找目录里的 labels.csv）。' },
-      dataset: { type: 'string', description: '这批样本属于哪个数据集，默认 tone（你自己的语气录音）。CASIA 之类的公开语料用 caisa 之类区分开。' },
-      includeRecords: { type: 'boolean', description: '是否返回逐条特征，默认 true。' },
-      importLabels: { type: 'boolean', description: '是否写进标注池，默认 true。' },
-      waitSeconds: { type: 'integer', minimum: 10, maximum: 3600, description: '本次最多等多少秒，默认 600。' }
-    },
-    required: ['dir']
-  },
-  output: {
-    schema: {
-      type: 'object',
-      additionalProperties: true,
-      properties: {
-        ok: { type: 'boolean' },
-        batchId: { type: 'string' },
-        status: { type: 'string' },
-        stage: { oneOf: [{ type: 'string' }, { type: 'null' }] },
-        dir: { type: 'string' },
-        labelFrom: { type: 'string' },
-        total: { type: 'number' },
-        analyzed: { type: 'number' },
-        byLabel: { type: 'object' },
-        skipped: { type: 'array' },
-        records: { oneOf: [{ type: 'array' }, { type: 'number' }] },
-        importedLabels: { oneOf: [{ type: 'object' }, { type: 'null' }] },
-        outDir: { type: 'string' },
-        reportPath: { type: 'string' },
-        error: { oneOf: [{ type: 'string' }, { type: 'null' }] },
-        note: { oneOf: [{ type: 'string' }, { type: 'null' }] },
-        log: { type: 'array' }
-      }
-    },
-    render: (_args, value) => {
-      if (!value || value.status !== 'done') {
-        return [{ type: 'text', text: '批量导入未完成（' + String((value && value.status) || '') + '）：' + String((value && (value.error || value.note)) || '') }]
-      }
-      const labels = value.byLabel || {}
-      const parts = Object.keys(labels).map((k) => k + ' ' + labels[k]).join(' · ')
-      return [{
-        type: 'text',
-        text: '批量导入完成：' + value.analyzed + '/' + value.total + ' 条，' + Object.keys(labels).length + ' 个标签\n'
-          + parts + '\n'
-          + (value.importedLabels ? '写入标注池 ' + (value.importedLabels.added || 0) + ' 条\n' : '')
-          + '报告：' + value.reportPath
-      }]
-    }
-  },
-  async execute(args) {
-    const dir = String((args && args.dir) || '').trim().replace(/^"(.*)"$/, '$1').trim()
-    if (!dir) throw new Error('prosody_batch: 需要一个文件夹路径')
-    if (!existsSync(dir)) throw new Error('prosody_batch: 找不到文件夹 ' + dir)
-    const running = activeBatch()
-    if (running) throw new Error('prosody_batch: 已有批量任务在跑（' + running.id + '），请用 toolbox_job({ id }) 查询')
-    const labelFrom = ['auto', 'directory', 'filename', 'csv'].includes(args && args.labelFrom) ? args.labelFrom : 'auto'
-    const waitSeconds = Math.max(10, Math.min(3600, Number(args && args.waitSeconds) || 600))
-    const job = startBatch(dir, { labelFrom, csv: args && args.csv ? String(args.csv) : null, dataset: args && args.dataset ? String(args.dataset) : 'tone' })
-    const finished = await waitForBatch(job, waitSeconds * 1000)
-    return batchToolResult(finished, {
-      includeRecords: !(args && args.includeRecords === false),
-      importLabels: !(args && args.importLabels === false)
-    })
-  }
-}
-
-
 // ---------------------------------------------------------------------------
 // 说话人聚类：一批音频 → 嵌入 → 聚类 → "大致有几个人"
 // ---------------------------------------------------------------------------
 
-const CLUSTER_SCRIPT = fileURLToPath(new URL('./lib/speaker_cluster.py', import.meta.url))
-const CLUSTER_ROOT = process.env.XIYOUNG_CLUSTER_ROOT || path.join(TOOLBOX_HOME, 'clusters')
 
 /** @type {Map<string, any>} */
-const clusterJobs = new Map()
-
-function activeCluster() {
-  return [...clusterJobs.values()].find((job) => job.status === 'running' || job.status === 'queued')
-}
-
-function publicCluster(job) {
-  return {
-    id: job.id,
-    kind: 'cluster',
-    dir: job.dir,
-    status: job.status,
-    stage: job.stage || null,
-    createdAt: job.createdAt,
-    endedAt: job.endedAt || null,
-    error: job.error || null,
-    total: job.total || 0,
-    analyzed: job.analyzed || 0,
-    clusterCount: job.clusterCount || 0,
-    outDir: job.outDir,
-    log: job.log.slice(-120)
-  }
-}
-
-function writeClusterMeta(job) {
-  try {
-    writeFileSync(path.join(job.outDir, 'job.json'), JSON.stringify(publicCluster(job), null, 2), 'utf8')
-  } catch {
-    /* best effort */
-  }
-}
 
 function appendClusterLog(job, chunk) {
   pumpLog(job, chunk, {
@@ -5612,162 +4816,6 @@ function appendClusterLog(job, chunk) {
     },
   })
 }
-
-function startCluster(dir, options = {}) {
-  const audioExt = /\.(wav|mp3|m4a|flac|ogg|opus|aac|wma|webm|mp4|mkv|mov|avi|flv|ts|m4v)$/i
-  let audioCount = 0
-  const countAudio = (d, depth = 0) => {
-    if (depth > 6) return
-    let entries = []
-    try {
-      entries = readdirSync(d, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const entry of entries) {
-      if (entry.isDirectory()) countAudio(path.join(d, entry.name), depth + 1)
-      else if (audioExt.test(entry.name)) audioCount += 1
-    }
-  }
-  countAudio(dir)
-  if (audioCount === 0) {
-    throw new BadRequestError('这个文件夹里没有音频文件：' + dir)
-  }
-  if (audioCount < 2) {
-    throw new BadRequestError('聚类至少要 2 条音频，这个文件夹只有 ' + audioCount + ' 条')
-  }
-
-  const id = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14) + '-' + randomUUID().slice(0, 8)
-  const outDir = path.join(CLUSTER_ROOT, id)
-  mkdirSync(outDir, { recursive: true })
-  let logStream = null
-  try {
-    logStream = createWriteStream(path.join(outDir, 'job.log'), { flags: 'a' })
-    logStream.on('error', () => {})
-  } catch {
-    logStream = null
-  }
-
-  const job = {
-    id,
-    kind: 'cluster',
-    dir,
-    outDir,
-    status: 'running',
-    stage: '准备中',
-    createdAt: Date.now(),
-    endedAt: null,
-    error: null,
-    total: audioCount,
-    analyzed: 0,
-    clusterCount: 0,
-    log: [],
-    child: null,
-    logStream,
-    finalized: false
-  }
-  clusterJobs.set(id, job)
-  pruneMap(clusterJobs)
-  writeClusterMeta(job)
-
-  const args = [CLUSTER_SCRIPT, dir, '--outdir', outDir]
-  const seed = Number(options.seed)
-  if (Number.isFinite(seed) && seed > 0) args.push('--seed', String(seed))
-  const merge = Number(options.merge)
-  if (Number.isFinite(merge) && merge > 0) args.push('--merge', String(merge))
-
-  const child = spawn(PYTHON, args, {
-    cwd: CLUSTER_ROOT,
-    env: pythonEnv(),
-    windowsHide: true
-  })
-  job.child = child
-  child.stdout.setEncoding('utf8')
-  child.stderr.setEncoding('utf8')
-  child.stdout.on('data', (chunk) => appendClusterLog(job, chunk))
-  child.stderr.on('data', (chunk) => appendClusterLog(job, chunk))
-  child.on('error', (error) => {
-    job.error = String(error && error.message ? error.message : error)
-    finishCluster(job)
-  })
-  child.on('close', (code) => finishCluster(job, code === null ? 1 : code))
-  return job
-}
-
-function finishCluster(job, code) {
-  if (job.finalized) return
-  job.finalized = true
-  job.endedAt = Date.now()
-  const jsonPath = path.join(job.outDir, 'clusters.json')
-  let payload = null
-  try {
-    if (existsSync(jsonPath)) payload = JSON.parse(readFileSync(jsonPath, 'utf8'))
-  } catch {
-    payload = null
-  }
-  if (payload) {
-    job.status = 'done'
-    job.stage = '已完成'
-    job.analyzed = payload.analyzed || 0
-    job.clusterCount = payload.clusterCount || 0
-  } else {
-    job.status = 'error'
-    job.stage = '失败'
-    if (!job.error) {
-      const reason = pickErrorLine(job.outDir)
-      job.error = '没有生成 clusters.json' + (reason ? '\n原因：' + reason : '')
-    }
-    appendClusterLog(job, '[cluster] ' + job.error)
-  }
-  if (job.logStream) {
-    try {
-      job.logStream.end()
-    } catch {
-      /* closed */
-    }
-    job.logStream = null
-  }
-  writeClusterMeta(job)
-}
-
-function readClusterPayload(job) {
-  try {
-    return JSON.parse(readFileSync(path.join(job.outDir, 'clusters.json'), 'utf8'))
-  } catch {
-    return null
-  }
-}
-
-async function waitForCluster(job, timeoutMs) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (job.status === 'done' || job.status === 'error') return job
-    await new Promise((resolve) => setTimeout(resolve, 900))
-  }
-  return job
-}
-
-function clusterToolResult(job) {
-  const payload = readClusterPayload(job)
-  return {
-    ok: job.status === 'done',
-    clusterId: job.id,
-    status: job.status,
-    stage: job.stage || null,
-    dir: job.dir,
-    total: payload ? payload.total : job.total,
-    analyzed: payload ? payload.analyzed : job.analyzed,
-    clusterCount: payload ? payload.clusterCount : job.clusterCount,
-    groups: payload ? payload.groups : [],
-    skipped: payload ? payload.skipped : [],
-    outDir: job.outDir,
-    reportPath: path.join(job.outDir, 'clusters.md'),
-    error: job.error || null,
-    note: job.status === 'done' ? null : '聚类仍在运行；用 toolbox_job({ id }) 查询。',
-    log: job.log.slice(-15)
-  }
-}
-
 const COMPARE_SCRIPT = fileURLToPath(new URL('./lib/speaker_compare.py', import.meta.url))
 
 /**
@@ -5908,81 +4956,6 @@ const speakerCompareTool = {
     return payload
   }
 }
-
-const speakerClusterTool = {
-  name: 'speaker_cluster',
-  description:
-    '把一批音频按说话人聚类，回答「这里面大致有几个人、哪几条像」。'
-    + '用 Resemblyzer 算 256 维说话人嵌入，再按「种子分组 + 质心合并」聚类。'
-    + '注意：这不做身份识别——不说「这是谁」，只说「哪几条像」；'
-    + '声音相近的人会被并到一起（实测 CASIA 里 liuchanhg 与 zhaoquanyin 之间就有 0.717）。'
-    + '需要先装 resemblyzer（pip install resemblyzer webrtcvad-wheels）。',
-  parameters: {
-    type: 'object',
-    properties: {
-      dir: { type: 'string', description: '音频文件夹路径（至少 2 条）。' },
-      seed: { type: 'number', description: '种子分组阈值，默认 0.82。调高会让分组更碎。' },
-      merge: { type: 'number', description: '质心合并阈值，默认 0.75。调高会让分组更碎。' },
-      waitSeconds: { type: 'integer', minimum: 10, maximum: 1800, description: '最多等多少秒，默认 300。' }
-    },
-    required: ['dir']
-  },
-  output: {
-    schema: {
-      type: 'object',
-      additionalProperties: true,
-      properties: {
-        ok: { type: 'boolean' },
-        clusterId: { type: 'string' },
-        status: { type: 'string' },
-        stage: { oneOf: [{ type: 'string' }, { type: 'null' }] },
-        dir: { type: 'string' },
-        total: { type: 'number' },
-        analyzed: { type: 'number' },
-        clusterCount: { type: 'number' },
-        groups: { type: 'array' },
-        skipped: { type: 'array' },
-        outDir: { type: 'string' },
-        reportPath: { type: 'string' },
-        error: { oneOf: [{ type: 'string' }, { type: 'null' }] },
-        note: { oneOf: [{ type: 'string' }, { type: 'null' }] },
-        log: { type: 'array' }
-      }
-    },
-    render: (_args, value) => {
-      if (!value || !value.ok) {
-        return [{ type: 'text', text: '聚类未完成（' + String((value && value.status) || '') + '）：' + String((value && (value.error || value.note)) || '') }]
-      }
-      const lines = [
-        '聚类完成：' + value.analyzed + ' 条音频，聚成 ' + value.clusterCount + ' 组',
-        ''
-      ]
-      for (let i = 0; i < value.groups.length; i++) {
-        const g = value.groups[i]
-        const coh = g.cohesion !== null ? '组内相似度 ' + g.cohesion : '单条'
-        lines.push('组 ' + (i + 1) + '（' + g.size + ' 条，' + coh + '）')
-        for (const f of g.files) lines.push('  · ' + f)
-      }
-      lines.push('')
-      lines.push('注意：这只是在说「哪几条像」，不是「这是谁」。')
-      lines.push('报告：' + value.reportPath)
-      return [{ type: 'text', text: lines.join('\n') }]
-    }
-  },
-  async execute(args) {
-    const dir = String((args && args.dir) || '').trim().replace(/^"(.*)"$/, '$1').trim()
-    if (!dir) throw new Error('speaker_cluster: 需要一个文件夹路径')
-    if (!existsSync(dir)) throw new Error('speaker_cluster: 找不到文件夹 ' + dir)
-    const running = activeCluster()
-    if (running) throw new Error('speaker_cluster: 已有聚类在跑（' + running.id + '），请用 toolbox_job({ id }) 查询')
-    const waitSeconds = Math.max(10, Math.min(1800, Number(args && args.waitSeconds) || 300))
-    const job = startCluster(dir, { seed: args && args.seed, merge: args && args.merge })
-    const finished = await waitForCluster(job, waitSeconds * 1000)
-    return clusterToolResult(finished)
-  }
-}
-
-
 // ---------------------------------------------------------------------------
 // 单条音频的说话人分离
 // ---------------------------------------------------------------------------
@@ -6237,40 +5210,8 @@ const speakerDiarizeTool = {
 // 特征判别力评测：这批数字到底能不能分开人/情绪
 // ---------------------------------------------------------------------------
 
-const BENCH_SCRIPT = fileURLToPath(new URL('./lib/benchmark.py', import.meta.url))
-const BENCH_ROOT = process.env.XIYOUNG_BENCH_ROOT || path.join(TOOLBOX_HOME, 'bench')
 
 /** @type {Map<string, any>} */
-const benchJobs = new Map()
-
-function activeBench() {
-  return [...benchJobs.values()].find((job) => job.status === 'running' || job.status === 'queued')
-}
-
-function publicBench(job) {
-  return {
-    id: job.id,
-    kind: 'bench',
-    dir: job.dir,
-    feature: job.feature,
-    status: job.status,
-    stage: job.stage || null,
-    createdAt: job.createdAt,
-    endedAt: job.endedAt || null,
-    error: job.error || null,
-    samples: job.samples || 0,
-    outDir: job.outDir,
-    log: job.log.slice(-120)
-  }
-}
-
-function writeBenchMeta(job) {
-  try {
-    writeFileSync(path.join(job.outDir, 'job.json'), JSON.stringify(publicBench(job), null, 2), 'utf8')
-  } catch {
-    /* best effort */
-  }
-}
 
 function appendBenchLog(job, chunk) {
   pumpLog(job, chunk, {
@@ -6283,241 +5224,6 @@ function appendBenchLog(job, chunk) {
     },
   })
 }
-
-function startBench(dir, options = {}) {
-  const audioExt = /\.(wav|mp3|m4a|flac|ogg|opus|aac|wma|mp4|mkv|mov|avi)$/i
-  let count = 0
-  const walk = (d, depth = 0) => {
-    if (depth > 6) return
-    let entries = []
-    try {
-      entries = readdirSync(d, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const e of entries) {
-      if (e.isDirectory()) walk(path.join(d, e.name), depth + 1)
-      else if (audioExt.test(e.name)) count += 1
-    }
-  }
-  walk(dir)
-  if (count < 4) {
-    throw new BadRequestError('评测至少要 4 条音频，这个文件夹有 ' + count + ' 条')
-  }
-
-  const id = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14) + '-' + randomUUID().slice(0, 8)
-  const outDir = path.join(BENCH_ROOT, id)
-  mkdirSync(outDir, { recursive: true })
-  let logStream = null
-  try {
-    logStream = createWriteStream(path.join(outDir, 'job.log'), { flags: 'a' })
-    logStream.on('error', () => {})
-  } catch {
-    logStream = null
-  }
-
-  const feature = ['all', 'rhythm', 'mfcc', 'embedding'].includes(options.feature) ? options.feature : 'all'
-  const job = {
-    id,
-    kind: 'bench',
-    dir,
-    feature,
-    outDir,
-    status: 'running',
-    stage: '准备中',
-    createdAt: Date.now(),
-    endedAt: null,
-    error: null,
-    samples: 0,
-    log: [],
-    child: null,
-    logStream,
-    finalized: false
-  }
-  benchJobs.set(id, job)
-  pruneMap(benchJobs)
-  writeBenchMeta(job)
-
-  const args = [BENCH_SCRIPT, dir, '--outdir', outDir, '--feature', feature]
-  const limit = Number(options.limitPerLabel)
-  if (Number.isFinite(limit) && limit > 0) args.push('--limit-per-label', String(limit))
-
-  const child = spawn(PYTHON, args, {
-    cwd: BENCH_ROOT,
-    env: pythonEnv(),
-    windowsHide: true
-  })
-  job.child = child
-  child.stdout.setEncoding('utf8')
-  child.stderr.setEncoding('utf8')
-  child.stdout.on('data', (chunk) => appendBenchLog(job, chunk))
-  child.stderr.on('data', (chunk) => appendBenchLog(job, chunk))
-  child.on('error', (error) => {
-    job.error = String(error && error.message ? error.message : error)
-    finishBench(job)
-  })
-  child.on('close', (code) => finishBench(job, code === null ? 1 : code))
-  return job
-}
-
-function finishBench(job, code) {
-  if (job.finalized) return
-  job.finalized = true
-  job.endedAt = Date.now()
-  const jsonPath = path.join(job.outDir, 'benchmark.json')
-  let payload = null
-  try {
-    if (existsSync(jsonPath)) payload = JSON.parse(readFileSync(jsonPath, 'utf8'))
-  } catch {
-    payload = null
-  }
-  if (payload) {
-    job.status = 'done'
-    job.stage = '已完成'
-    job.samples = payload.samples || job.samples
-  } else {
-    job.status = 'error'
-    job.stage = '失败'
-    if (!job.error) {
-      const reason = pickErrorLine(job.outDir)
-      job.error = '没有生成 benchmark.json' + (reason ? '\n原因：' + reason : '')
-    }
-    appendBenchLog(job, '[bench] ' + job.error)
-  }
-  if (job.logStream) {
-    try {
-      job.logStream.end()
-    } catch {
-      /* closed */
-    }
-    job.logStream = null
-  }
-  writeBenchMeta(job)
-}
-
-function readBenchPayload(job) {
-  try {
-    return JSON.parse(readFileSync(path.join(job.outDir, 'benchmark.json'), 'utf8'))
-  } catch {
-    return null
-  }
-}
-
-async function waitForBench(job, timeoutMs) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (job.status === 'done' || job.status === 'error') return job
-    await new Promise((resolve) => setTimeout(resolve, 900))
-  }
-  return job
-}
-
-function benchToolResult(job) {
-  const payload = readBenchPayload(job)
-  return {
-    ok: job.status === 'done',
-    benchId: job.id,
-    status: job.status,
-    stage: job.stage || null,
-    dir: job.dir,
-    samples: payload ? payload.samples : job.samples,
-    labels: payload ? payload.labels : [],
-    results: payload ? payload.results : {},
-    outDir: job.outDir,
-    reportPath: path.join(job.outDir, 'benchmark.md'),
-    error: job.error || null,
-    note: job.status === 'done' ? null : '评测仍在运行；用 toolbox_job({ id }) 查询。',
-    log: job.log.slice(-15)
-  }
-}
-
-const benchTool = {
-  name: 'toolbox_benchmark',
-  description:
-    '评测特征判别力：这批数字到底能不能分开人/情绪？'
-    + '给一个带标签的文件夹（子目录名 = 标签），跑三个任务：'
-    + '分标签（N 选 1）、判同标签（2 选 1，用平衡准确率）、距离间隔。'
-    + '对比三档特征：韵律 6 维 / MFCC 13 维 / 说话人嵌入 256 维。'
-    + '每项都给随机基线——**分标签准确率接近基线就说明分不开**。'
-    + '注意：判同标签必须看平衡准确率，总准确率会被类别不平衡骗到。',
-  parameters: {
-    type: 'object',
-    properties: {
-      dir: { type: 'string', description: '带标签的文件夹（子目录名 = 标签）。' },
-      feature: {
-        type: 'string',
-        enum: ['all', 'rhythm', 'mfcc', 'embedding'],
-        description: '测哪档特征，默认 all（三档都测）。'
-      },
-      limitPerLabel: { type: 'integer', description: '每个标签最多取几条，默认 40。' },
-      waitSeconds: { type: 'integer', minimum: 30, maximum: 3600, description: '最多等多少秒，默认 600。' }
-    },
-    required: ['dir']
-  },
-  output: {
-    schema: {
-      type: 'object',
-      additionalProperties: true,
-      properties: {
-        ok: { type: 'boolean' },
-        benchId: { type: 'string' },
-        status: { type: 'string' },
-        stage: { oneOf: [{ type: 'string' }, { type: 'null' }] },
-        dir: { type: 'string' },
-        samples: { type: 'number' },
-        labels: { type: 'array' },
-        results: { type: 'object' },
-        outDir: { type: 'string' },
-        reportPath: { type: 'string' },
-        error: { oneOf: [{ type: 'string' }, { type: 'null' }] },
-        note: { oneOf: [{ type: 'string' }, { type: 'null' }] },
-        log: { type: 'array' }
-      }
-    },
-    render: (_args, value) => {
-      if (!value || !value.ok) {
-        return [{ type: 'text', text: '评测未完成（' + String((value && value.status) || '') + '）：' + String((value && (value.error || value.note)) || '') }]
-      }
-      const lines = [
-        '评测完成：' + value.samples + ' 条，' + (value.labels || []).length + ' 个标签',
-        '',
-        '特征'.padEnd(22) + '分标签'.padEnd(10) + '随机'.padEnd(8) + '判同标签'.padEnd(10) + '距离差',
-        ''
-      ]
-      const names = { rhythm: '韵律 6 维', mfcc: 'MFCC 13 维', embedding: '嵌入 256 维' }
-      for (const key of ['rhythm', 'mfcc', 'embedding']) {
-        const r = value.results[key]
-        if (!r) continue
-        lines.push(
-          (names[key] || key).padEnd(20) +
-          (r.labelAcc + '%').padEnd(10) +
-          (r.labelBaseline + '%').padEnd(8) +
-          (r.sameBalanced + '%').padEnd(10) +
-          (r.gap !== null ? r.gap.toFixed(3) : '-')
-        )
-      }
-      lines.push('')
-      lines.push('判读：分标签准确率接近随机基线 → 分不开；判同标签接近 50% → 没判别力。')
-      lines.push('报告：' + value.reportPath)
-      return [{ type: 'text', text: lines.join('\n') }]
-    }
-  },
-  async execute(args) {
-    const dir = String((args && args.dir) || '').trim().replace(/^"(.*)"$/, '$1').trim()
-    if (!dir) throw new Error('toolbox_benchmark: 需要一个文件夹路径')
-    if (!existsSync(dir)) throw new Error('toolbox_benchmark: 找不到文件夹 ' + dir)
-    const running = activeBench()
-    if (running) throw new Error('toolbox_benchmark: 已有评测在跑（' + running.id + '），请用 toolbox_job({ id }) 查询')
-    const waitSeconds = Math.max(30, Math.min(3600, Number(args && args.waitSeconds) || 600))
-    const job = startBench(dir, {
-      feature: args && args.feature,
-      limitPerLabel: args && args.limitPerLabel
-    })
-    const finished = await waitForBench(job, waitSeconds * 1000)
-    return benchToolResult(finished)
-  }
-}
-
 function loadHistory() {
   try {
     const entries = readdirSync(WORK_ROOT, { withFileTypes: true })
@@ -6693,18 +5399,9 @@ async function collectHealth() {
     prosodyScript: PROSODY_SCRIPT,
     prosodyScriptExists: existsSync(PROSODY_SCRIPT),
     labelFile: LABELS_FILE,
-    batchRoot: BATCH_ROOT,
-    batchScript: BATCH_SCRIPT,
-    batchScriptExists: existsSync(BATCH_SCRIPT),
-    clusterRoot: CLUSTER_ROOT,
-    clusterScript: CLUSTER_SCRIPT,
-    clusterScriptExists: existsSync(CLUSTER_SCRIPT),
     diarizeRoot: DIARIZE_ROOT,
     diarizeScript: DIARIZE_SCRIPT,
     diarizeScriptExists: existsSync(DIARIZE_SCRIPT),
-    benchRoot: BENCH_ROOT,
-    benchScript: BENCH_SCRIPT,
-    benchScriptExists: existsSync(BENCH_SCRIPT),
     // Python 包状态（2026-11-27）：前端据此显示「缺哪些包」并给安装按钮。
     // probePythonDeps 已经缓存 60 秒，不会每次都起 python。
     pythonDeps: probePythonDeps(),
@@ -6768,18 +5465,14 @@ export function apply(ctx) {
   try {
     mkdirSync(PROSODY_ROOT, { recursive: true })
     mkdirSync(LABEL_ROOT, { recursive: true })
-    mkdirSync(BATCH_ROOT, { recursive: true })
-    mkdirSync(CLUSTER_ROOT, { recursive: true })
-    mkdirSync(DIARIZE_ROOT, { recursive: true })
-    mkdirSync(BENCH_ROOT, { recursive: true })
-    mkdirSync(ANALYZE_ROOT, { recursive: true })
+        mkdirSync(DIARIZE_ROOT, { recursive: true })
+      mkdirSync(ANALYZE_ROOT, { recursive: true })
   } catch (error) {
     console.warn('xiyoungtools: could not create the prosody directory', error)
   }
   loadHistory()
   loadClips()
   loadProsodies()
-  loadBatches()
   loadAnalyzes()
 
   const register = (routePath, handler, label) => {

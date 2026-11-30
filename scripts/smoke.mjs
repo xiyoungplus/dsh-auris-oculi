@@ -310,8 +310,6 @@ const audioSubTabs = [
   { labels: ['截取与韵律', '截取'], name: 'clip' },
   { labels: ['截取与韵律', '韵律与转写'], name: 'prosody' },
   { labels: ['截取与韵律', '声纹'], name: 'voice' },
-  { labels: ['截取与韵律', '批量分析'], name: 'batch' },
-  { labels: ['截取与韵律', '笔记'], name: 'label' },
 ]
 for (const sub of audioSubTabs) {
   try {
@@ -320,21 +318,6 @@ for (const sub of audioSubTabs) {
     ok('sub=' + sub.name + ' 渲染通过')
   } catch (error) {
     fail('sub=' + sub.name + ' 渲染崩溃: ' + error.message)
-  }
-}
-
-console.log('\n=== 批量页两种模式 ===')
-for (const mode of ['import', 'cluster']) {
-  try {
-    const tree = clickPath(['截取与韵律', '批量分析'], {})
-    // select 不是 button：直接改它的 onChange 再重新渲染
-    const select = findSelectByValue(tree, mode)
-    if (!select) throw new Error('找不到模式下拉框')
-    select.props.onChange({ target: { value: mode } })
-    renderNode(renderPageWith({}), rt)
-    ok('batch mode=' + mode + ' 渲染通过')
-  } catch (error) {
-    fail('batch mode=' + mode + ' 渲染崩溃: ' + error.message)
   }
 }
 

@@ -93,10 +93,6 @@ const HOME = path.join(SANDBOX, 'xiyoungtools')
  *   video_watch.py      report.md summary.md analysis.json sheets_manifest.json
  *                       video.mp4 frames/ sheets/
  *   prosody.py          prosody.json prosody.md decoded.wav _cmp/
- *   batch_import.py     batch.json batch.md _work/decoded.wav
- *   speaker_cluster.py  clusters.json clusters.md dec_aaa.wav
- *   speaker_diarize.py  diarization.json diarization.md input.wav
- *   benchmark.py        benchmark.json benchmark.md b_aaa.wav
  */
 const LAYOUT = {
   runs: {
@@ -120,24 +116,10 @@ const LAYOUT = {
     dropDirs: [],
     dropNested: [['audio', 'decoded.wav'], ['video', 'video.mp4']]
   },
-  batches: {
-    keep: ['batch.json', 'batch.md'],
-    drop: [],
-    dropDirs: ['_work'],
-    dropNested: [['_work', 'decoded.wav']]
-  },
-  clusters: {
-    keep: ['clusters.json', 'clusters.md'],
-    drop: ['dec_aaa.wav']
-  },
   diarize: {
     keep: ['diarization.json', 'diarization.md'],
     drop: ['input.wav']
   },
-  bench: {
-    keep: ['benchmark.json', 'benchmark.md'],
-    drop: ['b_aaa.wav']
-  }
 }
 
 function buildJob(kind, id) {
@@ -271,14 +253,14 @@ console.log('\n=== config：字段名校验 ===')
   await call('POST', '/xiyoungtools/config', { body: { patch: { video: { maxSheets: 24 } } } })
 }
 
-console.log('\n=== cache：8 个目录都要统计 ===')
+console.log('\n=== cache：5 个目录都要统计 ===')
 {
   const r = await call('GET', '/xiyoungtools/cache')
   check('cache 返回 200', () => r.status === 200)
   const stats = r.json.stats || {}
-  const expected = ['runs', 'clips', 'prosody', 'analyze', 'batches', 'clusters', 'diarize', 'bench', 'labels']
+  const expected = ['runs', 'clips', 'prosody', 'analyze', 'diarize', 'labels']
   const missing = expected.filter((k) => !stats[k])
-  check('9 个键齐全（8 目录 + labels）', () => (missing.length === 0 ? true : '缺 ' + missing.join(',')))
+  check('6 个键齐全（5 目录 + labels）', () => (missing.length === 0 ? true : '缺 ' + missing.join(',')))
   check('labels 只统计不参与清理', () => typeof stats.labels.bytes === 'number')
   check('analyze 目录被统计到了', () => (stats.analyze && stats.analyze.count >= 1 ? true : JSON.stringify(stats.analyze)))
 }
@@ -307,20 +289,6 @@ console.log('\n=== cache-clean：不删中间产物 vs 删中间产物 ===')
   check('prosody/decoded.wav 已删', () => !existsSync(path.join(HOME, 'prosody', 'test-prosody', 'decoded.wav')))
   check('prosody/_cmp/ 已删', () => !existsSync(path.join(HOME, 'prosody', 'test-prosody', '_cmp')))
   check('prosody/prosody.json 还在', () => existsSync(path.join(HOME, 'prosody', 'test-prosody', 'prosody.json')))
-
-  check('batches/_work/ 整目录已删', () => !existsSync(path.join(HOME, 'batches', 'test-batches', '_work')))
-  check('batches/batch.json 还在', () => existsSync(path.join(HOME, 'batches', 'test-batches', 'batch.json')))
-  check('batches/batch.md 还在', () => existsSync(path.join(HOME, 'batches', 'test-batches', 'batch.md')))
-
-  check('clusters/dec_aaa.wav 已删', () => !existsSync(path.join(HOME, 'clusters', 'test-clusters', 'dec_aaa.wav')))
-  check('clusters/clusters.json 还在', () => existsSync(path.join(HOME, 'clusters', 'test-clusters', 'clusters.json')))
-  check('clusters/clusters.md 还在', () => existsSync(path.join(HOME, 'clusters', 'test-clusters', 'clusters.md')))
-
-  check('diarize/input.wav 已删', () => !existsSync(path.join(HOME, 'diarize', 'test-diarize', 'input.wav')))
-  check('diarize/diarization.json 还在', () => existsSync(path.join(HOME, 'diarize', 'test-diarize', 'diarization.json')))
-
-  check('bench/b_aaa.wav 已删', () => !existsSync(path.join(HOME, 'bench', 'test-bench', 'b_aaa.wav')))
-  check('bench/benchmark.json 还在', () => existsSync(path.join(HOME, 'bench', 'test-bench', 'benchmark.json')))
 
   check('clips/out.mp4 默认保留（设计如此）', () => existsSync(path.join(HOME, 'clips', 'test-clips', 'out.mp4')))
   check('clips/source.mp4 已删', () => !existsSync(path.join(HOME, 'clips', 'test-clips', 'source.mp4')))

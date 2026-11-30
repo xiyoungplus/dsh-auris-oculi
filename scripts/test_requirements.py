@@ -390,32 +390,29 @@ def t_all_highlights_have_reason():
     return "找不到依据生成逻辑"
 
 
-def t_entries_in_schema():
-    """entries 必须在 video_summary 的 schema 里声明。
+def t_analyze_reports_frame_content():
+    """画面逐格内容不能丢。
 
-    使用者反馈：回执只印一格画面。排查发现 render 没用 entries，
-    而且 schema 也没声明——可能被过滤。
+    2026-11-30 更新：video_summary 已并入 toolbox_analyze，
+    原来验证 video_summary 的 entries 渲染的两个断言随之作废。
+    但「逐格内容要能看到」这个需求是真实的——
+    现在由 toolbox_analyze 的 reportPath（report.md，video_watch.py 产出）承载。
+    这里验证回执里确实给了报告路径，否则用户看不到逐格内容。
     """
     idx = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
-    # 找 video_summary 的 schema 段
-    i = idx.find("name: 'video_summary'")
+    i = idx.find("name: 'toolbox_analyze'")
     if i < 0:
-        return "找不到 video_summary"
+        return "找不到 toolbox_analyze"
     j = idx.find("async execute", i)
-    seg = idx[i:j]
-    if "entries: {" not in seg:
-        return "schema 里没有 entries 声明"
-    return True
-
-
-def t_entries_in_render():
-    """render 里必须真的印 entries。"""
-    idx = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
-    if "逐格内容" not in idx:
-        return "render 里没有逐格内容"
-    if "value.entries" not in idx:
-        return "render 没读 value.entries"
-    return True
+    # render 必须真的把画面内容印出来——这是「回执只印一格」那个反馈的验收点
+    k = idx.find("render:", i)
+    rseg = idx[k:j] if k > 0 else ""
+    bad = []
+    if "【画面】" not in rseg:
+        bad.append("render 里没有【画面】段")
+    if "v.report" not in rseg:
+        bad.append("render 没读 video.report（逐格内容看不到）")
+    return True if not bad else "; ".join(bad)
 
 
 def t_transcript_no_truncate():
@@ -430,8 +427,7 @@ def t_transcript_no_truncate():
 
 
 check("每条亮点都有依据（不是只前三个）", t_all_highlights_have_reason)
-check("entries 在 schema 里声明", t_entries_in_schema)
-check("render 里真的印 entries", t_entries_in_render)
+check("逐格内容内联打印（video.report）", t_analyze_reports_frame_content)
 check("转写不截断", t_transcript_no_truncate)
 
 # ══════════════════════════════════════════════════════
