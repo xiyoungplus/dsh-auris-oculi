@@ -3104,6 +3104,24 @@ window.__ModuleLoader__.load({
         cfg ? h('div', { style: { marginTop: 18 } },
           h('div', { style: { fontSize: 12.5, color: C.accent, fontWeight: 600 } }, '音频与转写'),
 
+          row('转写后端',
+            select(a.transcribeBackend || 'auto', [
+              { value: 'auto', label: '自动 · 有 SenseVoice 就用它' },
+              { value: 'sensevoice', label: 'SenseVoice · 快' },
+              { value: 'whisper', label: 'Whisper · 最准' }
+            ], (val) => save({ audio: { transcribeBackend: val } })),
+            'Whisper 更准但 CPU 上慢'
+          ),
+
+          row('Whisper 模型',
+            select(a.whisperModel || 'medium', [
+              { value: 'small', label: 'small · 约 0.5GB 快' },
+              { value: 'medium', label: 'medium · 约 1.4GB 推荐' },
+              { value: 'large-v3', label: 'large-v3 · 约 3GB 最准' }
+            ], (val) => save({ audio: { whisperModel: val } })),
+            '首次用会自动下载'
+          ),
+
           row('转写块长',
             select(a.chunkSec, [
               { value: 5, label: '5 秒 · 最细' },

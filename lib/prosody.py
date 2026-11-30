@@ -477,7 +477,149 @@ def rebuild_sentences(chunks, min_sec=0.8, max_sec=12.0, gap_sec=0.45):
     return merged
 
 
-def transcribe(wav_path, model, tokens, language="zh"):
+# ---------------------------------------------------------------------------
+# Whisper 后端（2026-11-30）
+#
+# 为什么加：实测 SenseVoice 在中文同音字/人名/中英混说上错误明显。
+#   同一段 29 秒口语，「一块真的一个月」「吃上天的早餐」「走路现在外面在下雨」
+#   三处读不通；Whisper medium 全部修正。
+#   60 秒含人名的中英混说，SenseVoice 输出大量乱码，Whisper 干净。
+#
+# 代价：medium 模型 1.42GB（缓存后本地加载），CPU 上约 0.7 倍实时。
+#   所以默认不强制用——auto 模式下 SenseVoice 优先（快），
+#   想要最准的把 audio.transcribeBackend 设成 'whisper'。
+#
+# 可移植性（这是发布项目）：
+#   模型名/缓存目录/计算类型都走配置或环境变量，不写死本机路径。
+#   openai-whisper 自己管理模型下载和缓存（默认 ~/.cache/whisper）。
+# ---------------------------------------------------------------------------
+
+_WHISPER_CACHE = {}
+
+
+def whisper_available():
+    """Whisper 是否可用。返回 (ok, 原因)。"""
+    try:
+        import whisper  # noqa: F401
+    except ImportError:
+        return False, "没装 openai-whisper（pip install openai-whisper）"
+    try:
+        import torch  # noqa: F401
+    except ImportError:
+        return False, "没装 torch（openai-whisper 依赖它）"
+    return True, None
+
+
+def transcribe_whisper(wav_path, model_name="medium", language="zh", device=None):
+    """Whisper 后端。返回 (全文, 分段列表, 状态)。
+
+    状态语义与 SenseVoice 后端一致：ok / empty / punct / no_model / decode_fail。
+    这样调用方不需要关心用的是哪个后端。
+    """
+    ok, why = whisper_available()
+    if not ok:
+        print("[prosody] Whisper 不可用：%s" % why, flush=True)
+        return None, [], "no_model"
+
+    try:
+        import whisper
+    except ImportError:
+        return None, [], "no_model"
+
+    # 设备：默认自动。有 CUDA 用 CUDA，否则 CPU。
+    # 发布项目不能假设用户有 GPU，所以必须能降级。
+    if device is None:
+        device = os.environ.get("XIYOUNG_WHISPER_DEVICE", "").strip() or "auto"
+    if device == "auto":
+        try:
+            import torch
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+        except Exception:
+            device = "cpu"
+
+    key = "%s|%s" % (model_name, device)
+    model = _WHISPER_CACHE.get(key)
+    if model is None:
+        print("[prosody] 加载 Whisper %s（%s）..." % (model_name, device), flush=True)
+        try:
+            model = whisper.load_model(model_name, device=device)
+        except Exception as e:
+            print("[prosody] Whisper 模型加载失败：%s" % str(e)[:200], flush=True)
+            return None, [], "no_model"
+        _WHISPER_CACHE[key] = model
+
+    try:
+        result = model.transcribe(
+            wav_path,
+            language=None if str(language) == "auto" else str(language),
+            verbose=False,
+        )
+    except Exception as e:
+        print("[prosody] Whisper 转写失败：%s" % str(e)[:200], flush=True)
+        return None, [], "decode_fail"
+
+    segments = []
+    for seg in result.get("segments") or []:
+        txt = str(seg.get("text") or "").strip()
+        if not txt:
+            continue
+        segments.append({
+            "start": round(float(seg.get("start") or 0.0), 2),
+            "end": round(float(seg.get("end") or 0.0), 2),
+            "text": txt,
+        })
+
+    text = str(result.get("text") or "").strip()
+    if not segments and not text:
+        return None, [], "empty"
+
+    # 状态判定与 SenseVoice 后端保持一致
+    raw = text or "".join(s["text"] for s in segments)
+    if has_meaningful_text(raw):
+        status = "ok"
+    elif raw.strip():
+        status = "punct"
+    else:
+        status = "empty"
+    return (text or raw), segments, status
+
+
+def transcribe(wav_path, model=None, tokens=None, language="zh"):
+    """转写调度器。按 audio.transcribeBackend 选后端。
+
+    auto（默认）：有 SenseVoice 就用（快），没有才用 Whisper。
+    sensevoice   ：强制 SenseVoice，缺了报 no_model（不静默换后端）。
+    whisper      ：强制 Whisper，缺了报 no_model。
+
+    返回值契约不变：(全文, 分段列表, 状态)，两个后端语义一致。
+    """
+    backend = str(cfg_str("XIYOUNG_AUDIO_TRANSCRIBE_BACKEND", "auto") or "auto").lower()
+
+    if backend == "whisper":
+        name = cfg_str("XIYOUNG_WHISPER_MODEL", "medium") or "medium"
+        return transcribe_whisper(wav_path, model_name=name, language=language)
+
+    if backend == "sensevoice":
+        if not (model and tokens):
+            print("[prosody] 指定了 sensevoice 后端，但没找到模型", flush=True)
+            return None, [], "no_model"
+        return transcribe_sensevoice(wav_path, model, tokens, language)
+
+    # auto：SenseVoice 优先（快），没有再退 Whisper
+    if model and tokens:
+        return transcribe_sensevoice(wav_path, model, tokens, language)
+    ok, why = whisper_available()
+    if ok:
+        print("[prosody] 没找到 SenseVoice 模型，改用 Whisper", flush=True)
+        name = cfg_str("XIYOUNG_WHISPER_MODEL", "medium") or "medium"
+        return transcribe_whisper(wav_path, model_name=name, language=language)
+    print("[prosody] 没有可用的转写后端：%s" % (why or "原因未知"), flush=True)
+    return None, [], "no_model"
+
+
+
+def transcribe_sensevoice(wav_path, model, tokens, language="zh"):
+    """SenseVoice 后端（sherpa-onnx）。快，中文同音字偶尔错。"""
     """用 SenseVoice 转写，返回 (全文, 分段列表, 状态)。
 
     状态取值：
@@ -3682,11 +3824,22 @@ def main():
     # 和"这段确实没人说话"。之前两者都是 transcript=None，调用方没法判断。
     transcript_status = "skipped"
     if not args.no_transcribe:
+        # 后端由 transcribe() 调度器决定（audio.transcribeBackend）：
+        #   auto       有 SenseVoice 就用（快），没有退 Whisper
+        #   sensevoice 强制 SenseVoice
+        #   whisper    强制 Whisper（最准，但慢）
+        # model_info 可能为 None——Whisper 后端不需要它。
         model_info = find_sensevoice_model()
-        if model_info:
-            print("[prosody] 语音转文字", flush=True)
+        backend_cfg = str(cfg_str("XIYOUNG_AUDIO_TRANSCRIBE_BACKEND", "auto") or "auto")
+        if model_info or backend_cfg.lower() == "whisper":
+            print("[prosody] 语音转文字（后端=%s，实际=%s）"
+                  % (backend_cfg, "sensevoice" if (model_info and backend_cfg.lower() != "whisper") else "whisper"),
+                  flush=True)
             transcript, segments, transcript_status = transcribe(
-                wav, model_info[0], model_info[1], args.lang)
+                wav,
+                model_info[0] if model_info else None,
+                model_info[1] if model_info else None,
+                args.lang)
             if transcript_status == "ok" and transcript:
                 segments = attach_segments(segments, a, a["times"])
                 summary["transcript"] = transcript
@@ -3699,12 +3852,14 @@ def main():
             elif transcript_status == "empty":
                 print("[prosody] 模型跑完了但没出字（这段可能没人说话）", flush=True)
             elif transcript_status == "no_model":
-                print("[prosody] SenseVoice 模型加载失败（环境问题，不是音频问题）", flush=True)
+                print("[prosody] 转写模型不可用（环境问题，不是音频问题）。"
+                      "装 SenseVoice 模型或 pip install openai-whisper 都能解决。", flush=True)
             elif transcript_status == "decode_fail":
                 print("[prosody] 音频解码失败", flush=True)
         else:
             transcript_status = "no_model"
-            print("[prosody] 没找到 SenseVoice 模型，跳过转写", flush=True)
+            print("[prosody] 没有可用的转写后端（找不到 SenseVoice 模型，"
+                  "且 Whisper 未安装）。跳过转写。", flush=True)
     summary["transcriptStatus"] = transcript_status
 
     # 语速：需要转写的逐句时间。没有转写就没有这一项（不猜）。
