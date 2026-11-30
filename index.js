@@ -289,6 +289,38 @@ async function listDshModels() {
   return out
 }
 
+/**
+ * 模型服务的真实来源（provider）。
+ *
+ * 这里有两个不同的字段，混用过一次，代价是「LLM 可用=true，
+ * 但每次调用都报 no adapter registered for provider "buddy"」：
+ *
+ *   model.provider      —— 读者的推理引擎：ollama / qoder / trae / …
+ *   model.dshProvider   —— **DSH 运行时里服务适配器的注册名**，如
+ *                          deepseek-account、ollama、qoder、amd
+ *
+ * 空值时退回 model.provider，再退回当前真正可用的那个服务名。
+ * 都不行才返回空串，让上游照常报「还没选模型」。
+ */
+async function dshProviderId() {
+  const configured = String(
+    cfg('model', 'dshProvider', '') || cfg('model', 'provider', '') || ''
+  ).trim()
+  if (configured) return configured
+  if (!dshLlmAvailable()) return ''
+  try {
+    const providers = (await _dshLlm.listProviders()) || []
+    for (const p of providers) {
+      const id = String((p && (p.id || p.provider)) || '')
+      if (id) return id
+    }
+  } catch {
+    /* 拿不到就当作没配 */
+  }
+  return ''
+}
+
+/** 配置里写死 provider 用空串表示「跟随 DSH」，不会在加载后自动回填。 */
 // DSH 的数据根目录：优先用它自己的 DSH_HOME，回退到 ~/.dsh。
 // 写死 homedir()/.dsh 在自定义安装位置（或换了 DSH_HOME）时会指错地方。
 const DSH_HOME = process.env.DSH_HOME || path.join(homedir(), '.dsh')
@@ -798,7 +830,7 @@ async function dshGenerate(prompt, options = {}) {
   const role = String(options.role || 'text')
   const fieldOf = role === 'vision' ? 'dshVisionModel' : 'dshTextModel'
   const byRole = String(cfg('model', fieldOf, '') || '')
-  const provider = String(options.provider || cfg('model', 'dshProvider', '') || '')
+  const provider = String(options.provider || (await dshProviderId()) || '')
   const model = String(options.model || byRole || cfg('model', 'dshModel', '') || '')
   if (!provider || !model) {
     return {
@@ -5756,7 +5788,7 @@ export function apply(ctx) {
       }
 
       // ---- 1. 配置实际值 ----
-      const providerFromCfg = String(cfg('model', 'dshProvider', '') || '')
+      const providerFromCfg = await dshProviderId()
       const modelFromCfg = String(cfg('model', 'dshModel', '') || '')
       const textModelFromCfg = String(cfg('model', 'dshTextModel', '') || '')
 
