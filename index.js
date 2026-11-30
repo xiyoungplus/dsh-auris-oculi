@@ -2257,11 +2257,107 @@ function analyzeToolResult(job) {
       reportTruncated: videoReport.length > 12000,
       reportPath: path.join(job.outDir, 'video', 'report.md'),
     } : null,
+    // 音视频互相印证（B+C）。默认开——没画面是常态，必须说出来。
+    crossCheck: buildCrossCheck(videoReport, audio ? audio.transcript : null),
     outDir: job.outDir,
     log: job.log.slice(-20),
     error: job.error || null,
     note: job.status === 'done' ? null : '分析仍在运行；用 toolbox_job({ id }) 查询。',
   }
+}
+
+/**
+ * 从画面报告里提取每格的「字幕」行。
+ *
+ * 报告格式（video_watch.py 产出）：
+ *   ### 第 1 张（00:00-00:05）
+ *   - **00:00**　场景：...
+ *   字幕：无
+ *   字幕：清灰、新座子、12V针脚
+ *
+ * 返回 [{ time: '00:00', text: '清灰、新座子' } | { time, text: null }]
+ * text 为 null 表示这格明确写了「无」。
+ */
+function extractSubtitles(report) {
+  if (!report) return []
+  const out = []
+  // 同时认「- **00:00**」和「### 第 N 张（00:00-...）」两种时间戳
+  const lines = String(report).split(/\r?\n/)
+  let currentTime = null
+  for (const line of lines) {
+    const tm = line.match(/\*\*(\d{1,2}:\d{2})\*\*/)
+    if (tm) currentTime = tm[1]
+    // 字幕行：允许全角/半角冒号，允许前缀 - 或空格
+    const sm = line.match(/^[\s\-*]*字幕[：:]\s*(.*)$/)
+    if (sm) {
+      const raw = String(sm[1] || '').trim()
+      // 去掉包裹的括号/引号再判「无」——实测报告里两种写法都有：
+      //   字幕：无
+      //   字幕：（无）
+      // 第二种不剥括号会被当成正文。
+      const bare = raw.replace(/^[（(【\["'\s]+|[）)】\]"'\s]+$/g, '').trim()
+      const isNone = !bare || /^(无|没有|none|—|-|undefined|null)$/i.test(bare)
+      // 去掉可能的「（OCR，可能有误）」之类后缀
+      const cleaned = raw.replace(/[（(][^）)]*[）)]\s*$/, '').trim()
+      out.push({
+        time: currentTime,
+        text: isNone ? null : cleaned,
+        raw,
+      })
+    }
+  }
+  return out
+}
+
+/**
+ * 音视频印证（B+C）。
+ *
+ * C（默认开）：明确告诉读者「这段有没有画面佐证」。
+ *   实测同一段视频 33 处里 15 处字幕是「无」——没字幕是常态，不是例外。
+ *   如果不标注，读者会默认「没提到就是没有」，那是错的。
+ *
+ * B（列出两边证据，不自动判定一致）：
+ *   画面字幕和转写各自可能错，两个可疑来源的「一致」不能当证据。
+ *   所以只把两边的候选并列出来，判定交给读者。
+ */
+function buildCrossCheck(videoReport, transcript) {
+  const subs = extractSubtitles(videoReport)
+  const hasVideo = Boolean(videoReport && videoReport.trim())
+  const hasText = Boolean(transcript && String(transcript).trim())
+
+  // C：没有画面佐证时，明确说出来
+  const out = {
+    // 有没有画面这一路
+    videoAvailable: hasVideo,
+    // 有几格画面
+    sheetCount: subs.length,
+    // 其中几格有字幕、几格明确写「无」
+    withSubtitle: subs.filter((s) => s.text).length,
+    withoutSubtitle: subs.filter((s) => s.text === null).length,
+    // 有字幕的那些格（时间 + 内容），供读者对照
+    subtitles: subs.filter((s) => s.text).slice(0, 40),
+    // 转写有没有
+    transcriptAvailable: hasText,
+    // 给读者的提示语（C 的落地）
+    note: null,
+  }
+
+  if (!hasVideo) {
+    out.note = '这次没有画面佐证（只做了声音）。下面的文本全部来自转写，没有画面可以对照。'
+  } else if (!subs.length) {
+    out.note = '画面报告里没有识别到任何字幕。可能是画面没有文字，也可能是 OCR 没读出来——无法区分。'
+  } else if (out.withSubtitle === 0) {
+    out.note = '画面里 ' + subs.length + ' 格全部标注「无字幕」。'
+      + '这意味着这段视频没有可用的画面文字来印证转写，'
+      + '转写的可靠性只能靠音频本身。'
+  } else {
+    out.note = '画面 ' + subs.length + ' 格中，' + out.withSubtitle + ' 格有字幕、'
+      + out.withoutSubtitle + ' 格明确无字幕。'
+      + '有字幕的部分可以和转写对照——但两边都可能错（画面是 OCR，转写是 ASR），'
+      + '不一致时不要直接判定谁对，请看原文。'
+  }
+
+  return out
 }
 
 const analyzeTool = {
@@ -2324,6 +2420,8 @@ const analyzeTool = {
           uploader: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         audio: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         video: { oneOf: [{ type: 'object' }, { type: 'null' }] },
+    // 音视频互相印证：有没有画面佐证、几格有字幕
+    crossCheck: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         outDir: { type: 'string' },
         log: { type: 'array' },
         error: { oneOf: [{ type: 'string' }, { type: 'null' }] },
@@ -2369,6 +2467,28 @@ const analyzeTool = {
         const body = v.report.split('\n').filter((l) => l.trim() && !l.startsWith('#')).slice(0, 8)
         for (const l of body) lines.push('  ' + l.replace(/^[-*]\s+/, '').slice(0, 100))
       }
+      // 音视频互相印证（B+C）。放在画面之后——读者刚看完画面内容，
+      // 正好判断「这些画面文字和转写对不对得上」。
+      const cc = value.crossCheck
+      if (cc) {
+        lines.push('')
+        lines.push('【文字 vs 画面】')
+        lines.push('  ' + cc.note)
+        if (Array.isArray(cc.subtitles) && cc.subtitles.length) {
+          lines.push('')
+          lines.push('  画面字幕（' + cc.withSubtitle + ' 格有字）：')
+          for (const sub of cc.subtitles.slice(0, 10)) {
+            lines.push('    ' + (sub.time || '?') + '  ' + String(sub.text).slice(0, 50))
+          }
+          if (cc.subtitles.length > 10) {
+            lines.push('    …还有 ' + (cc.subtitles.length - 10) + ' 格，见报告')
+          }
+          lines.push('')
+          lines.push('  注：画面是 OCR、转写是 ASR，两边都可能错。')
+          lines.push('      不一致时不要直接判定谁对——看原文。')
+        }
+      }
+
       lines.push('')
       lines.push('输出：' + value.outDir)
       return [{ type: 'text', text: lines.join('\n') }]

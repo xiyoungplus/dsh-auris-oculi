@@ -390,6 +390,75 @@ def t_all_highlights_have_reason():
     return "找不到依据生成逻辑"
 
 
+def t_cross_check_declared():
+    """音视频印证的 crossCheck 要在 schema 里声明。
+
+    2026-11-30 加的 B+C：B=视频与转写各自出证据，C=无画面时标注。
+    C 的依据：实测同一段视频 33 处里 15 处字幕是「无」——没字幕是常态。
+    """
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    i = src.find("name: 'toolbox_analyze'")
+    if i < 0:
+        return "找不到 toolbox_analyze"
+    j = src.find("async execute", i)
+    seg = src[i:j]
+    # 查具体的声明形式，不是字符串存在——
+    # 注释里写「crossCheck removed」也含这个词，会漏掉
+    if "crossCheck: {" not in seg:
+        return "schema 里没有 crossCheck 声明"
+    # 还要确认 buildCrossCheck 真的实现了（不是空壳）
+    if "function buildCrossCheck(" not in src:
+        return "没有 buildCrossCheck 实现"
+    return True
+
+
+def t_cross_check_rendered():
+    """render 必须真的印【文字 vs 画面】段。
+
+    这是「算了但没渲染」的防护——crossCheck 算了但 render 没印，
+    和之前 entries / dshModels / semantic 三次踩的坑一样。
+    """
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    # 定位 render 段：从 render: 到 async execute
+    i = src.find("name: 'toolbox_analyze'")
+    j = src.find("async execute", i)
+    render_seg = src[i:j]
+    if "【文字 vs 画面】" not in render_seg:
+        return "render 里没有【文字 vs 画面】段"
+    # 必须读 value.crossCheck，不能只硬编码文字
+    if "value.crossCheck" not in render_seg:
+        return "render 没读 value.crossCheck（假渲染）"
+    # C 的落地：没画面时要有明确提示。
+    # 注意：这个提示语是 buildCrossCheck 生成的，不是 render 里的字面量。
+    # 之前查 render_seg 时只命中了 schema 注释里的同词，变异改掉函数里的
+    # 提示语就抓不住——所以这里查 buildCrossCheck 函数本身。
+    bi = src.find("function buildCrossCheck(")
+    if bi < 0:
+        return "没有 buildCrossCheck 实现"
+    be = src.find("const analyzeTool = {", bi)
+    build_seg = src[bi:be]
+
+    # 查「赋值语句」而不是词——buildCrossCheck 里「没有画面佐证」出现在注释里也有，
+    # 变异改掉实际赋值、注释还在，查词就抓不住（这个坑踩过）。
+    # 正确做法：找到 if (!hasVideo) 之后那行 out.note 赋值，验证它的内容。
+    ni = build_seg.find("if (!hasVideo)")
+    if ni < 0:
+        return "没找到「无画面」分支"
+    # 取这个分支后的 3 行
+    branch = build_seg[ni:ni + 400]
+    if "out.note = " not in branch:
+        return "无画面分支里没有 out.note 赋值（C 没落地）"
+    # 赋值内容必须提到「画面佐证」——这是给读者的关键信息
+    assign_line = ""
+    for line in branch.split(chr(10)):
+        if "out.note = " in line:
+            assign_line = line
+            break
+    if "画面佐证" not in assign_line:
+        return "无画面提示没说明「没有画面佐证」"
+    return True
+
+
 def t_analyze_reports_frame_content():
     """画面逐格内容不能丢。
 
@@ -428,6 +497,8 @@ def t_transcript_no_truncate():
 
 check("每条亮点都有依据（不是只前三个）", t_all_highlights_have_reason)
 check("逐格内容内联打印（video.report）", t_analyze_reports_frame_content)
+check("音视频印证声明了 crossCheck", t_cross_check_declared)
+check("音视频印证真的印出来了", t_cross_check_rendered)
 check("转写不截断", t_transcript_no_truncate)
 
 # ══════════════════════════════════════════════════════
