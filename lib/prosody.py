@@ -1179,6 +1179,15 @@ def spectral_features(y, sr, hop, n_fft=2048):
     # 预加重，和共振峰那边保持一致（提升高频，补偿声门波倾斜）
     pre = np.append(y[0], y[1:] - 0.97 * y[:-1]) if len(y) > 1 else y
 
+    # 样本数不够一个 n_fft（2048 点 = 128ms@16k）时不能做 STFT：
+    # librosa 会补零凑够，结果是「测出来的假值」——违背项目
+    # 「测不到留 NaN，不编 0」的原则（F4，2026-11-30）。
+    # 实测回归语料里有 22/23/26/36 样本的极短片段，
+    # 之前会触发 UserWarning 并得到补零后的频谱，这里直接置 NaN。
+    if len(pre) < n_fft:
+        return {"centroid": centroid, "rolloff": rolloff,
+                "flatness": flatness, "hnr": hnr}
+
     S = np.abs(librosa.stft(pre, n_fft=n_fft, hop_length=hop)) ** 2
     freqs = librosa.fft_frequencies(sr=sr, n_fft=n_fft)
     n = min(n_frames, S.shape[1])

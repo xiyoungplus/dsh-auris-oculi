@@ -62,9 +62,17 @@ const envOverridable = new Set(
 // ---------------------------------------------------------------------------
 // 4) 配置项 → 它对应的 env 名（按 XXX_YYY 命名规则推）
 // ---------------------------------------------------------------------------
-const toEnvName = (key) => key.replace(/\./g, '_')
+const toEnvName = (key) => 'XIYOUNG_' + key.replace(/\./g, '_')
   .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
   .toUpperCase()
+
+// 不符合 XIYOUNG_<组>_<字段> 约定的 env 名，必须显式列出。
+// 否则按约定推出来的名字在 envInjected 里找不到，会被误判成「无通路」。
+// audio.whisperModel → XIYOUNG_WHISPER_MODEL（少了 AUDIO_ 段，2026-11-30 加）。
+// 不改名是为了不破坏已写进用户 config / 环境变量的键；要改名得走双读过渡。
+const ENV_ALIAS = {
+  'audio.whisperModel': 'XIYOUNG_WHISPER_MODEL',
+}
 
 // 配置页是否暴露（client.js 里有没有 save({ group: { key: ... } }），
 const uiExposed = (group, key) =>
@@ -93,7 +101,7 @@ for (const full of allCfg) {
   }
   const paramName = ALIAS[full] || key
   const inTool = everyToolParam.has(paramName)
-  const hasEnv = envInjected.has(envName)
+  const hasEnv = envInjected.has(ENV_ALIAS[full] || envName)
   const inUi = uiExposed(group, key)
   const serverOnly = SERVER_ONLY.has(full)
 
@@ -109,6 +117,11 @@ for (const full of allCfg) {
 
   rows.push({ full, inTool, hasEnv, inUi, serverOnly, verdict, envName })
 }
+
+// 「无通路」必须计入失败——否则表格里标着「← 需处理」，
+// 结尾却打印「全部通过」，结论不可信（F2）。
+// 放在表格之后报，避免失败信息插在表头前面。
+const noPathway = rows.filter((r) => r.verdict === '**无通路**').map((r) => r.full)
 
 const width = Math.max(...rows.map((r) => r.full.length))
 console.log('配置项'.padEnd(width) + '  agent参数  环境变量  配置页   通路')
@@ -127,6 +140,14 @@ for (const r of rows) {
 // ---------------------------------------------------------------------------
 // 5) 专项断言
 // ---------------------------------------------------------------------------
+// 「无通路」上报（表格已打印完）
+if (noPathway.length) {
+  console.log('')
+  for (const f of noPathway) {
+    fail(f + ' 没有任何通路（agent 参数 / 环境变量 / 配置页 全无）')
+  }
+}
+
 console.log('\n=== 关键通路断言 ===')
 
 const expectInTool = [

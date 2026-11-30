@@ -38,6 +38,7 @@ FAIL = "[FAIL]"
 WARN = "[WARN]"
 
 results = []
+warnings = []
 
 
 def check(label, fn):
@@ -49,6 +50,17 @@ def check(label, fn):
     results.append((ok, label))
     print("  %s %-38s %s" % (tag, label, detail))
     return ok
+
+
+def warn(label, detail):
+    """记一条警告。
+
+    为什么单独记：第 [4] 节（活实例检查）不是「功能坏了」而是
+    「这次没法验证」。它不该算 FAIL，但更不该在汇总里消失——
+    否则「通过 6/6、全部通过」会被误读成「活实例已验证」（F5）。
+    """
+    warnings.append(label)
+    print("  %s %-38s %s" % (WARN, label, detail))
 
 
 print("=" * 72)
@@ -195,16 +207,21 @@ if ports:
             break
         except urllib.error.HTTPError as e:
             if e.code == 404:
+                # 404 = 端口不是本插件的服务，继续试下一个
                 continue
-            print("  %s 端口 %s HTTP %d" % (WARN, port, e.code))
+            if e.code in (401, 403):
+                warn("端口 %s 需要鉴权（HTTP %d）" % (port, e.code),
+                     "设 XIYOUNG_DSH_TOKEN 后重试，或手动在浏览器里打开插件页")
+            else:
+                warn("端口 %s 返回 HTTP %d" % (port, e.code), "")
         except Exception:
             continue
     if not found_ok:
-        print("  %s 端口开放但 /xiyoungtools/health 无响应" % WARN)
-        print("        可能路由前缀不对（插件 id 改成 dsh-auris-oculi 后")
-        print("        路由路径仍是 /xiyoungtools/*，这是有意的兼容设计）")
+        warn("活实例未验证", "端口开放但 /xiyoungtools/health 无响应或无鉴权")
+        print("        可能原因：DSH 需要登录取 token，或端口不是本插件")
+        print("        路由前缀仍是 /xiyoungtools/*（兼容设计，不是错误）")
 else:
-    print("  %s 没找到运行中的 DSH，跳过" % WARN)
+    warn("活实例未验证", "没找到运行中的 DSH")
 
 # ---------------------------------------------------------------- 汇总
 print()
@@ -217,6 +234,18 @@ if failed:
     print("未通过:")
     for f in failed:
         print("  - " + f)
+if warnings:
+    print()
+    print("警告 %d 项（这些没有验证成功，不等于通过）:" % len(warnings))
+    for w in warnings:
+        print("  - " + w)
+
+if failed:
     sys.exit(1)
+if warnings:
+    # 有警告就不能说「全部通过」——否则会被误读成活实例已验证（F5）
+    print()
+    print("代码层面全部通过，但有 %d 项警告未验证（见上）" % len(warnings))
+    sys.exit(0)
 print("\n全部通过")
 sys.exit(0)

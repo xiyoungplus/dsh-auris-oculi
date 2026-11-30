@@ -11,7 +11,8 @@
     "regress": "python scripts/regression_content_class.py",
     "test": "node scripts/smoke.mjs && node scripts/test-host.mjs && node scripts/audit-config.mjs",
     "clean:pycache": "node scripts/clean-pycache.mjs",
-    "prepublishOnly": "node scripts/clean-pycache.mjs"
+    "prepublishOnly": "node scripts/clean-pycache.mjs",
+    "prepack": "node scripts/clean-pycache.mjs"
   },
   "exports": {
     ".": "./index.js",

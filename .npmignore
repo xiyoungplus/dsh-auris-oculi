@@ -1,7 +1,12 @@
 # npm 发布忽略规则
 #
-# package.json 的 files 字段已经做了白名单，这里只列额外的排除项。
-# 白名单 + 黑名单同时生效时，黑名单优先。
+# package.json 的 files 字段是白名单，这里列额外的排除项。
+#
+# ⚠ 重要：files 白名单目录（如 lib）里的内容**不会**被这里的规则排除。
+#   npm 只在「该路径不在 files 里」时才看 .npmignore。
+#   所以 lib/__pycache__/*.pyc 只能靠 prepack 脚本先删掉——
+#   这就是 package.json 里 prepack → clean-pycache.mjs 存在的原因。
+#   （prepublishOnly 只在 npm publish 触发，npm pack 会绕过。）
 
 # 测试数据
 testdata/

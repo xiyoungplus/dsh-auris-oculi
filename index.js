@@ -2342,8 +2342,19 @@ function buildCrossCheck(videoReport, transcript) {
     note: null,
   }
 
-  if (!hasVideo) {
+  if (!hasVideo && !hasText) {
+    // 两路都没有：画面对不上、转写也没出来。
+    // 不能只说「没有画面」——那会让人以为还有转写可看。
+    out.note = '这次既没有画面佐证，也没有转写。'
+      + '可能原因：只跑了画面那一路但没抽出字幕，或转写模型不可用、这段没人说话。'
+      + '看 status / log 确认是哪一种。'
+  } else if (!hasVideo) {
     out.note = '这次没有画面佐证（只做了声音）。下面的文本全部来自转写，没有画面可以对照。'
+  } else if (!hasText) {
+    // 有画面但没转写：画面有字幕也没法和转写对照，必须说清
+    out.note = '这次没有转写（转写模型不可用，或这段没有人声）。'
+      + '画面 ' + subs.length + ' 格' + (out.withSubtitle > 0 ? '里 ' + out.withSubtitle + ' 格有字幕' : '全部无字幕')
+      + '，但没有文本可以和它对照。'
   } else if (!subs.length) {
     out.note = '画面报告里没有识别到任何字幕。可能是画面没有文字，也可能是 OCR 没读出来——无法区分。'
   } else if (out.withSubtitle === 0) {
@@ -2419,9 +2430,9 @@ const analyzeTool = {
           title: { oneOf: [{ type: 'string' }, { type: 'null' }] },
           uploader: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         audio: { oneOf: [{ type: 'object' }, { type: 'null' }] },
-        video: { oneOf: [{ type: 'object' }, { type: 'null' }] },
-    // 音视频互相印证：有没有画面佐证、几格有字幕
-    crossCheck: { oneOf: [{ type: 'object' }, { type: 'null' }] },
+          video: { oneOf: [{ type: 'object' }, { type: 'null' }] },
+      // 音视频互相印证：有没有画面佐证、几格有字幕
+      crossCheck: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         outDir: { type: 'string' },
         log: { type: 'array' },
         error: { oneOf: [{ type: 'string' }, { type: 'null' }] },
