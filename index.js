@@ -345,7 +345,7 @@ const BUILTIN_DEFAULTS = {
     "numCtx": 8192,
     "numPredict": 600,
     "timeoutSec": 600,
-  "maxConcurrency": 1,
+    "maxConcurrency": 1,
     "slowModels": ["qwen3-vl:4b"],
     // 自动扫描：启动和刷新时去后端拉模型列表
     "autoDiscover": true

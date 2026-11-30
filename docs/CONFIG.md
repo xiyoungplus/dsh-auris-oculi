@@ -32,6 +32,19 @@ bge-m3:latest   1.2GB  （纯嵌入，不显示在可选列表）
 
 扫不到时退回手输。
 
+### 转写后端
+
+| 配置项 | 默认 | 说明 |
+|---|---|---|
+| `audio.transcribeBackend` | `auto` | `auto` / `sensevoice` / `whisper` |
+| `audio.whisperModel` | `medium` | Whisper 模型：small / medium / large-v3 |
+
+`auto`：有 SenseVoice 就用（快），没有退 Whisper。
+想要最准的把 `transcribeBackend` 设成 `whisper`（CPU 上约 0.7 倍实时）。
+
+模型由 openai-whisper 自动下载到 `~/.cache/whisper/`（可用
+`XIYOUNG_WHISPER_MODEL` 覆盖模型名）。medium 约 1.4 GB。
+
 ### 机况预设
 
 | 预设 | 适合 |
@@ -79,3 +92,75 @@ POST /xiyoungtools/config { preset: "high" }
 POST /xiyoungtools/config { patch: { video: { maxSheets: 8 } } }
 POST /xiyoungtools/config { reset: true }
 ```
+
+### 完整清单（47 项）
+
+分组顺序与配置页一致。括号里是内置默认值。
+
+**model**（14 项）
+
+- `model.provider` = `"ollama"`
+- `model.dshProvider` = `""`
+- `model.dshModel` = `""`
+- `model.dshTextModel` = `""`
+- `model.dshVisionModel` = `""`
+- `model.name` = `"qwen3.5:4b"`
+- `model.host` = `"http://127.0.0.1:11434"`
+- `model.apiKey` = `""`
+- `model.numCtx` = `8192`
+- `model.numPredict` = `600`
+- `model.timeoutSec` = `600`
+- `model.maxConcurrency` = `1`
+- `model.slowModels` = `["qwen3-vl:4b"]`
+- `model.autoDiscover` = `true`
+
+**video**（11 项）
+
+- `video.height` = `1080`
+- `video.sheetWidth` = `1000`
+- `video.frameWidth` = `1000`
+- `video.framesPerSheet` = `4`
+- `video.maxSheets` = `12`
+- `video.concurrency` = `1`
+- `video.minInterval` = `1.0`
+- `video.density` = `"budget"`
+- `video.sceneThreshold` = `0.3`
+- `video.perRow` = `2`
+- `video.maxSheetsHardCap` = `200`
+
+**audio**（8 项）
+
+- `audio.chunkSec` = `8.0`
+- `audio.overlapSec` = `0.5`
+- `audio.transcribeBackend` = `"auto"`
+- `audio.whisperModel` = `"medium"`
+- `audio.f0Min` = `75.0`
+- `audio.f0Max` = `400.0`
+- `audio.language` = `"zh"`
+- `audio.hop` = `0.01`
+
+**speaker**（3 项）
+
+- `speaker.diarizeWindow` = `2.0`
+- `speaker.backend` = `"auto"`
+- `speaker.modelPath` = `""`
+
+**changes**（6 项）
+
+- `changes.minPauseSec` = `0.4`
+- `changes.loudnessFloorDb` = `12.0`
+- `changes.loudnessCeilDb` = `25.0`
+- `changes.minGapSec` = `5.0`
+- `changes.pitchJumpSemitone` = `6.0`
+- `changes.registerMaxSemitone` = `12.0`
+
+**limits**（2 项）
+
+- `limits.maxLogLines` = `400`
+- `limits.maxJobs` = `60`
+
+**ui**（3 项）
+
+- `ui.defaultTab` = `"analyze"`
+- `ui.showAdvanced` = `false`
+- `ui.language` = `"zh"`

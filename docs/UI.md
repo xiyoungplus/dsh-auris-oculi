@@ -206,6 +206,15 @@ CASIA 实测里 `liuchanhg` 与 `zhaoquanyin` 之间就有 0.717，比前者自�
 整段不是纯说话时（音乐、唱歌、非言语）会加 ⚠ 说明，避免把笑声当「说的话」。
 详见 [工具手册](TOOLS.md) 的 `prosody_analyze`。
 
+### 转写后端选择
+
+配置页「音频与转写」有两个下拉框：
+
+| 字段 | 选项 | 说明 |
+|---|---|---|
+| 转写后端 | 自动 / SenseVoice / Whisper | 自动 = 有 SenseVoice 就用 |
+| Whisper 模型 | small / medium / large-v3 | 首次用自动下载 |
+
 ### 缓存
 
 报告生成后中间产物就没用了。清理按类型分别处理：

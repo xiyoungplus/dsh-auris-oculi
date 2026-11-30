@@ -251,6 +251,16 @@ ollama list
 | qwen3.5:4b | 同上 | `ollama pull qwen3.5:4b` | `ollama list` |
 | Pillow | 拼图失败 | `& $py -m pip install Pillow` | `& $py -c "import PIL"` |
 
+### 转写后端（二选一，或都装）
+
+| 后端 | 怎么装 | 体积 |
+|---|---|---|
+| SenseVoice | sherpa-onnx + DSH 语音输入插件自带的模型 | 小 |
+| Whisper | `pip install openai-whisper`，首次用自动下模型 | medium 1.4 GB |
+
+两个都装时默认走 SenseVoice（快）；想要更准在配置页把「转写后端」改成 Whisper。
+只装一个也没问题，另一个会自动跳过。
+
 ## 1.4 带数据
 
 全部在 `%USERPROFILE%\.dsh\xiyoungtools\`：

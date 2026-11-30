@@ -166,6 +166,20 @@ Any OpenAI-compatible endpoint also works (`provider: "openai"` — LM Studio / 
 Semantics uses a **text model** and frame understanding a **vision model**; they can be chosen
 separately (`dshTextModel` / `dshVisionModel`, falling back to `dshModel` when blank).
 
+### Transcription backend
+
+Two backends, chosen by `audio.transcribeBackend`:
+
+| Backend | Speed | Accuracy | Needs |
+|---|---|---|---|
+| SenseVoice | fast | occasional homophone slips | sherpa-onnx + model |
+| Whisper | ~0.7x realtime on CPU | **clearly better** (names, mixed CN/EN) | openai-whisper + model |
+
+`auto` (default) uses SenseVoice when present, Whisper otherwise.
+Set `transcribeBackend: "whisper"` for the most accurate result.
+The Whisper model is picked by `audio.whisperModel` (small / medium / large-v3, default medium)
+and downloads automatically on first use.
+
 ### 3. Optional
 
 | Requirement | For | Install |

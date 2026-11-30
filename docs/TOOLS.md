@@ -95,6 +95,22 @@ prosody_analyze({ source: "a.wav", semantic: true })   // 加语言特征
 
 ---
 
+#### 转写后端可切换
+
+`prosody_analyze` 的转写支持两个后端，按配置 `audio.transcribeBackend` 选：
+
+| 后端 | 速度 | 准确度 | 依赖 |
+|---|---|---|---|
+| `sensevoice` | 快 | 中文同音字偶尔错 | sherpa-onnx + 模型 |
+| `whisper` | CPU 约 0.7 倍实时 | **明显更准**（人名/中英混说）| openai-whisper + 模型 |
+
+`auto`（默认）有 SenseVoice 就用它，没有退 Whisper。
+Whisper 模型名由 `audio.whisperModel` 配（small/medium/large-v3，默认 medium）。
+
+实测同一段 29 秒口语，SenseVoice 有三处读不通（「一块真的一个月」
+「吃上天的早餐」「走路现在外面在下雨」），Whisper 全部修正。
+60 秒含人名的中英混说，SenseVoice 输出大量乱码，Whisper 干净。
+
 #### 语义语言特征（`semantic: true`）
 
 用文字模型给每句标**可核对的语言特征**，**每条都带原文依据**，情绪留给读者判断。
