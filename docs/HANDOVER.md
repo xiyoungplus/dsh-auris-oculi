@@ -143,10 +143,10 @@ node scripts/test-envcard.mjs                   # 安装卡片
 
 | 位置 | 作用 |
 |---|---|
-| `index.js` | **Host 半**：8 个工具 + 36 条路由 + 配置系统 + 任务调度（8217 行） |
-| `client.js` | **浏览器半**：手写，无构建步骤，无 JSX，用 `h()`（3418 行） |
-| `lib/prosody.py` | 韵律 + 频谱 + 包络 + 语速 + 转写 + 变化点 + 多后端嵌入 + 语义分析（3332 行） |
-| `lib/video_watch.py` | 视频抽帧 + 拼图 + 视觉模型 + 模型后端抽象（1281 行） |
+| `index.js` | **Host 半**：8 个工具 + 36 条路由 + 配置系统 + 任务调度（6834 行） |
+| `client.js` | **浏览器半**：手写，无构建步骤，无 JSX，用 `h()`（2683 行） |
+| `lib/prosody.py` | 韵律 + 频谱 + 包络 + 语速 + 转写（多后端）+ 变化点 + 多后端嵌入 + 语义分析（4063 行） |
+| `lib/video_watch.py` | 视频抽帧 + 拼图 + 视觉模型 + 模型后端抽象（1631 行） |
 | `lib/speaker_diarize.py` | 单文件分离（含可信度判断） |
 | `lib/speaker_compare.py` | 两条音频比对（同步工具） |
 | `lib/list_models.py` | 扫描模型后端 |
@@ -414,7 +414,7 @@ DSH 模型分角色：`dshTextModel`（语义）/ `dshVisionModel`（画面）�
 
 ### 已完成（不用再做）
 
-- ~~补自动化测试~~ → `test-host.mjs`（64 条断言）+ `smoke.mjs` + `audit-config.mjs`
+- ~~补自动化测试~~ → `test-host.mjs`（58 条断言）+ `smoke.mjs` + `audit-config.mjs`
 - ~~把已知不可靠的地方加进回执~~ → `caveats` 字段已覆盖各个工具
 - ~~`changes` 阈值暴露到 UI~~ → 已在配置面板
 
