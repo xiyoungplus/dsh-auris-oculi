@@ -3017,8 +3017,9 @@ def classify_background(y, sr):
         note = ("背景特征与已知三类都不像（到「%s」原型距离 %.0f，接受线 %.0f），"
                 "只报特征数字" % (best if best != "未知" else "最近类", best_d, accept))
     else:
-        note = "背景像「%s」（距离 %.0f，接受线 %.0f）——只做时间定位，没有分离出音频轨" % (
-            best, best_d, accept)
+        note = ("背景像「%s」（到原型距离 %.0f，接受线 %.0f）——"
+                "按频谱形状归类，没有把这段声音单独分离出来" % (
+                    best, best_d, accept))
 
     return {
         "type": best,
