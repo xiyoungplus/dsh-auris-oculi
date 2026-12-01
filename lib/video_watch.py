@@ -1447,6 +1447,11 @@ def main():
                     help="下载缓存目录。给了就按「视频id + 短边 + 时间段」复用已下载的文件。")
     ap.add_argument("--no-section-download", action="store_true",
                     help="即使给了时间段也整条下载（默认只下载这一段）。")
+    ap.add_argument("--download-only", action="store_true",
+                    help="只下载到 outdir 就停，不抽帧、不分析。"
+                         "给 toolbox_analyze 的 B 站预下载用：之前它用 --max-sheets 1 跑完整流程，"
+                         "会在 frames/ 留下 1 帧，正式分析看到已有帧就跳过抽帧，"
+                         "结果整条视频永远只有 1 帧（2026-12-01 验收发现）。")
     ap.add_argument("--scene-threshold", type=float, default=None,
                     help="smart 模式的画面变化阈值（0~1，默认取配置 0.30）。越高越挑。")
     args = ap.parse_args()
@@ -1585,6 +1590,9 @@ def main():
                                vid=vid, cache_dir=args.cache_dir,
                                seg_start=seg_start, seg_duration=seg_duration,
                                section=not args.no_section_download)
+    if getattr(args, "download_only", False):
+        log("[download] 已下载到 %s（--download-only，到此为止）" % video)
+        return
     frames_dir = os.path.join(outdir, "frames")
     sheets_dir = os.path.join(outdir, "sheets")
     if getattr(args, "density", "budget") == "smart":

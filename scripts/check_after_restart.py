@@ -188,15 +188,31 @@ def find_dsh_port():
     except Exception:
         return []
 
-
 ports = find_dsh_port()
 if ports:
     print("  发现监听端口: " + ", ".join(ports))
+    # 2026-12-01：同一个 DSH 会有多个监听端口（手机端访问、
+    # Tailscale、桌面 UI、本地集成各占一个），只有一个是插件的
+    # webServer。之前遇到第一个 401/403 就 warn 并跳出循环，
+    # 结果取决于端口枚举顺序：同一条命令三次跑出
+    # 7 OK / 0 WARN、6 OK / 2 WARN、7 OK / 0 WARN。
+    #
+    # 现在：每个端口都试，拿到 200 就算验证成功；
+    # 只有全部端口都试过还没拿到 200，才记警告，
+    # 而且把「需要鉴权」和其他失败分开报，别混成一条。
     found_ok = False
+    found_port = None
+    auth_ports = []
+    failed_ports = []
     for port in ports:
+        if found_ok:
+            break
         try:
             url = "http://127.0.0.1:%s/xiyoungtools/health" % port
             with urllib.request.urlopen(url, timeout=5) as r:
+                if r.status != 200:
+                    failed_ports.append((port, "HTTP %d" % r.status))
+                    continue
                 j = json.loads(r.read().decode("utf-8"))
             # 中文检查：health 里如果有中文说明编码链路正常
             txt = json.dumps(j, ensure_ascii=False)
@@ -204,22 +220,29 @@ if ports:
             print("  %s 端口 %s health 可访问%s" % (
                 PASS, port, "，含中文" if has_cn else ""))
             found_ok = True
-            break
+            found_port = port
         except urllib.error.HTTPError as e:
-            if e.code == 404:
-                # 404 = 端口不是本插件的服务，继续试下一个
-                continue
             if e.code in (401, 403):
-                warn("端口 %s 需要鉴权（HTTP %d）" % (port, e.code),
-                     "设 XIYOUNG_DSH_TOKEN 后重试，或手动在浏览器里打开插件页")
-            else:
-                warn("端口 %s 返回 HTTP %d" % (port, e.code), "")
-        except Exception:
+                # 这个端口要鉴权，可能只是 DSH 的桌面/手机入口，
+                # 不是插件 webServer —— 记下来，继续试下一个
+                auth_ports.append((port, e.code))
+                continue
+            failed_ports.append((port, "HTTP %d" % e.code))
+        except Exception as e:
+            failed_ports.append((port, type(e).__name__))
             continue
     if not found_ok:
-        warn("活实例未验证", "端口开放但 /xiyoungtools/health 无响应或无鉴权")
-        print("        可能原因：DSH 需要登录取 token，或端口不是本插件")
-        print("        路由前缀仍是 /xiyoungtools/*（兼容设计，不是错误）")
+        bits = []
+        if auth_ports:
+            bits.append("需要鉴权: " + ", ".join("%s(%d)" % p for p in auth_ports))
+        if failed_ports:
+            bits.append("其他: " + ", ".join("%s(%s)" % p for p in failed_ports))
+        warn("活实例未验证", "扫到的端口里没有 /xiyoungtools/health 返回 200；" + "；".join(bits))
+        print("        这不一定说明插件坏了：可能是插件跑在另一个")
+        print("        DSH 实例上、或该实例的监听进程不是本脚本能枚举到的")
+        print("        （手机端 / 反向代理 / 独立端口段都可能这样）。")
+        print("        确认方式：在插件页面里点「检查环境」，看页面自己")
+        print("        报的活实例是否正常。")
 else:
     warn("活实例未验证", "没找到运行中的 DSH")
 

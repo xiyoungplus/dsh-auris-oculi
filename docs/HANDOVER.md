@@ -143,7 +143,7 @@ node scripts/test-envcard.mjs                   # 安装卡片
 
 | 位置 | 作用 |
 |---|---|
-| `index.js` | **Host 半**：8 个工具 + 36 条路由 + 配置系统 + 任务调度（6834 行） |
+| `index.js` | **Host 半**：8 个工具 + 36 条路由 + 配置系统 + 任务调度（约 6900 行） |
 | `client.js` | **浏览器半**：手写，无构建步骤，无 JSX，用 `h()`（2683 行） |
 | `lib/prosody.py` | 韵律 + 频谱 + 包络 + 语速 + 转写（多后端）+ 变化点 + 多后端嵌入 + 语义分析（4063 行） |
 | `lib/video_watch.py` | 视频抽帧 + 拼图 + 视觉模型 + 模型后端抽象（1631 行） |
@@ -222,7 +222,7 @@ sys.path.insert(0, HERE)   # import prosody
 | `media_clip` | 片段截取 | 好 |
 | `prosody_analyze` | 27 个客观数字 + 转写 + 变化点 + 语义语言特征 + 非言语 | 好（数字） |
 | `speaker_compare` | 两条音频像不像同一个人 | **好**（4 秒以上） |
-| `speaker_diarize` | 说话人分离 | ⚠️ 不可靠，必看 caveats |
+| `speaker_diarize` | 说话人分离 | ⚠️ **不可当结论用**，必看 caveats / contrast / pairSpan |
 | `toolbox_job` | **统一查任务** | 好 |
 | `toolbox_cache_clean` | 缓存清理 | 好 |
 | `toolbox_doctor` | 环境体检 | 好 |

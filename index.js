@@ -290,22 +290,33 @@ async function listDshModels() {
 }
 
 /**
- * 模型服务的真实来源（provider）。
+ * 模型服务的真实来源（DSH 路由名）。
  *
- * 这里有两个不同的字段，混用过一次，代价是「LLM 可用=true，
- * 但每次调用都报 no adapter registered for provider "buddy"」：
+ * 两个字段不在同一个抽象层，**不许互相回退**：
  *
- *   model.provider      —— 读者的推理引擎：ollama / qoder / trae / …
- *   model.dshProvider   —— **DSH 运行时里服务适配器的注册名**，如
- *                          deepseek-account、ollama、qoder、amd
+ *   model.provider    —— 走哪条路：'dsh' | 'ollama' | 'openai'
+ *                         'ollama' / 'openai' 是本机或远程的兼容接口，
+ *                         **不是 DSH 的路由名**，不能拿去找 DSH 要适配器
+ *   model.dshProvider —— 走 'dsh' 这条路时，DSH 运行时里注册的哪个适配器：
+ *                         deepseek-account / ollama / qoder / amd / …
  *
- * 空值时退回 model.provider，再退回当前真正可用的那个服务名。
- * 都不行才返回空串，让上游照常报「还没选模型」。
+ * 曾经这里写成 `dshProvider || provider || 首个已注册路由`，
+ * 后果是：用户把 provider 选成 ollama/qoder（本机推理），
+ * 代码却拿着这个词去 DSH 注册表里查，查不到再**静默**退回第一个
+ * 注册路由（deepseek-account），于是模型分工全乱套。
+ * 2026-12-01 实测：provider=ollama 配 glm-5v-turbo 时，
+ * 调用报 `no adapter registered for provider "buddy"`，
+ * 而 health 全程显示可用——错误只在这个函数被调用时才暴露。
+ *
+ * 现在：只有 provider 确实是 'dsh' 时才解析 dshProvider；
+ * 否则返回空串，由 dshGenerate 明确报「这个后端不走 DSH」。
+ * 空 dshProvider 表示「跟随 DSH 当前第一个已注册路由」，
+ * 这是 dshProvider 自己该处理的语义，不再牵连别的字段。
  */
 async function dshProviderId() {
-  const configured = String(
-    cfg('model', 'dshProvider', '') || cfg('model', 'provider', '') || ''
-  ).trim()
+  const backend = String(cfg('model', 'provider', 'ollama') || 'ollama').trim().toLowerCase()
+  if (backend !== 'dsh') return ''
+  const configured = String(cfg('model', 'dshProvider', '') || '').trim()
   if (configured) return configured
   if (!dshLlmAvailable()) return ''
   try {
@@ -320,7 +331,6 @@ async function dshProviderId() {
   return ''
 }
 
-/** 配置里写死 provider 用空串表示「跟随 DSH」，不会在加载后自动回填。 */
 // DSH 的数据根目录：优先用它自己的 DSH_HOME，回退到 ~/.dsh。
 // 写死 homedir()/.dsh 在自定义安装位置（或换了 DSH_HOME）时会指错地方。
 const DSH_HOME = process.env.DSH_HOME || path.join(homedir(), '.dsh')
@@ -832,7 +842,21 @@ async function dshGenerate(prompt, options = {}) {
   const byRole = String(cfg('model', fieldOf, '') || '')
   const provider = String(options.provider || (await dshProviderId()) || '')
   const model = String(options.model || byRole || cfg('model', 'dshModel', '') || '')
+  // provider 为空有两种可能，别混成一句「还没选模型」（2026-12-01）：
+  //   一、用户没配 DSH 路由，该去配置页选；
+  //   二、用户把 model.provider 选成了 ollama / openai，
+  //       语义分析和画面理解这两件事本来就不走 DSH，本实例上不可用。
+  // 第二种情况如果也报「还没选模型」，用户会一直去配置页找，找不到。
   if (!provider || !model) {
+    const backend = String(cfg('model', 'provider', 'ollama') || 'ollama').trim()
+    if (!provider && backend && backend !== 'dsh') {
+      return {
+        ok: false,
+        error: '当前后端是 ' + backend + '，语义分析和画面理解要走 DSH 模型服务；'
+          + '请把「模型后端」切到 DSH 再选一个模型（配置页 → 模型服务）。',
+        text: null,
+      }
+    }
     return {
       ok: false,
       error: role === 'vision'
@@ -2061,9 +2085,11 @@ async function startAnalyze(source, options = {}) {
     const dlArgs = [
       SCRIPT, String(options.biliSource),
       '--outdir', dlDir,
-      // 只要下载：给它最小的分析任务（1 张拼图、1 秒）
-      '--max-sheets', '1',
-      '--frames-per-sheet', '1',
+      // 只要下载：--download-only 抽帧/分析都不做（2026-12-01 修）。
+      // 之前这里传 --max-sheets 1 --frames-per-sheet 1 让它跑完整流程，
+      // 会在 frames/ 留下 1 帧；正式分析复用同一 outdir，看到已有帧就跳过抽帧，
+      // 结果 B 站链接的整条视频永远只分析 1 帧（验收实测确认）。
+      '--download-only',
       '--height', String(options.height || 1080),
     ]
     if (options.start) dlArgs.push('--start', String(options.start))
@@ -5285,6 +5311,12 @@ function diarizeToolResult(job) {
     speakerCount: payload ? payload.speakerCount : job.speakerCount,
     groups: payload ? payload.groups : [],
     segments: payload ? payload.segments : [],
+    // 可信度信号（2026-12-01 补）：python 侧算了 caveats / contrast / pairSpan，
+    // 这里之前没捞出来，于是 speakerCount: 1 看起来像「真的只有一个人」。
+    caveats: payload ? (payload.caveats || []) : [],
+    minCohesion: payload ? payload.minCohesion : null,
+    contrast: payload ? payload.contrast : null,
+    pairSpan: payload ? payload.pairSpan : null,
     outDir: job.outDir,
     reportPath: path.join(job.outDir, 'diarization.md'),
     error: job.error || null,
@@ -5327,6 +5359,11 @@ const speakerDiarizeTool = {
         speakerCount: { type: 'number' },
         groups: { type: 'array' },
         segments: { type: 'array' },
+        // 2026-12-01 补：之前 schema 没写这些字段，宿主校验会剥掉它们
+        caveats: { type: 'array' },
+        minCohesion: { oneOf: [{ type: 'number' }, { type: 'null' }] },
+        contrast: { oneOf: [{ type: 'number' }, { type: 'null' }] },
+        pairSpan: { oneOf: [{ type: 'number' }, { type: 'null' }] },
         outDir: { type: 'string' },
         reportPath: { type: 'string' },
         error: { oneOf: [{ type: 'string' }, { type: 'null' }] },
@@ -5342,6 +5379,13 @@ const speakerDiarizeTool = {
         '说话人分离完成：' + (value.duration || 0).toFixed(1) + ' 秒，分出 ' + value.speakerCount + ' 个声音',
         ''
       ]
+      // 2026-12-01：caveats 必须进渲染正文。之前它们只在 description 里，
+      // 结果出来之后读的人只看得到 speakerCount，看不到「可能分不出来」。
+      if (value.caveats && value.caveats.length) {
+        lines.push('⚠ 这些信号说明上面的数字可能不可靠：')
+        for (const c of value.caveats) lines.push('  · ' + c)
+        lines.push('')
+      }
       for (const seg of value.segments || []) {
         lines.push('  ' + seg.start.toFixed(2) + 's – ' + seg.end.toFixed(2) + 's  说话人 ' + (seg.speaker + 1))
       }

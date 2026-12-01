@@ -338,6 +338,30 @@ console.log('\n=== 说话人嵌入：多后端可切换 ===')
   check('speaker.backend 默认 auto', () => (spk.backend === 'auto' ? true : String(spk.backend)))
 }
 
+console.log('\n=== 验收修复：diarize caveats 进返回 + B 站下载不留帧 ===')
+{
+  // A：diarizeToolResult 必须把 python 已算好的 caveats 接出来。
+  // 2026-12-01 验收发现：结果里只有 speakerCount，caveats 留在 description，
+  // 于是 speakerCount:1 看起来像「真的只有一个人」。
+  // 行为级断言：schema 里声明了字段，且返回构造里有赋值。
+  const src = readFileSync(path.join(ROOT, 'index.js'), 'utf8')
+  const di = src.indexOf('function diarizeToolResult(')
+  check('找得到 diarizeToolResult', () => (di > 0 ? true : '没找到'))
+  if (di > 0) {
+    const body = src.slice(di, di + 1500)
+    check('diarize 返回里接了 caveats（不查注释，查赋值）', () => (
+      /caveats:\s*payload\s*\?\s*\(payload\.caveats\s*\|\|\s*\[\]\)/.test(body)
+        ? true : '返回对象里没接 payload.caveats'))
+    check('schema 声明了 caveats 数组', () => (
+      /caveats:\s*\{\s*type:\s*'array'\s*\}/.test(src.slice(src.indexOf('speakerDiarizeTool'), src.indexOf('speakerDiarizeTool') + 4000))
+        ? true : '输出 schema 缺 caveats'))
+  }
+  // B：B 站预下载必须用 --download-only，不能再用 --max-sheets 1 留帧。
+  check('预下载用 --download-only 而不是 1 张拼图', () => (
+    /'--download-only'/.test(src) && !/'--max-sheets',\s*'1'/.test(src.slice(src.indexOf("options.biliSource"), src.indexOf("options.biliSource") + 1200))
+      ? true : '下载阶段仍会留下 1 帧'))
+}
+
 console.log('\n=== 中文编码：python 子进程必须拿到 PYTHONIOENCODING ===')
 {
   // 踩过的坑（2026-11-26）：runProcess 里 spawn 没传 env，
