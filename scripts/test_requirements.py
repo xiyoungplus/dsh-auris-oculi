@@ -15,6 +15,7 @@ import io
 import re
 import json
 import os
+import shutil
 import sys
 import tempfile
 
@@ -1204,6 +1205,75 @@ check("探测路由 + 取消端点", t_probe_routes)
 check("UI 有标记和按钮", t_probe_ui)
 check("四种状态标记齐全", t_probe_marks_by_verdict)
 check("探测结果持久化", t_probe_persisted)
+
+# ══════════════════════════════════════════════════════
+print()
+print("=== 背景声识别（方向 3，2026-12-01）===")
+
+
+def t_mechanical_non_speech():
+    """car 噪声（机械周期声）必须判 nonSpeech，不再落进盲区。
+
+    2026-12-01 实测：car 有 switch_per_sec=1.59、silence=0、jumpP90=0，
+    既踩不中 steady（要求 switch<0.3）也踩不中 noisy（要求 jump>1.5），
+    整段被判 speech。加 mechanical 判据后必须回到 nonSpeech。
+    """
+    noise = os.path.join(ROOT, "testdata", "noise", "car", "car.wav")
+    if not os.path.exists(noise):
+        return None      # 测试数据不在，跳过
+    tmp = tempfile.mkdtemp(prefix="bg-")
+    try:
+        wav = P.decode_to_wav(noise, tmp, 0, 30.0)
+        y, sr = P.read_wav(wav)
+        a = P.analyze(y, sr, 0.01, 75.0, 400.0)
+        s = P.segment_summary(a, a["times"])
+        nons, reasons = P.detect_non_speech(a, s, None)
+        if not nons:
+            return "car 噪声仍被判为人声（机械周期声判据失效）"
+        return True
+    except Exception as e:
+        return "异常：" + str(e)[:100]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def t_background_classify_three():
+    """三类噪声各跑一次 classify_background，类型必须对得上。"""
+    proto = {"white": "宽带噪声", "car": "低频机械", "cafe": "人声嘈杂"}
+    noise_dir = os.path.join(ROOT, "testdata", "noise")
+    if not os.path.isdir(noise_dir):
+        return None
+    for kind, expect in proto.items():
+        path = os.path.join(noise_dir, kind, kind + ".wav")
+        if not os.path.exists(path):
+            return "缺样本：" + kind
+        y, sr = P.read_wav(path)
+        y = y.astype(np.float32)
+        got = P.classify_background(y[: 10 * sr], sr)
+        if not got or got.get("type") != expect:
+            return "%s 分类为 %s，期望 %s" % (
+                kind, (got or {}).get("type"), expect)
+    return True
+
+
+def t_background_unknown_rejected():
+    """未知声音必须标「未知」，不能硬塞进三类。用纯音合成验证。"""
+    import math
+    sr = 16000
+    t = np.arange(0, 5.0, 1.0 / sr)
+    # 1kHz 纯音：三类都不像，应判「未知」
+    y = (0.5 * np.sin(2 * np.pi * 1000 * t)).astype(np.float32)
+    got = P.classify_background(y, sr)
+    if not got:
+        return "纯音没出分类结果"
+    if got.get("type") != "未知":
+        return "1kHz 纯音被判成「%s」，应该是「未知」" % got.get("type")
+    return True
+
+
+check("car 噪声判 nonSpeech（机械周期声）", t_mechanical_non_speech)
+check("三类噪声背景分类正确", t_background_classify_three)
+check("未知声音标「未知」不硬塞", t_background_unknown_rejected)
 
 # ══════════════════════════════════════════════════════
 print()

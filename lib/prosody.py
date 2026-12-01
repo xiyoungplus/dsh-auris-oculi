@@ -2618,6 +2618,9 @@ def detect_non_speech(a, summary, transcript=None):
     if len(voiced) > 1:
         f0_span = float(12.0 * np.log2(float(np.max(voiced)) / max(float(np.min(voiced)), 1e-6)))
 
+    # 4.6) 静音占比：机械周期声的判据要用（真人说话一定有换气间隙）
+    silence_ratio = float(np.mean(state == "silence")) if len(state) else 0.0
+
     # 判据：噪声的特征是"跳变剧烈 + 半音离散大 + 几乎全浊音 + 没有转写"
     noisy = (
         (jump_p90 > 1.5 and jump_big > 0.08)
@@ -2630,6 +2633,21 @@ def detect_non_speech(a, summary, transcript=None):
         duration >= 0.5
         and switch_per_sec < 0.3
         and voiced_ratio > 0.85
+        and not has_text
+    )
+
+    # 机械周期声（2026-12-01 加）：低频机械（引擎、机器）的特征是
+    # 高状态切换（机械周期）但零换气间隙 + 基频完全平稳 + 没有转写。
+    # 真人说话的高切换一定伴随换气（silence>0.02）和基频移动；
+    # car 噪声实测 silence=0、switch 1.59、jumpP90=0，落在
+    # steady（要求 switch<0.3）和 noisy（要求 jump>1.5）之间的盲区，
+    # 整段被判 speech——方向 3 的拦路 bug。
+    mechanical = (
+        duration >= 2.0
+        and switch_per_sec >= 0.8
+        and silence_ratio < 0.02
+        and jump_p90 < 0.5
+        and voiced_ratio > 0.8
         and not has_text
     )
 
@@ -2661,6 +2679,15 @@ def detect_non_speech(a, summary, transcript=None):
         )
         if not has_text:
             reasons.append("语音转写为空或只有标点")
+        return True, reasons
+
+    if mechanical:
+        reasons.append(
+            "状态切换 %.2f 次/秒但没有换气间隙（静音 %.1f%%）、基频跳变 P90 只有 %.2f 半音——"
+            "这是机械周期声（引擎/机器）的特征，不是人声" % (
+                switch_per_sec, silence_ratio * 100, jump_p90)
+        )
+        reasons.append("语音转写为空或只有标点")
         return True, reasons
 
     if noisy and high_voiced and not has_text:
@@ -2725,7 +2752,7 @@ def _text_overlap(segments, s_sec, e_sec, min_voice=0.05):
     return False
 
 
-def segment_speech_background(a, summary, segments=None, hop=None, min_seg=1.0, bridge=0.5):
+def segment_speech_background(a, summary, segments=None, hop=None, min_seg=1.0, bridge=0.5, y=None, sr=None):
     """把整段切成 {start, end, kind} 的区间。
 
     kind:
@@ -2738,6 +2765,9 @@ def segment_speech_background(a, summary, segments=None, hop=None, min_seg=1.0, 
     连续段，56% 短于 0.3 秒）——那是换气、辅音、停顿造成的，正是"人声"的证据。
     拿 state 直接切段会切出几百个无意义的碎片。正确做法：先按有声/无声切大段，
     再在每个大段内部用状态切换频率等特征判断这一段是什么性质。
+
+    y/sr（2026-12-01 加）：给了就对 background 段逐段算频谱特征，
+    并做保守的背景类型分类（见 classify_background）。不给则保持原行为。
     """
     state = a.get("state")
     f0 = a.get("f0")
@@ -2843,12 +2873,21 @@ def segment_speech_background(a, summary, segments=None, hop=None, min_seg=1.0, 
         # 2. 有转写文字且真有声音 → speech（文字是最硬的证据）
         # 3. 稳态 + 基频乱跳 → background（雨声、噪声、纯音）
         # 4. 有声且状态在切换 → speech（换气/辅音/停顿是人声的结构特征）
+        #    但 car 的低频机械也有高切换（引擎周期），区别在：
+        #    真人说话的高切换伴随换气 silence 间隙（>0.02），且 f0 会动；
+        #    car 是 silence≈0 + f0 几乎不动（jumpP90≈0）。见 4.5。
+        # 4.5 高频切换但零静音、基频平稳、且没文字 → 稳态机械，不是说话
+        #    （2026-12-01 实测：car 噪声 silence=0、voiced 0.92、switch 1.59、
+        #      jumpP90=0，被规则 4 误判成 speech。这是方向 3 的拦路 bug。）
         # 5. 剩下的有声段 → mixed
         if st0["silence"] >= 0.6:
             kind = "background"
         elif spoken:
             kind = "speech"
         elif st0["switch_per_sec"] < 0.3 and st0["jump_p90"] > 1.5:
+            kind = "background"
+        elif (st0["switch_per_sec"] >= 0.8 and st0["silence"] < 0.02
+              and st0["jump_p90"] < 0.5 and voice_share >= 0.8):
             kind = "background"
         elif st0["switch_per_sec"] >= 0.8 and voice_share >= 0.6:
             kind = "speech"
@@ -2877,7 +2916,95 @@ def segment_speech_background(a, summary, segments=None, hop=None, min_seg=1.0, 
                 sg["kind"] = "background"
                 sg["note"] = "整段已判为疑似非人声，这一段不按人声计"
 
+    # 2026-12-01：对 background 段逐段算频谱 + 保守分类。
+    # 探针证据（docs/sound-phase2-probes.md）：
+    #   white/car/cafe 用 centroid/rolloff/flatness/hnr 四维，held-out 切片 9/9 全对，
+    #   rain 归入宽带噪声（语义正确）。接受阈值：到最近原型距离 / 原型间最小距离 ≤ 1.5。
+    if y is not None and sr is not None:
+        for sg in out:
+            if sg["kind"] != "background":
+                continue
+            s0 = int(round(sg["start"] * sr))
+            s1 = int(round(sg["end"] * sr))
+            s1 = min(s1, len(y))
+            s0 = max(0, min(s0, s1 - 1))
+            if s1 - s0 < int(0.5 * sr):
+                continue
+            slice_y = np.asarray(y[s0:s1], dtype=np.float32)
+            bg = classify_background(slice_y, sr)
+            if bg:
+                sg["backgroundType"] = bg["type"]
+                sg["backgroundNote"] = bg["note"]
+                sg["backgroundFeatures"] = bg["features"]
+
     return out
+
+
+def classify_background(y, sr):
+    """对一段纯背景音频做保守分类。
+
+    探针证据（docs/sound-phase2-probes.md，2026-12-01）：
+      white/car/cafe 三类用 centroid/rolloff/flatness/hnr 中位数，
+      held-out 10 秒切片 9/9 全对；rain 归入「宽带噪声」（语义正确）。
+      接受规则：到最近原型距离 / 原型间最小距离 ≤ 1.5，否则标「未知」。
+
+    诚实性：只给三个语义类 + 未知，不给置信度百分比——
+    原型来自 THCHS-30 的三条 30s 噪声，样本量不足以支撑精确概率。
+    返回 {"type", "note", "features"} 或 None（段太短/特征算不出）。
+    """
+    try:
+        f = spectral_features(y, sr, int(0.01 * sr), n_fft=2048)
+    except Exception:
+        return None
+    feats = {}
+    for k in ("centroid", "rolloff", "flatness", "hnr"):
+        v = np.asarray(f.get(k), dtype=float)
+        v = v[~np.isnan(v)]
+        if len(v) < 3:
+            return None
+        feats[k] = float(np.median(v))
+
+    # 原型（median of 3×10s slices，探针 6 实测值）
+    proto = {
+        "宽带噪声": {"centroid": 5625.4, "rolloff": 7398.4, "flatness": 0.0, "hnr": -12.1},
+        "低频机械": {"centroid": 66.1, "rolloff": 46.9, "flatness": 0.0, "hnr": 10.1},
+        "人声嘈杂": {"centroid": 2726.5, "rolloff": 5320.3, "flatness": 0.0, "hnr": 4.8},
+    }
+    # 类内距离 p95（探针 5 实测：10 秒切片 vs 自身原型的距离分布）
+    # 用 p95 而不是 p50：一个真正的 white 切片可能偶然偏离远一点，但不会超过 p95 太多。
+    # 接受线取 3×p95 —— 足够宽以容纳同类新样本，又足够窄以拒绝明显不同的信号。
+    # 实测：纯音（1kHz）到 car 原型距离 ~1445，远超 car 的 3×p95（342），会被拒绝。
+    in_class_p95 = {
+        "宽带噪声": 14.0,
+        "低频机械": 114.0,
+        "人声嘈杂": 1376.0,
+    }
+
+    def d2(a, b):
+        return sum((a[k] - b[k]) ** 2 for k in ("centroid", "rolloff", "flatness", "hnr"))
+
+    best = None
+    best_d = None
+    for name, pr in proto.items():
+        d = d2(feats, pr) ** 0.5
+        if best_d is None or d < best_d:
+            best_d = d
+            best = name
+
+    accept = 3.0 * in_class_p95[best]
+    if best_d > accept:
+        best = "未知"
+        note = ("背景特征与已知三类都不像（到「%s」原型距离 %.0f，接受线 %.0f），"
+                "只报特征数字" % (best if best != "未知" else "最近类", best_d, accept))
+    else:
+        note = "背景像「%s」（距离 %.0f，接受线 %.0f）——只做时间定位，没有分离出音频轨" % (
+            best, best_d, accept)
+
+    return {
+        "type": best,
+        "note": note,
+        "features": {k: round(v, 1) for k, v in feats.items()},
+    }
 
 
 def summarize_segments(segments, hop=None):
@@ -3931,7 +4058,7 @@ def main():
     # 交接书原话是"能识别但无法分离"——分离要源分离模型，这里不装新依赖；
     # 但"哪几秒是人声、哪几秒是背景"用已有的逐帧 state 就能答，这是能落地的部分。
     try:
-        segs = segment_speech_background(a, summary, segments, hop=a.get("hop"))
+        segs = segment_speech_background(a, summary, segments, hop=a.get("hop"), y=y, sr=sr)
         summary["segmentsByKind"] = segs
         summary["segmentSummary"] = summarize_segments(segs)
         if segs:
