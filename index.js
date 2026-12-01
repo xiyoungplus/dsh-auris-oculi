@@ -3342,7 +3342,11 @@ async function runClipJob(clip) {
 
   const videoMode = media.hasVideo
   const ext = videoMode ? '.mp4' : '.mp3'
-  const stem = safeFileName(clip.name) || ('clip_' + formatClock(clip.start).replace(/:/g, '') + '_' + Math.round(clip.duration) + 's')
+  // 文件名默认格式：clip_<秒数>s_<长度>s。以前用 formatClock 的 mm:ss 去冒号
+  // 得「0123」，同一个 83 秒既能写成 83 又能写成 01:23，文件名却只有 0123，
+  // 读者分不清是 1 分 23 秒还是 123 秒（2026-12-01 验收提出）。
+  // 现在直接写秒数：clip_83s_5s，无歧义。
+  const stem = safeFileName(clip.name) || ('clip_' + Math.round(clip.start) + 's_' + Math.round(clip.duration) + 's')
   const outputName = stem.toLowerCase().endsWith(ext) ? stem : stem + ext
   const outputPath = path.join(clip.outDir, outputName)
 
@@ -3485,6 +3489,9 @@ function clipToolResult(clip) {
     stage: clip.stage || null,
     source: clip.source,
     start: clip.start,
+    // start 单位始终是「秒」（2026-12-01 验收确认）：接受 mm:ss 输入，
+    // 但返回只给秒数，别让读者自己去猜 0123 是 1:23 还是 123 秒。
+    startSeconds: clip.start,
     duration: clip.duration,
     mode: clip.mode,
     outputPath: done ? clip.outputPath : null,
@@ -3552,6 +3559,7 @@ const mediaClipTool = {
         stage: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         source: { type: 'string' },
         start: { type: 'number' },
+        startSeconds: { type: 'number' },
         duration: { oneOf: [{ type: 'number' }, { type: 'null' }] },
         mode: { type: 'string' },
         outputPath: { oneOf: [{ type: 'string' }, { type: 'null' }] },
