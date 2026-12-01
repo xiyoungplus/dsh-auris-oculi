@@ -5,9 +5,26 @@
 
 ---
 
-## 未发布（semantic-first 分支）
+## 0.26.0
+
+> 版本号说明：npm 上一个发布版本是 **0.24.2**。
+> 0.24.2 之后的 0.25.0 / 0.25.1 / 0.25.2 / 0.25.3 / 0.26.0 这几个中间版本号在仓库里改过，但**一次都没发过 npm**，
+> 所以本版沿用仓库里已有的 `0.26.0`，而不是再顺着已发布号涨一个没人见过的版本。
+> 中间那几版做了什么，见下方「0.25.x / 0.26.0 未发布的中间版本」一栏。
 
 **方向大改：从「声学推测情绪」转向「语义为主 + 声学佐证」。**
+
+**本次发布的改动**（相对仓库里的 0.24.2）：
+
+- 「语义分析」改名为「转写」并加入多后端：SenseVoice / Whisper 可选（`audio.transcribeBackend`、`audio.whisperModel`）
+- 声学补足：非言语识别率 79% → **81.1%（146/180）**；极短片段不再输出补零假值（置 NaN）
+- 新增音视频互相印证（crossCheck）：只标注、不自动判定「一致 / 矛盾」
+- 删除 `video_summary`（并入 `toolbox_analyze`）、`prosody_label`、`prosody_batch`、`speaker_cluster`、`toolbox_benchmark`：工具 13 → **8**
+- `speaker_diarize` 标注为不可靠：同人 0.79 / 异人 0.75，只差 0.04，`speakerCount` 不能当「有几个人」用
+- 配置修正：`model.dshProvider` 留空时不再拼出不存在的值（此前每次模型调用都报 `no adapter registered`，而健康检查仍显示可用）→ `dshProviderId()`
+- 新增回退点：分支 `legacy-0.24.2` + tag `v0.24.2`
+
+
 
 ### 背景
 

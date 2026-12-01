@@ -1,7 +1,8 @@
 # Auris Oculi
 
 A DSH plugin that puts a set of **fully local** audio/video tools behind one sidebar entry.
-No network calls, no uploads, no cloud services.
+The analysis itself (prosody, OCR, transcription) runs on this machine and is not uploaded.
+The only network traffic is downloading a model file once, if you choose Whisper.
 
 ## What it does
 
@@ -179,6 +180,9 @@ Two backends, chosen by `audio.transcribeBackend`:
 Set `transcribeBackend: "whisper"` for the most accurate result.
 The Whisper model is picked by `audio.whisperModel` (small / medium / large-v3, default medium)
 and downloads automatically on first use.
+
+The Whisper model is fetched from the internet the first time (medium is ~1.4 GB), then every
+run is offline. To stay fully offline, keep SenseVoice or place the model file yourself.
 
 ### 3. Optional
 

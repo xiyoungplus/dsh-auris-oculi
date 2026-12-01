@@ -1,7 +1,7 @@
 {
   "name": "dsh-auris-oculi",
   "version": "0.26.0",
-  "description": "给 agent 装上耳朵和眼睛：视频逐帧观看、片段截取、韵律与频谱测量、声纹比对、说话人聚类/分离、变化点检测。全部本机运行，不联网。",
+  "description": "给 agent 装上耳朵和眼睛：精确转写（SenseVoice / Whisper 二选一）、客观声学与频谱测量、画面抽帧与 OCR、片段截取、声纹比对、变化点检测。分析全程在本机完成，不上传。",
   "type": "module",
   "main": "index.js",
   "scripts": {
@@ -50,6 +50,9 @@
     "speaker",
     "voiceprint",
     "asr",
+    "whisper",
+    "transcription",
+    "ocr",
     "local",
     "offline",
     "privacy"
@@ -88,8 +91,8 @@
       "en": "Auris Oculi"
     },
     "description": {
-      "zh": "给 agent 装上耳朵和眼睛：视频逐帧观看、片段截取、韵律与频谱测量、声纹比对、说话人聚类/分离、变化点检测、批量导入、缓存清理。全部本机运行。",
-      "en": "Ears and eyes for your agent: video frame watching, clipping, prosody and spectral measurement, voiceprint comparison, speaker clustering/diarization, change detection, batch import and cache cleanup. All local."
+      "zh": "给 agent 装上耳朵和眼睛：精确转写（SenseVoice / Whisper 二选一）、客观声学与频谱测量、画面抽帧与 OCR、片段截取、声纹比对、变化点检测。分析全程在本机完成，不上传。",
+      "en": "Ears and eyes for your agent: accurate transcription (SenseVoice or Whisper), objective acoustic and spectral measurement, frame watching with OCR, clipping, voiceprint comparison and change detection. Analysis stays on this machine."
     },
     "icon": "icon.svg"
   },

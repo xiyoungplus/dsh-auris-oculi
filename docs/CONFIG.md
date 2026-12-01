@@ -22,6 +22,39 @@
 > DSH 的 `canSeeImage` 只是**声明**，不是事实。实测 22 个标 true 的模型里只有 10 个真能识图，
 > 最典型的 `loomy` 三个模型全标 true 却全部拒答。可用能力探测（`/xiyoungtools/model-probe`）实测。
 
+#### 注意：`model.provider` 和 `model.dshProvider` 不是一回事
+
+这两项的**范围**容易看混：
+
+| 字段 | 它选的是什么 | 合法取值 | 是否参与模型名拼接 |
+|---|---|---|---|
+| `model.provider` | 走哪条路 | `dsh` / `ollama` / `openai` | 否 |
+| `model.dshProvider` | 走 `dsh` 时，本机已注册的哪个服务 | 本机 DSH 的 `listProviders()` 返回的 id 之一（配置页面板下拉框里列出的就是全部） | **是** |
+| `model.dshModel` | 模型名 | 本机实际可用的模型名 | **是** |
+
+实际调用模型的参数是 `provider: model.dshProvider, model: model.dshModel`
+（见 [index.js](../index.js) 的 `dshGenerate()`）。也就是说 `dshProvider` 不是「显示用」的字段，
+它直接决定去哪找模型。两者填混的后果，如今天的实测：
+
+```text
+上报：provider = "buddy"    model = "glm-5v-turbo"
+结果：no adapter registered for provider "buddy"
+```
+
+「buddy」是本机 DSH 的一个服务名，但不是某一档智商档位的名字——它根本不在
+本机的注册表里（`health.dshModels` 里列出的 provider 为 `deepseek-account` / `ollama` / `qoder` /
+`qodercn` / `trae` / `loomy` / `raccoon` / `amd` / `gemini` / `our-free-model` 等）。
+
+**如何避免这个坑**：
+
+1. `model.dshProvider` **留空**，让 `dshProviderId()` 自动跟随 DSH 当前可用服务；
+2. 或者**只在配置页的下拉框里选**模型——选完会同时写 `dshProvider` 和 `dshModel`
+   （[client.js](../client.js) 的「模型」下拉框），不需要你手工拼 `config.json`；
+3. 如果一定要改 `config.json`：`dshProvider` 只能填配置页下拉框里出现过的值，
+   验证方法是 `/xiyoungtools/health` 返回的 `dshModels[].provider` 里能找到它。
+
+相关故障的修复记录见 [CHANGELOG](CHANGELOG.md) 的 a4a082b 一条。
+
 实测本机：
 
 ```text
