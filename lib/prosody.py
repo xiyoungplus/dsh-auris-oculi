@@ -2937,6 +2937,26 @@ def segment_speech_background(a, summary, segments=None, hop=None, min_seg=1.0, 
                 sg["backgroundNote"] = bg["note"]
                 sg["backgroundFeatures"] = bg["features"]
 
+    # 2026-12-01：方向 2——对 speech 段，用段内停顿估计背景声。
+    # 探针 7：混合段频谱被说话主导（2375 vs 2377），但静音帧里背景露出来。
+    # 只从停顿帧取，附件字段名统一用 pauseBackground*，与纯 background 段区分开：
+    #   background*  = 这段本来就是背景
+    #   pauseBackground* = 这段在说话，只在停顿处测到的背景
+    if y is not None and sr is not None:
+        for sg in out:
+            if sg["kind"] != "speech":
+                continue
+            pb = speech_pause_background(
+                y, sr, state, sg["start"], sg["end"], hop=hop)
+            if not pb:
+                sg["pauseBackgroundNote"] = "这段没有说话停顿（或停顿太短），测不到背景"
+                continue
+            sg["pauseBackgroundType"] = pb["type"]
+            sg["pauseBackgroundFeatures"] = pb["features"]
+            sg["pauseBackgroundSeconds"] = pb["pauseSeconds"]
+            sg["pauseBackgroundCount"] = pb["pauseCount"]
+            sg["pauseBackgroundNote"] = pb["note"]
+
     return out
 
 
@@ -3004,6 +3024,130 @@ def classify_background(y, sr):
         "type": best,
         "note": note,
         "features": {k: round(v, 1) for k, v in feats.items()},
+    }
+
+
+def classify_background_features(feats):
+    """只按特征字典分类（classify_background 的分类规则抽出来复用）。
+
+    feats 需要含 centroid/rolloff/flatness/hnr 四个键。
+    返回 {"type", "note"}；判定规则与 classify_background 完全一致，
+    避免两处阈值分叉（改一处忘另一处是这类代码最常见的退化）。
+    """
+    proto = {
+        "宽带噪声": {"centroid": 5625.4, "rolloff": 7398.4, "flatness": 0.0, "hnr": -12.1},
+        "低频机械": {"centroid": 66.1, "rolloff": 46.9, "flatness": 0.0, "hnr": 10.1},
+        "人声嘈杂": {"centroid": 2726.5, "rolloff": 5320.3, "flatness": 0.0, "hnr": 4.8},
+    }
+    in_class_p95 = {
+        "宽带噪声": 14.0,
+        "低频机械": 114.0,
+        "人声嘈杂": 1376.0,
+    }
+    best = None
+    best_d = None
+    for name, pr in proto.items():
+        d = sum((feats[k] - pr[k]) ** 2
+                for k in ("centroid", "rolloff", "flatness", "hnr")) ** 0.5
+        if best_d is None or d < best_d:
+            best_d = d
+            best = name
+    accept = 3.0 * in_class_p95[best]
+    if best_d > accept:
+        return {"type": "未知",
+                "note": "特征与已知三类都不像（到最近类距离 %.0f，接受线 %.0f）" % (best_d, accept)}
+    return {"type": best,
+            "note": "像「%s」（距离 %.0f，接受线 %.0f）" % (best, best_d, accept)}
+
+
+def speech_pause_background(y, sr, state, start, end, hop=0.01, min_pause=0.15):
+    """说话停顿处能听到的背景声（方向 2）。
+
+    为什么这样做（探针 7，docs/sound-phase2-probes.md）：
+      整段混合时频谱被说话主导（mix centroid 2375 ≈ 纯语音 2377），
+      背景完全被掩盖、看不到。但在**说话内部的静音帧**里背景会露出来：
+      实测 -18dB 汽车噪声混入后，静音帧 centroid 155 / rolloff 125 / hnr 7.6，
+      与纯 car（66–112 / 47–63 / 9–10）接近。
+
+    所以这里只从「这一段里被判为 silence 的帧」取频谱，不去动有声帧——
+    有声帧就算能算，也是说话和背景的混合，没有解释意义。
+
+    诚实性（这条最重要）：
+      · 静音帧太少（< min_pause 秒）→ 返回 None，说「没有可用的停顿」，
+        而不是拿有声帧凑一个数。
+      · 结果只说明「停顿期间能听到什么」，不代表「说话时背景就是这个」——
+        说话时会掩盖一部分低频背景，两者可能不同。note 里写明。
+    """
+    hop = float(hop or 0.01)
+    i0 = max(0, int(round(start / hop)))
+    i1 = min(len(state), int(round(end / hop)))
+    if i1 - i0 < 3:
+        return None
+
+    seg_state = state[i0:i1]
+    sil_idx = np.where(seg_state == "silence")[0]
+    if len(sil_idx) * hop < min_pause:
+        return None
+
+    # 把连续的 silence 帧合并成停顿区间，取每段中间的波形算频谱后取中位数，
+    # 避免把停顿边界（半个字）算进来。
+    runs = []
+    rs = sil_idx[0]
+    prev = sil_idx[0]
+    for k in sil_idx[1:]:
+        if k != prev + 1:
+            runs.append((rs, prev))
+            rs = k
+        prev = k
+    runs.append((rs, prev))
+
+    chunks = []
+    sr_hop = int(round(hop * sr)) if hop * sr >= 1 else 1
+    for (a, b) in runs:
+        if (b - a + 1) * hop < min_pause:
+            continue
+        # 取停顿中间 60%，避开边界
+        pad = int((b - a) * 0.2)
+        aa, bb = a + pad, b - pad
+        if bb - aa < 2:
+            continue
+        s0 = (i0 + aa) * sr_hop
+        s1 = (i0 + bb + 1) * sr_hop
+        s1 = min(s1, len(y))
+        if s1 - s0 < int(0.08 * sr):
+            continue
+        chunks.append(np.asarray(y[s0:s1], dtype=np.float32))
+
+    if not chunks:
+        return None
+
+    feats = {}
+    for k in ("centroid", "rolloff", "flatness", "hnr"):
+        vals = []
+        for c in chunks:
+            try:
+                f = spectral_features(c, sr, int(0.01 * sr), n_fft=2048)
+            except Exception:
+                continue
+            v = np.asarray(f.get(k), dtype=float)
+            v = v[~np.isnan(v)]
+            if len(v):
+                vals.append(float(np.median(v)))
+        feats[k] = float(np.median(vals)) if vals else None
+
+    if any(v is None for v in feats.values()):
+        return None
+
+    pause_sec = len(sil_idx) * hop
+    cls = classify_background_features(feats)
+    return {
+        "type": cls["type"],
+        "features": {k: round(v, 1) for k, v in feats.items()},
+        "pauseSeconds": round(pause_sec, 2),
+        "pauseCount": len(chunks),
+        "note": ("停顿期间像「%s」；停顿合计 %.1f 秒（%d 处）。"
+                 "说话时的背景会被掩盖一部分，两者可能不同"
+                 % (cls["type"], pause_sec, len(chunks))),
     }
 
 
