@@ -78,3 +78,43 @@ CAM++ 更好，但不是万能药：
 - 同人最低分（0.16）比异人最高分（0.53）还低，重叠区很宽
 - 推测主因是测试音频太短（0.9–1.5 秒）。**这点没验证**——
   用 3 秒以上的音频复测才能确认
+
+## 说话人分离（diarization）专用模型 — 2026-12-01
+
+`speaker_diarize --backend pyannote` 需要**另外两个** ONNX 模型。
+这是业界验证过的配方（audiolab/sherpa-voice 实测 5 分钟双人 DER 6.41%）。
+
+| 文件 | 大小 | 作用 |
+|---|---|---|
+| `pyannote-segmentation-3-0.onnx` | 6.0 MB | 找「谁在什么时候说」的段边界 |
+| `3dspeaker-eres2net-en.onnx` | 26.5 MB | 提取声纹 |
+
+### 下载
+
+分段模型（tar.bz2 里解出 model.onnx）：
+
+```powershell
+curl -L -o seg.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2
+tar xvf seg.tar.bz2
+# 解出来的 sherpa-onnx-pyannote-segmentation-3-0/model.onnx → 改名放这里
+```
+
+声纹模型（HuggingFace）：
+
+```powershell
+python -c "from huggingface_hub import hf_hub_download as d; print(d(repo_id='csukuangfj/speaker-embedding-models', filename='3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx'))"
+```
+
+### ⚠️ 必须用 fp32，不要 int8
+
+实测同款模型换成 `model.int8.onnx`，DER 从 **6.41% 恶化到 41.84%**。
+本目录下不能出现 `*int8*.onnx` 作为分段模型——代码会主动跳过 int8 文件。
+
+### 实测对比（同一段 10 分钟多人播客）
+
+| 后端 | 结果 |
+|---|---|
+| resemblyzer（默认） | 502/503 句挤成 1 个说话人 |
+| pyannote + ERes2Net | **140 段 / 2 个说话人**（337s vs 415s） |
+
+CPU 上 10 分钟音频约 3 分钟（3 倍实时）。

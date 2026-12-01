@@ -21,6 +21,7 @@
 """
 
 import argparse
+import glob
 import json
 import os
 import subprocess
@@ -177,6 +178,217 @@ def cluster_windows(Xn, seed_thr, merge_thr):
     return groups, S
 
 
+
+# ---------------------------------------------------------------------------
+# pyannote 后端（可选，2026-12-01 加）
+#
+# 为什么加：Resemblyzer / CAM++ 的「一句话一个向量」在真实多人录音上分不开人。
+# 实测 10 分钟播客（552 句）：resemblyzer 502/503 句挤成一簇；CAM++ 同样，
+# 两两相似度中位数 0.266 正好落在「不同人」基准上，四组阈值全部 90%+ 一簇。
+#
+# 业界方案（audiolab/sherpa-voice 验证，DER 6.41%）是另一套结构：
+#   pyannote-segmentation-3-0 专门找「谁在什么时候说」的边界，
+#   ERes2Net 提声纹，再用 FastClustering 聚类。
+# 同一段 10 分钟播客上，这套方案分出 140 段 / 2 个说话人（337s + 415s），
+# 而我们的旧方案是一个簇。
+#
+# 注意：必须用 fp32 的 model.onnx，不是 model.int8.onnx——
+# 实测 int8 版 DER 从 6.41% 恶化到 41.84%（同一个模型，只是量化）。
+# ---------------------------------------------------------------------------
+
+DIAR_SEG_PATTERNS = ("*pyannote*segmentation*.onnx", "*segmentation*.onnx")
+DIAR_EMB_PATTERNS = ("*eres2net*.onnx", "*campplus*.onnx", "*titanet*.onnx")
+
+
+def find_diar_models():
+    """找分段 + 嵌入两个 ONNX 模型。找不到返回 (None, None, 候选目录)。"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    root = os.path.dirname(here)
+    cands = [
+        os.path.join(root, "models"),
+        os.path.expanduser(os.path.join("~", ".dsh", "xiyoungtools", "speaker-models")),
+        os.path.join(root, "..", "datasets", "speaker-models"),
+        os.path.join(root, "..", "..", "datasets", "speaker-models"),
+    ]
+    seg = emb = None
+    for d in cands:
+        d = os.path.abspath(d)
+        if not os.path.isdir(d):
+            continue
+        if seg is None:
+            for pat in DIAR_SEG_PATTERNS:
+                hits = sorted(glob.glob(os.path.join(d, pat)))
+                hits = [h for h in hits if "int8" not in os.path.basename(h).lower()]
+                if hits:
+                    seg = hits[0]
+                    break
+        if emb is None:
+            for pat in DIAR_EMB_PATTERNS:
+                hits = sorted(glob.glob(os.path.join(d, pat)))
+                if hits:
+                    emb = hits[0]
+                    break
+    return seg, emb
+
+
+def diarize_pyannote(y, sr, num_speakers=None, threshold=0.5, threads=2):
+    """用 sherpa-onnx 的离线说话人分离跑一遍。
+
+    返回 (segments, backendNote) 或 (None, 错误说明)。
+    segments: [{"speaker": int, "start": float, "end": float}]
+    """
+    try:
+        import sherpa_onnx
+    except ImportError:
+        return None, "没有 sherpa-onnx（pip install sherpa-onnx）"
+
+    seg_model, emb_model = find_diar_models()
+    if not seg_model or not emb_model:
+        return None, ("找不到 diarization 模型。需要两个文件："
+                      "pyannote-segmentation-3-0/model.onnx（fp32，不是 int8）"
+                      " 和 一个说话人嵌入模型（如 3dspeaker eres2net）。"
+                      "放在插件 models/ 或 ~/.dsh/xiyoungtools/speaker-models/")
+
+    try:
+        cfg = sherpa_onnx.OfflineSpeakerDiarizationConfig(
+            segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
+                pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(
+                    model=seg_model)),
+            embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(
+                model=emb_model, num_threads=int(threads)),
+            clustering=sherpa_onnx.FastClusteringConfig(
+                num_clusters=int(num_speakers or -1), threshold=float(threshold)),
+            min_duration_on=0.3,
+            min_duration_off=0.5,
+        )
+        if not cfg.validate():
+            return None, "diarization 配置校验失败（模型文件可能损坏）"
+        sd = sherpa_onnx.OfflineSpeakerDiarization(cfg)
+        result = sd.process(np.asarray(y, dtype=np.float32)).sort_by_start_time()
+    except Exception as e:
+        return None, "pyannote 分离失败：%s" % str(e)[:200]
+
+    segs = []
+    for s in result:
+        segs.append({
+            "speaker": int(s.speaker),
+            "start": round(float(s.start), 2),
+            "end": round(float(s.end), 2),
+        })
+    note = ("pyannote-segmentation + %s（fp32 ONNX，跟业界验证的配方一致）"
+            % os.path.basename(emb_model))
+    return segs, note
+
+
+def run_pyannote_backend(args):
+    """pyannote 后端：sherpa-onnx 离线分离，输出契约与主路径一致。"""
+    print("[diar] 后端：pyannote（sherpa-onnx）", flush=True)
+    wav = to_wav16k(args.source, args.outdir)
+    y, sr = P.read_wav(wav)
+    y = np.asarray(y, dtype=np.float32)
+    dur = len(y) / float(sr)
+    print("[diar] 时长 %.2f 秒" % dur, flush=True)
+
+    if dur < 2.0:
+        raise SystemExit("音频太短（%.1f 秒），至少要 2 秒才能分离" % dur)
+
+    num_spk = getattr(args, "speakers", None)
+    threshold = getattr(args, "threshold", None)
+    if threshold is None:
+        threshold = cfg_num("XIYOUNG_SPEAKER_DIARIZE_THRESHOLD", 0.5)
+    threads = int(cfg_num("XIYOUNG_SPEAKER_DIARIZE_THREADS", 2))
+
+    print("[diar] 分离中（模型推理，CPU 较慢，10 分钟音频约 3 分钟）...", flush=True)
+    segments, note = diarize_pyannote(y, sr, num_speakers=num_spk,
+                                      threshold=threshold, threads=threads)
+    if segments is None:
+        raise SystemExit("pyannote 后端失败：" + str(note))
+
+    speakers = sorted({s["speaker"] for s in segments})
+    total = {}
+    for s in segments:
+        total[s["speaker"]] = total.get(s["speaker"], 0.0) + (s["end"] - s["start"])
+    group_info = []
+    for sp in speakers:
+        group_info.append({
+            "speaker": sp,
+            "windows": sum(1 for s in segments if s["speaker"] == sp),
+            "cohesion": None,
+            "seconds": round(total.get(sp, 0.0), 2),
+        })
+
+    caveats = []
+    if len(speakers) == 1:
+        caveats.append(
+            "只分出一个说话人。pyannote 在真实多人录音上通常能分开，"
+            "如果这段确实有多人，可能是语速/音色太接近或背景太吵。"
+        )
+    if num_spk is None:
+        caveats.append(
+            "没有指定说话人数，用的是自动估计（threshold %.2f）。"
+            "已知人数时给它（speakers=N）会明显更准——业界实测固定人数是首选做法。" % threshold
+        )
+    # 每个说话人的时长占比，用于人工核对是否失衡
+    shares = {sp: total.get(sp, 0.0) / dur for sp in speakers}
+    small = [sp for sp, v in shares.items() if v < 0.03]
+    if small:
+        caveats.append(
+            "有 %d 个说话人占比不足 3%%（%s）——可能是插话，也可能是误分。"
+            % (len(small), ", ".join("S%d" % (sp + 1) for sp in small))
+        )
+
+    payload = {
+        "source": args.source,
+        "duration": round(dur, 2),
+        "window": None,
+        "backend": "pyannote",
+        "backendNote": note,
+        "speakerCount": len(speakers),
+        "minCohesion": None,
+        "contrast": None,
+        "pairSpan": None,
+        "pairLo": None,
+        "pairHi": None,
+        "caveats": caveats,
+        "groups": group_info,
+        "segments": segments,
+        "windows": [],
+    }
+    jp = os.path.join(args.outdir, "diarization.json")
+    json.dump(payload, open(jp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    print("[diar] 已写 %s" % jp, flush=True)
+
+    L = ["# 说话人分离（pyannote）", "",
+         "来源：`%s`" % args.source,
+         "时长：%.1f 秒" % dur,
+         "后端：%s" % note, "",
+         "共分出 **%d** 个声音。" % len(speakers), "",
+         "> 这不是「这是谁」——没有身份库，只是按声纹分组。", "",
+         "## 时间轴", ""]
+    for s in segments:
+        L.append("- **说话人 %d** %.2fs – %.2fs（%.1fs）" % (
+            s["speaker"] + 1, s["start"], s["end"], s["end"] - s["start"]))
+    L.append("")
+    L.append("## 每个说话人")
+    L.append("")
+    for g in group_info:
+        L.append("- **说话人 %d**：%d 段，共 %.1f 秒（%.0f%%）" % (
+            g["speaker"] + 1, g["windows"], g["seconds"],
+            g["seconds"] * 100.0 / dur if dur else 0))
+    if caveats:
+        L.append("")
+        L.append("## 注意")
+        L.append("")
+        for c in caveats:
+            L.append("- " + c)
+    L.append("")
+    mp = os.path.join(args.outdir, "diarization.md")
+    open(mp, "w", encoding="utf-8").write("\n".join(L))
+    print("[diar] 已写 %s" % mp, flush=True)
+    print("[diar] done", flush=True)
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("source")
@@ -184,11 +396,30 @@ def main():
     ap.add_argument("--window", type=float, default=None, help="窗长秒数（默认取配置，实测 1.5 以下不稳）")
     ap.add_argument("--seed", type=float, default=0.82)
     ap.add_argument("--merge", type=float, default=0.72)
+    ap.add_argument("--backend", default=None,
+                    help="resemblyzer（默认）/ pyannote。也可用 "
+                         "XIYOUNG_SPEAKER_DIARIZE_BACKEND 设置。")
+    ap.add_argument("--speakers", type=int, default=None,
+                    help="已知说话人数（pyannote 后端用）。给了会明显更准。")
+    ap.add_argument("--threshold", type=float, default=None,
+                    help="pyannote 自动聚类的阈值，默认 0.5。")
     args = ap.parse_args()
 
     os.makedirs(args.outdir, exist_ok=True)
     if args.window is None:
         args.window = cfg_num("XIYOUNG_SPEAKER_DIARIZE_WINDOW", 2.0)
+
+    # 后端选择（2026-12-01）。默认 resemblyzer，保持老行为不变。
+    # CLI --backend 优先于环境变量。
+    backend = (getattr(args, "backend", None)
+               or cfg_str("XIYOUNG_SPEAKER_DIARIZE_BACKEND", "resemblyzer")
+               or "resemblyzer").lower()
+    if backend not in ("resemblyzer", "pyannote"):
+        raise SystemExit("未知后端 %r（可选 resemblyzer / pyannote）" % backend)
+
+    if backend == "pyannote":
+        return run_pyannote_backend(args)
+
     enc = P.load_speaker_encoder()
     if enc is None:
         raise SystemExit("说话人模型不可用：" + (P._SPEAKER_ERROR or "未安装 resemblyzer"))

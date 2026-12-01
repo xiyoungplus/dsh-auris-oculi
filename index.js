@@ -441,6 +441,13 @@ const BUILTIN_DEFAULTS = {
   },
   // --- 说话人 ---
   "speaker": {
+    // 说话人分离后端（2026-12-01）。
+    // resemblyzer：老方案，一句话/2秒窗一个嵌入。真实多人录音上分不开人。
+    // pyannote   ：业界验证的配方（pyannote 分段 + ERes2Net 声纹 + FastClustering）。
+    //   实测同一段 10 分钟多人播客：resemblyzer 502/503 句挤成一簇，
+    //   pyannote 分出 140 段 / 2 个说话人（337s vs 415s）。
+    //   需要两个 ONNX 模型（见 docs/sound-phase2-probes.md），CPU 约 3 倍实时。
+    "diarizeBackend": "resemblyzer",
     "diarizeWindow": 2.0,
     "backend": "auto",
     "modelPath": ""
@@ -599,6 +606,7 @@ function envOverrides() {
     ['XIYOUNG_AUDIO_LANGUAGE', 'audio', 'language', String],
     ['XIYOUNG_AUDIO_HOP', 'audio', 'hop', num],
     ['XIYOUNG_SPEAKER_DIARIZE_WINDOW', 'speaker', 'diarizeWindow', num],
+    ['XIYOUNG_SPEAKER_DIARIZE_BACKEND', 'speaker', 'diarizeBackend', String],
     ['XIYOUNG_SPEAKER_BACKEND', 'speaker', 'backend', String],
     ['XIYOUNG_SPEAKER_MODEL', 'speaker', 'modelPath', String],
     ['XIYOUNG_CHANGES_MIN_PAUSE_SEC', 'changes', 'minPauseSec', num],
@@ -1640,6 +1648,7 @@ function pythonEnv(extra = {}) {
     XIYOUNG_AUDIO_HOP: String(c.audio.hop || 0.01),
     // 说话人
     XIYOUNG_SPEAKER_DIARIZE_WINDOW: String(c.speaker.diarizeWindow || 2.0),
+    XIYOUNG_SPEAKER_DIARIZE_BACKEND: String(c.speaker.diarizeBackend || 'resemblyzer'),
     XIYOUNG_SPEAKER_BACKEND: String(c.speaker.backend || 'auto'),
     XIYOUNG_SPEAKER_MODEL: String(c.speaker.modelPath || ''),
     // 变化点
@@ -5236,6 +5245,12 @@ function startDiarize(source, options = {}) {
   const args = [DIARIZE_SCRIPT, source, '--outdir', outDir]
   const window = Number(options.window)
   if (Number.isFinite(window) && window > 0) args.push('--window', String(window))
+  // 2026-12-01：后端可选。不传就用环境变量里的 speaker.diarizeBackend，
+  // 默认 resemblyzer——老行为完全不变。
+  const backend = String(options.backend || cfg('speaker', 'diarizeBackend', '') || '').trim()
+  if (backend) args.push('--backend', backend)
+  const nspk = Number(options.speakers)
+  if (Number.isFinite(nspk) && nspk > 0) args.push('--speakers', String(nspk))
 
   const child = spawn(PYTHON, args, {
     cwd: DIARIZE_ROOT,
