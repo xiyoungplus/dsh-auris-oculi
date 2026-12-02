@@ -292,7 +292,13 @@ def run_pyannote_backend(args):
     if dur < 2.0:
         raise SystemExit("音频太短（%.1f 秒），至少要 2 秒才能分离" % dur)
 
+    # 人数：CLI --speakers 优先，其次环境变量（配置页 speaker.diarizeSpeakers 注入）。
+    # 2026-12-02：之前只读 CLI，配置里设了 diarizeSpeakers 也不生效——
+    # 审计脚本把它抓成「注入但无人读」的死键。
     num_spk = getattr(args, "speakers", None)
+    if not num_spk:
+        _env_n = int(cfg_num("XIYOUNG_SPEAKER_DIARIZE_SPEAKERS", 0) or 0)
+        num_spk = _env_n if _env_n > 0 else None
     threshold = getattr(args, "threshold", None)
     if threshold is None:
         threshold = cfg_num("XIYOUNG_SPEAKER_DIARIZE_THRESHOLD", 0.5)
@@ -308,6 +314,23 @@ def run_pyannote_backend(args):
     total = {}
     for s in segments:
         total[s["speaker"]] = total.get(s["speaker"], 0.0) + (s["end"] - s["start"])
+
+    # 过分割保护（2026-12-02）。
+    #
+    # 实测：同一段 10 分钟多人播客，pyannote 自动聚类分出 **87 个说话人**，
+    # 段数是 215（平均每个说话人 2.5 段）。这不是"人很多"，是自动聚类
+    # 在这个阈值下彻底失效——业界文档对同类 fixture 的原话也是
+    # "auto-clustering is not reliable on this audio"。
+    #
+    # 处理原则：不篡改结果，但要防止它被当成真的。
+    #   · 保留原始 speakerCount 和 segments，不删不改
+    #   · trustworthy=False，并给出明确的可执行建议（指定人数）
+    #   · 另给 effectiveSpeakerCount（占比 >=3% 才算），供快速判断
+    min_share = 0.03
+    major = sorted([sp for sp in speakers
+                    if total.get(sp, 0.0) / dur >= min_share]) if dur > 0 else speakers
+    over_split = (num_spk is None) and len(speakers) > 20
+    trustworthy = not over_split
     group_info = []
     for sp in speakers:
         group_info.append({
@@ -318,12 +341,27 @@ def run_pyannote_backend(args):
         })
 
     caveats = []
+    if over_split:
+        caveats.append(
+            "⚠️ 自动估计分出 %d 个说话人，这是**过分割**，不是真的有这么多人："
+            "平均每个说话人只有 %.1f 段。这段音频上自动聚类不可靠。"
+            "请指定人数（speaker.diarizeSpeakers=N，或调用时传 speakers=N）重跑——"
+            "实测同一段音频指定 2 人能得到干净的 140 段结果。"
+            % (len(speakers), len(segments) / float(max(len(speakers), 1)))
+        )
+        caveats.append(
+            "按「占比 >= %.0f%%」算，真正主要的说话人只有 %d 个（%s）。"
+            "其余 %d 个都是零碎段，可能是插话、噪声或误分。"
+            % (min_share * 100, len(major),
+               ", ".join("S%d" % (sp + 1) for sp in major[:10]) or "无",
+               len(speakers) - len(major))
+        )
     if len(speakers) == 1:
         caveats.append(
             "只分出一个说话人。pyannote 在真实多人录音上通常能分开，"
             "如果这段确实有多人，可能是语速/音色太接近或背景太吵。"
         )
-    if num_spk is None:
+    if num_spk is None and not over_split:
         caveats.append(
             "没有指定说话人数，用的是自动估计（threshold %.2f）。"
             "已知人数时给它（speakers=N）会明显更准——业界实测固定人数是首选做法。" % threshold
@@ -344,6 +382,11 @@ def run_pyannote_backend(args):
         "backend": "pyannote",
         "backendNote": note,
         "speakerCount": len(speakers),
+        # 过分割时 speakerCount 不可信（2026-12-02）：
+        # effectiveSpeakerCount 只数占比 >=3% 的，供快速判断真实人数。
+        "trustworthy": trustworthy,
+        "effectiveSpeakerCount": len(major),
+        "overSplit": over_split,
         "minCohesion": None,
         "contrast": None,
         "pairSpan": None,
@@ -361,20 +404,33 @@ def run_pyannote_backend(args):
     L = ["# 说话人分离（pyannote）", "",
          "来源：`%s`" % args.source,
          "时长：%.1f 秒" % dur,
-         "后端：%s" % note, "",
-         "共分出 **%d** 个声音。" % len(speakers), "",
-         "> 这不是「这是谁」——没有身份库，只是按声纹分组。", "",
-         "## 时间轴", ""]
+         "后端：%s" % note, ""]
+    if over_split:
+        L.append(
+            "> ⚠️ **自动估计分出 %d 个说话人，这是过分割，不是真的。**"
+            " 平均每个只有 %.1f 段。\n"
+            "> 请指定人数重跑（`speaker.diarizeSpeakers=N` 或调用时 `speakers=N`）。"
+            "实测同一段音频指定 2 人能给出干净的 140 段结果。\n"
+            % (len(speakers), len(segments) / float(max(len(speakers), 1))))
+    else:
+        L.append("共分出 **%d** 个声音。" % len(speakers))
+        L.append("")
+    L.append("> 这不是「这是谁」——没有身份库，只是按声纹分组。")
+    L.append("")
+    L.append("## 说话人（按占比排序）")
+    L.append("")
+    ordered = sorted(group_info, key=lambda g: -g["seconds"])
+    for g in ordered:
+        share = (g["seconds"] * 100.0 / dur) if dur else 0
+        tag = "" if share >= 3.0 else "（零碎，可能是插话/误分）"
+        L.append("- **说话人 %d**：%d 段，共 %.1f 秒（%.0f%%）%s" % (
+            g["speaker"] + 1, g["windows"], g["seconds"], share, tag))
+    L.append("")
+    L.append("## 时间轴")
+    L.append("")
     for s in segments:
         L.append("- **说话人 %d** %.2fs – %.2fs（%.1fs）" % (
             s["speaker"] + 1, s["start"], s["end"], s["end"] - s["start"]))
-    L.append("")
-    L.append("## 每个说话人")
-    L.append("")
-    for g in group_info:
-        L.append("- **说话人 %d**：%d 段，共 %.1f 秒（%.0f%%）" % (
-            g["speaker"] + 1, g["windows"], g["seconds"],
-            g["seconds"] * 100.0 / dur if dur else 0))
     if caveats:
         L.append("")
         L.append("## 注意")

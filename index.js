@@ -448,6 +448,11 @@ const BUILTIN_DEFAULTS = {
     //   pyannote 分出 140 段 / 2 个说话人（337s vs 415s）。
     //   需要两个 ONNX 模型（见 docs/sound-phase2-probes.md），CPU 约 3 倍实时。
     "diarizeBackend": "resemblyzer",
+    // 已知说话人数（2026-12-01）。0 = 自动估计。
+    // 业界实测：自动聚类在真实播客上会严重过分割——同一段 10 分钟音频，
+    // 自动估出 87 个说话人，指定 2 就是 2 个（140 段，337s vs 415s）。
+    // 已知人数时一定要填。
+    "diarizeSpeakers": 0,
     "diarizeWindow": 2.0,
     "backend": "auto",
     "modelPath": ""
@@ -607,6 +612,7 @@ function envOverrides() {
     ['XIYOUNG_AUDIO_HOP', 'audio', 'hop', num],
     ['XIYOUNG_SPEAKER_DIARIZE_WINDOW', 'speaker', 'diarizeWindow', num],
     ['XIYOUNG_SPEAKER_DIARIZE_BACKEND', 'speaker', 'diarizeBackend', String],
+    ['XIYOUNG_SPEAKER_DIARIZE_SPEAKERS', 'speaker', 'diarizeSpeakers', num],
     ['XIYOUNG_SPEAKER_BACKEND', 'speaker', 'backend', String],
     ['XIYOUNG_SPEAKER_MODEL', 'speaker', 'modelPath', String],
     ['XIYOUNG_CHANGES_MIN_PAUSE_SEC', 'changes', 'minPauseSec', num],
@@ -1649,6 +1655,7 @@ function pythonEnv(extra = {}) {
     // 说话人
     XIYOUNG_SPEAKER_DIARIZE_WINDOW: String(c.speaker.diarizeWindow || 2.0),
     XIYOUNG_SPEAKER_DIARIZE_BACKEND: String(c.speaker.diarizeBackend || 'resemblyzer'),
+    XIYOUNG_SPEAKER_DIARIZE_SPEAKERS: String(c.speaker.diarizeSpeakers || 0),
     XIYOUNG_SPEAKER_BACKEND: String(c.speaker.backend || 'auto'),
     XIYOUNG_SPEAKER_MODEL: String(c.speaker.modelPath || ''),
     // 变化点
@@ -5249,7 +5256,9 @@ function startDiarize(source, options = {}) {
   // 默认 resemblyzer——老行为完全不变。
   const backend = String(options.backend || cfg('speaker', 'diarizeBackend', '') || '').trim()
   if (backend) args.push('--backend', backend)
-  const nspk = Number(options.speakers)
+  // 已知说话人数：调用参数优先，其次读配置，0/不填 = 自动估计。
+  // pyannote 后端对人数提示很敏感：自动估计会严重过分割。
+  const nspk = Number(options.speakers) || Number(cfg('speaker', 'diarizeSpeakers', 0) || 0)
   if (Number.isFinite(nspk) && nspk > 0) args.push('--speakers', String(nspk))
 
   const child = spawn(PYTHON, args, {
@@ -5337,6 +5346,13 @@ function diarizeToolResult(job) {
     // 可信度信号（2026-12-01 补）：python 侧算了 caveats / contrast / pairSpan，
     // 这里之前没捞出来，于是 speakerCount: 1 看起来像「真的只有一个人」。
     caveats: payload ? (payload.caveats || []) : [],
+    // pyannote 后端的过分割信号（2026-12-02）：
+    // 自动估计分出 87 个说话人时，speakerCount 不可信，
+    // effectiveSpeakerCount（占比 >=3% 的）才是可用的参考。
+    trustworthy: payload ? (payload.trustworthy !== undefined ? payload.trustworthy : true) : null,
+    effectiveSpeakerCount: payload ? (payload.effectiveSpeakerCount || null) : null,
+    overSplit: payload ? Boolean(payload.overSplit) : false,
+    diarizeBackend: payload ? (payload.backend || null) : null,
     minCohesion: payload ? payload.minCohesion : null,
     contrast: payload ? payload.contrast : null,
     pairSpan: payload ? payload.pairSpan : null,
@@ -5369,7 +5385,20 @@ const speakerDiarizeTool = {
     type: 'object',
     properties: {
       source: { type: 'string', description: '音频/视频路径、直链或 B 站链接。' },
-      window: { type: 'number', description: '窗长秒数，默认 2.0。小于 1.5 嵌入会不稳（实测）。' },
+      window: { type: 'number', description: '窗长秒数，默认 2.0（只对 resemblyzer 后端有效）。' },
+      backend: {
+        type: 'string',
+        enum: ['resemblyzer', 'pyannote'],
+        description: '分离后端。resemblyzer（默认）在真实多人录音上分不开人，'
+          + '只能证明「做不到」；pyannote 是业界验证配方（pyannote 分段 + ERes2Net 声纹），'
+          + '同一段 10 分钟播客能分出 140 段 / 2 个说话人。需要两个 ONNX 模型，CPU 约 3 倍实时。'
+      },
+      speakers: {
+        type: 'integer',
+        minimum: 1,
+        maximum: 20,
+        description: '已知说话人数（pyannote 后端用）。业界实测固定人数明显比自动估计准。'
+      },
       waitSeconds: { type: 'integer', minimum: 10, maximum: 1800, description: '最多等多少秒，默认 300。' }
     },
     required: ['source']
@@ -5390,6 +5419,10 @@ const speakerDiarizeTool = {
         segments: { type: 'array' },
         // 2026-12-01 补：之前 schema 没写这些字段，宿主校验会剥掉它们
         caveats: { type: 'array' },
+        trustworthy: { oneOf: [{ type: 'boolean' }, { type: 'null' }] },
+        effectiveSpeakerCount: { oneOf: [{ type: 'integer' }, { type: 'null' }] },
+        overSplit: { type: 'boolean' },
+        diarizeBackend: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         minCohesion: { oneOf: [{ type: 'number' }, { type: 'null' }] },
         contrast: { oneOf: [{ type: 'number' }, { type: 'null' }] },
         pairSpan: { oneOf: [{ type: 'number' }, { type: 'null' }] },
@@ -5404,10 +5437,21 @@ const speakerDiarizeTool = {
       if (!value || !value.ok) {
         return [{ type: 'text', text: '说话人分离未完成（' + String((value && value.status) || '') + '）：' + String((value && (value.error || value.note)) || '') }]
       }
-      const lines = [
-        '说话人分离完成：' + (value.duration || 0).toFixed(1) + ' 秒，分出 ' + value.speakerCount + ' 个声音',
-        ''
-      ]
+      // 过分割时不能只印 speakerCount（2026-12-02）：
+      // 自动估计可能分出 87 个，直接印出来会被当成「真的有 87 个人」。
+      const lines = []
+      if (value.overSplit) {
+        lines.push('说话人分离完成，但**人数不可信**：时长 ' + (value.duration || 0).toFixed(1)
+          + ' 秒，自动估计分出 ' + value.speakerCount + ' 个说话人（过分割）。')
+        if (value.effectiveSpeakerCount) {
+          lines.push('按占比 >=3% 算，真正主要的只有 ' + value.effectiveSpeakerCount + ' 个。')
+        }
+        lines.push('请指定人数（speakers=N）重跑，结果会干净得多。')
+      } else {
+        lines.push('说话人分离完成：' + (value.duration || 0).toFixed(1) + ' 秒，分出 '
+          + value.speakerCount + ' 个声音')
+      }
+      lines.push('')
       // 2026-12-01：caveats 必须进渲染正文。之前它们只在 description 里，
       // 结果出来之后读的人只看得到 speakerCount，看不到「可能分不出来」。
       if (value.caveats && value.caveats.length) {
@@ -5435,7 +5479,11 @@ const speakerDiarizeTool = {
     const running = activeDiarize()
     if (running) throw new Error('speaker_diarize: 已有分离在跑（' + running.id + '），请用 toolbox_job({ id }) 查询')
     const waitSeconds = Math.max(10, Math.min(1800, Number(args && args.waitSeconds) || 300))
-    const job = startDiarize(parsed.kind === 'local' ? parsed.path : parsed.url, { window: args && args.window })
+    const job = startDiarize(parsed.kind === 'local' ? parsed.path : parsed.url, {
+      window: args && args.window,
+      backend: args && args.backend,
+      speakers: args && args.speakers,
+    })
     const finished = await waitForDiarize(job, waitSeconds * 1000)
     return diarizeToolResult(finished)
   }
@@ -6756,7 +6804,11 @@ export function apply(ctx) {
         }
         const running = activeDiarize()
         if (running) return sendJson(res, 409, { error: '已有分离在跑', diarizeId: running.id })
-        const job = startDiarize(parsed.kind === 'local' ? parsed.path : parsed.url, { window: body.window })
+        const job = startDiarize(parsed.kind === 'local' ? parsed.path : parsed.url, {
+          window: body.window,
+          backend: body.backend,
+          speakers: body.speakers,
+        })
         return sendJson(res, 200, { diarizeId: job.id })
       } catch (error) {
         const status = error instanceof BadRequestError ? 400 : 500
