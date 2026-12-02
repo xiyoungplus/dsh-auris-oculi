@@ -878,7 +878,15 @@ window.__ModuleLoader__.load({
                   : (s.trendSemitone || 0) < -0.5 ? '沉下去 ' + (s.trendSemitone).toFixed(1)
                   : '持平'],
                 ['微颤中位', (s.jitterMedian || 0).toFixed(2) + ' 半音'],
-                ['浊音占比', Math.round((s.voicedRatio || 0) * 100) + '%']
+                ['浊音占比', Math.round((s.voicedRatio || 0) * 100) + '%'],
+                // 标准响度（2026-12-02）：跨录音可比的绝对量。
+                // 上面的 dbRange/dbSwing 都是相对本段峰值的，不能横向比。
+                ['响度', s.lufsIntegrated != null
+                  ? s.lufsIntegrated.toFixed(1) + ' LUFS'
+                  : '—'],
+                ['动态范围', s.lufsRange != null
+                  ? s.lufsRange.toFixed(1) + ' LU'
+                  : '—']
               ].map((pair) => h('div', {
                 key: pair[0],
                 style: { background: C.layer1, border: '1px solid ' + C.border, borderRadius: 9, padding: '8px 10px' }
@@ -1269,6 +1277,7 @@ window.__ModuleLoader__.load({
 
       const audio = result && result.__kind === 'local' ? result.audio : null
       const video = result && result.__kind === 'local' ? result.video : null
+  const coverage = result ? result.videoCoverage : null
       const biliReport = result && result.__kind === 'bili' ? result : null
 
       return h('section', { style: S.card },
@@ -1343,6 +1352,31 @@ window.__ModuleLoader__.load({
           audio.changeSummary && audio.changeSummary.count > 0
             ? h('div', { style: { fontSize: 11.5, color: C.muted, marginTop: 6 } }, audio.changeSummary.note)
             : null
+        ) : null,
+
+        // 画面覆盖度（2026-12-02）：用户看到「48 帧」不会自己换算成「只看了 20%」。
+        // 偏稀时用警告色，因为那意味着画面文字很可能漏看。
+        coverage ? h('div', {
+          style: {
+            marginTop: 12, padding: '8px 10px', borderRadius: 8,
+            background: C.layer1,
+            border: '1px solid ' + (coverage.framesPerSecond < coverage.recommendedFramesPerSecond * 0.6
+              ? C.warn : C.border),
+            fontSize: 11.5, lineHeight: 1.7
+          }
+        },
+          h('div', { style: { fontWeight: 600, marginBottom: 2 } }, '画面覆盖度'),
+          h('div', { style: { color: C.muted } },
+            '看了 ' + coverage.frames + ' 帧 / ' + coverage.durationSec + ' 秒，每 '
+              + coverage.secondsPerFrame + ' 秒一帧'
+              + '（业界推荐 ' + coverage.recommendedFramesPerSecond + ' 帧/秒）'),
+          h('div', {
+            style: {
+              marginTop: 4,
+              color: coverage.framesPerSecond < coverage.recommendedFramesPerSecond * 0.6
+                ? C.warn : C.muted
+            }
+          }, coverage.note)
         ) : null,
 
         video && video.report ? h('div', { style: { marginTop: 14 } },
@@ -2340,6 +2374,52 @@ window.__ModuleLoader__.load({
             '小于 1.5 秒嵌入会不稳'
           ),
 
+          // 分离后端（2026-12-02）。两种后端在真实多人录音上差别巨大：
+          // resemblyzer 是「一句话一个向量」，10 分钟播客 552 句全挤成一簇；
+          // pyannote 是业界验证配方，同段音频指定 2 人能分出 140 段。
+          row('分离后端',
+            select(sp.diarizeBackend || 'resemblyzer', [
+              { value: 'resemblyzer', label: 'Resemblyzer · 默认，真实多人录音分不开' },
+              { value: 'pyannote', label: 'pyannote · 业界配方，需两个模型' }
+            ], (val) => save({ speaker: { diarizeBackend: val } })),
+            String(sp.diarizeBackend || '') === 'pyannote'
+              ? 'CPU 约 3 倍实时。需要 models/ 下两个 ONNX 模型'
+              : '真实多人录音上它把所有人并成一个，只能证明「做不到」'
+          ),
+
+          // 人数（2026-12-02）。pyannote 官方：the count is only estimated
+          // when you do not provide it —— 给了人数，估计环节直接跳过。
+          row('已知人数',
+            h('input', {
+              type: 'number', min: 0, max: 20,
+              value: String(sp.diarizeSpeakers || 0),
+              style: Object.assign({}, S.input, { width: 80 }),
+              onChange: (e) => save({ speaker: { diarizeSpeakers: Number(e.target.value) || 0 } })
+            }),
+            '0 = 自动估计。填了会显著更准（业界实测自动估计只有 50-70% 猜对）'
+          ),
+
+          row('人数范围',
+            h('div', { style: { display: 'flex', gap: 6, alignItems: 'center' } },
+              h('input', {
+                type: 'number', min: 0, max: 20,
+                value: String(sp.diarizeMinSpeakers || 0),
+                placeholder: 'min',
+                style: Object.assign({}, S.input, { width: 70 }),
+                onChange: (e) => save({ speaker: { diarizeMinSpeakers: Number(e.target.value) || 0 } })
+              }),
+              h('span', { style: { color: C.faint } }, '~'),
+              h('input', {
+                type: 'number', min: 0, max: 20,
+                value: String(sp.diarizeMaxSpeakers || 0),
+                placeholder: 'max',
+                style: Object.assign({}, S.input, { width: 70 }),
+                onChange: (e) => save({ speaker: { diarizeMaxSpeakers: Number(e.target.value) || 0 } })
+              })
+            ),
+            '只知道大概几个人时用。底层按 max 切分后看占比，不是严格范围'
+          ),
+
           // 后端选择（0.20.0）。两个模型的 raw 坐标系完全不同，所以要把
           // 各自的「不同人通常多少」写出来，否则用户会拿旧阈值套新数字。
           row('嵌入模型',
@@ -2368,6 +2448,21 @@ window.__ModuleLoader__.load({
         // ===== 音频 =====
         cfg ? h('div', { style: { marginTop: 18 } },
           h('div', { style: { fontSize: 12.5, color: C.accent, fontWeight: 600 } }, '音频与转写'),
+
+          // VAD 后端（2026-12-02）。静音判定原来是纯能量阈值（rms），
+          // Google Research 2026 实测 Silero 显著优于 WebRTC 和 RMS。
+          // 关键差别：能量阈值答「有没有声音」，VAD 答「是不是人在说话」。
+          row('语音检测',
+            select(a.vadBackend || 'auto', [
+              { value: 'auto', label: '自动 · 有 Silero 就用' },
+              { value: 'silero', label: 'Silero · 最准（约 145 倍实时）' },
+              { value: 'webrtcvad', label: 'WebRTC · 中等' },
+              { value: 'rms', label: '能量阈值 · 旧方案' }
+            ], (val) => save({ audio: { vadBackend: val } })),
+            String(a.vadBackend || '') === 'rms'
+              ? '纯能量阈值：只答「有没有声音」，不区分说话和噪声'
+              : '影响暂停比例、背景分段、非言语检测——这些全建在它上面'
+          ),
 
           row('转写后端',
             select(a.transcribeBackend || 'auto', [

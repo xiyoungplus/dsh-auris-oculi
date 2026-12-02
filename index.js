@@ -460,6 +460,12 @@ const BUILTIN_DEFAULTS = {
     // 自动估出 87 个说话人，指定 2 就是 2 个（140 段，337s vs 415s）。
     // 已知人数时一定要填。
     "diarizeSpeakers": 0,
+    // 人数范围（2026-12-02）。只知道「大概几个人」时用，0 = 不限。
+    // pyannote 官方推荐：the count is only estimated when you don't provide it，
+    // 知道确切人数给 diarizeSpeakers，只知道范围给这两个。
+    // 注意 sherpa 底层只有固定簇数，所以按 max 切分后再按占比判断主要说话人。
+    "diarizeMinSpeakers": 0,
+    "diarizeMaxSpeakers": 0,
     "diarizeWindow": 2.0,
     "backend": "auto",
     "modelPath": ""
@@ -621,6 +627,8 @@ function envOverrides() {
     ['XIYOUNG_SPEAKER_DIARIZE_WINDOW', 'speaker', 'diarizeWindow', num],
     ['XIYOUNG_SPEAKER_DIARIZE_BACKEND', 'speaker', 'diarizeBackend', String],
     ['XIYOUNG_SPEAKER_DIARIZE_SPEAKERS', 'speaker', 'diarizeSpeakers', num],
+    ['XIYOUNG_SPEAKER_DIARIZE_MIN_SPEAKERS', 'speaker', 'diarizeMinSpeakers', num],
+    ['XIYOUNG_SPEAKER_DIARIZE_MAX_SPEAKERS', 'speaker', 'diarizeMaxSpeakers', num],
     ['XIYOUNG_SPEAKER_BACKEND', 'speaker', 'backend', String],
     ['XIYOUNG_SPEAKER_MODEL', 'speaker', 'modelPath', String],
     ['XIYOUNG_CHANGES_MIN_PAUSE_SEC', 'changes', 'minPauseSec', num],
@@ -1665,6 +1673,8 @@ function pythonEnv(extra = {}) {
     XIYOUNG_SPEAKER_DIARIZE_WINDOW: String(c.speaker.diarizeWindow || 2.0),
     XIYOUNG_SPEAKER_DIARIZE_BACKEND: String(c.speaker.diarizeBackend || 'resemblyzer'),
     XIYOUNG_SPEAKER_DIARIZE_SPEAKERS: String(c.speaker.diarizeSpeakers || 0),
+    XIYOUNG_SPEAKER_DIARIZE_MIN_SPEAKERS: String(c.speaker.diarizeMinSpeakers || 0),
+    XIYOUNG_SPEAKER_DIARIZE_MAX_SPEAKERS: String(c.speaker.diarizeMaxSpeakers || 0),
     XIYOUNG_SPEAKER_BACKEND: String(c.speaker.backend || 'auto'),
     XIYOUNG_SPEAKER_MODEL: String(c.speaker.modelPath || ''),
     // 变化点
@@ -5330,7 +5340,15 @@ function startDiarize(source, options = {}) {
   // 已知说话人数：调用参数优先，其次读配置，0/不填 = 自动估计。
   // pyannote 后端对人数提示很敏感：自动估计会严重过分割。
   const nspk = Number(options.speakers) || Number(cfg('speaker', 'diarizeSpeakers', 0) || 0)
-  if (Number.isFinite(nspk) && nspk > 0) args.push('--speakers', String(nspk))
+  if (Number.isFinite(nspk) && nspk > 0) {
+    args.push('--speakers', String(nspk))
+  } else {
+    // 没有确切人数时看范围（pyannote 官方推荐的第二种约束方式）。
+    const minSpk = Number(options.minSpeakers) || Number(cfg('speaker', 'diarizeMinSpeakers', 0) || 0)
+    const maxSpk = Number(options.maxSpeakers) || Number(cfg('speaker', 'diarizeMaxSpeakers', 0) || 0)
+    if (Number.isFinite(minSpk) && minSpk > 0) args.push('--min-speakers', String(minSpk))
+    if (Number.isFinite(maxSpk) && maxSpk > 0) args.push('--max-speakers', String(maxSpk))
+  }
 
   const child = spawn(PYTHON, args, {
     cwd: DIARIZE_ROOT,
@@ -5468,7 +5486,24 @@ const speakerDiarizeTool = {
         type: 'integer',
         minimum: 1,
         maximum: 20,
-        description: '已知说话人数（pyannote 后端用）。业界实测固定人数明显比自动估计准。'
+        description: '已知说话人数（pyannote 后端用）。业界实测固定人数明显比自动估计准——'
+          + 'pyannote 官方原话："the count is only estimated when you don’t provide it"，'
+          + '这是流程里最便宜的精度提升。'
+      },
+      minSpeakers: {
+        type: 'integer',
+        minimum: 1,
+        maximum: 20,
+        description: '说话人数下限。不知道确切人数、但知道"至少几个人"时用（和 maxSpeakers 配合）。'
+          + '给了 speakers 时本项忽略。'
+      },
+      maxSpeakers: {
+        type: 'integer',
+        minimum: 1,
+        maximum: 20,
+        description: '说话人数上限。不知道确切人数、但知道"最多几个人"时用。'
+          + '注意：底层只支持固定簇数，所以是"按上限切分后按占比判断主要说话人"，'
+          + '不是真正的范围约束。'
       },
       waitSeconds: { type: 'integer', minimum: 10, maximum: 1800, description: '最多等多少秒，默认 300。' }
     },

@@ -231,7 +231,7 @@ def find_diar_models():
     return seg, emb
 
 
-def diarize_pyannote(y, sr, num_speakers=None, threshold=0.5, threads=2):
+def diarize_pyannote(y, sr, num_speakers=None, threshold=0.5, threads=2, max_speakers=None):
     """用 sherpa-onnx 的离线说话人分离跑一遍。
 
     返回 (segments, backendNote) 或 (None, 错误说明)。
@@ -256,8 +256,12 @@ def diarize_pyannote(y, sr, num_speakers=None, threshold=0.5, threads=2):
                     model=seg_model)),
             embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(
                 model=emb_model, num_threads=int(threads)),
+            # 确切人数优先。没有确切人数但有 max_speakers 时，用它当 num_clusters 上限，
+            # ——先切到这个数，再由调用方按占比合并碎片簇。
+            # （sherpa 只暴露 num_clusters，没有 min/max 范围参数，只能这样近似）
             clustering=sherpa_onnx.FastClusteringConfig(
-                num_clusters=int(num_speakers or -1), threshold=float(threshold)),
+                num_clusters=int(num_speakers or max_speakers or -1),
+                threshold=float(threshold)),
             min_duration_on=0.3,
             min_duration_off=0.5,
         )
@@ -292,13 +296,25 @@ def run_pyannote_backend(args):
     if dur < 2.0:
         raise SystemExit("音频太短（%.1f 秒），至少要 2 秒才能分离" % dur)
 
-    # 人数：CLI --speakers 优先，其次环境变量（配置页 speaker.diarizeSpeakers 注入）。
-    # 2026-12-02：之前只读 CLI，配置里设了 diarizeSpeakers 也不生效——
-    # 审计脚本把它抓成「注入但无人读」的死键。
+    # 人数约束（2026-12-02 扩）。三种方式，官方推荐顺序：
+    #   1. --speakers N      确切人数，最准（"the count is only estimated when you
+    #                        don't provide it"，是流程里最便宜的精度提升）
+    #   2. --min/max-speakers 只知道范围时用。sherpa 没有范围参数，只能按 max
+    #                        切，再让调用方按占比合并碎片簇
+    #   3. 都不给            自动估计。业界实测只有 50-70% 能猜对，会产生碎片簇。
     num_spk = getattr(args, "speakers", None)
     if not num_spk:
         _env_n = int(cfg_num("XIYOUNG_SPEAKER_DIARIZE_SPEAKERS", 0) or 0)
         num_spk = _env_n if _env_n > 0 else None
+    min_spk = getattr(args, "min_speakers", None) or int(cfg_num(
+        "XIYOUNG_SPEAKER_DIARIZE_MIN_SPEAKERS", 0) or 0) or None
+    max_spk = getattr(args, "max_speakers", None) or int(cfg_num(
+        "XIYOUNG_SPEAKER_DIARIZE_MAX_SPEAKERS", 0) or 0) or None
+    if num_spk:
+        min_spk = max_spk = None      # 确切人数优先，范围忽略
+    if min_spk and max_spk and min_spk > max_spk:
+        raise SystemExit("--min-speakers (%d) 不能大于 --max-speakers (%d)"
+                         % (min_spk, max_spk))
     threshold = getattr(args, "threshold", None)
     if threshold is None:
         threshold = cfg_num("XIYOUNG_SPEAKER_DIARIZE_THRESHOLD", 0.5)
@@ -306,7 +322,8 @@ def run_pyannote_backend(args):
 
     print("[diar] 分离中（模型推理，CPU 较慢，10 分钟音频约 3 分钟）...", flush=True)
     segments, note = diarize_pyannote(y, sr, num_speakers=num_spk,
-                                      threshold=threshold, threads=threads)
+                                      threshold=threshold, threads=threads,
+                                      max_speakers=max_spk)
     if segments is None:
         raise SystemExit("pyannote 后端失败：" + str(note))
 
@@ -329,7 +346,12 @@ def run_pyannote_backend(args):
     min_share = 0.03
     major = sorted([sp for sp in speakers
                     if total.get(sp, 0.0) / dur >= min_share]) if dur > 0 else speakers
-    over_split = (num_spk is None) and len(speakers) > 20
+    over_split = False
+    if num_spk is None:
+        if max_spk and len(speakers) > max_spk:
+            over_split = True
+        elif len(speakers) > 20:
+            over_split = True
     trustworthy = not over_split
     group_info = []
     for sp in speakers:
@@ -341,6 +363,13 @@ def run_pyannote_backend(args):
         })
 
     caveats = []
+    if (min_spk or max_spk) and num_spk is None:
+        caveats.append(
+            "按范围约束（%s）跑：sherpa 只支持固定簇数，所以是按上限切分后"
+            "再按占比判断主要说话人，不是真正的范围约束。"
+            "知道确切人数时直接给 speakers=N 更准（官方推荐做法）。"
+            % ("min=%s, max=%s" % (min_spk or "-", max_spk or "-"))
+        )
     if over_split:
         caveats.append(
             "⚠️ 自动估计分出 %d 个说话人，这是**过分割**，不是真的有这么多人："
@@ -457,6 +486,10 @@ def main():
                          "XIYOUNG_SPEAKER_DIARIZE_BACKEND 设置。")
     ap.add_argument("--speakers", type=int, default=None,
                     help="已知说话人数（pyannote 后端用）。给了会明显更准。")
+    ap.add_argument("--min-speakers", type=int, default=None,
+                    help="说话人数下限（pyannote 后端用）。只知道范围时用。")
+    ap.add_argument("--max-speakers", type=int, default=None,
+                    help="说话人数上限（pyannote 后端用）。只知道范围时用。")
     ap.add_argument("--threshold", type=float, default=None,
                     help="pyannote 自动聚类的阈值，默认 0.5。")
     args = ap.parse_args()
