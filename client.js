@@ -1325,7 +1325,9 @@ window.__ModuleLoader__.load({
           style: { marginTop: 8, fontSize: 11.5, color: kind ? C.faint : C.warn, lineHeight: 1.6 }
         },
           kind === 'bili'
-            ? '会下载视频并逐帧观看（不含声音分析）。'
+            // 2026-12-02：B 站链接现在也走 /analyze，画面和声音一起做。
+            // 之前这句写「不含声音分析」是旧 video_summary 的行为，已过时。
+            ? '会下载视频，同时分析画面和声音。'
             : kind === 'local'
               ? '会同时做画面和声音（本地文件不需要下载）。'
               : '认不出输入。B 站填 BV 号或完整链接；本地填完整路径。'
