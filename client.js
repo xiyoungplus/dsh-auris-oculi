@@ -1746,7 +1746,6 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState('')
       const [note, setNote] = useState('')
-      const [showAdvanced, setShowAdvanced] = useState(false)
       const alive = useRef(true)
 
       const load = async () => {
@@ -1846,6 +1845,65 @@ window.__ModuleLoader__.load({
       const l = cfg ? cfg.limits : null
       const presets = (data && data.presets) || []
       const currentPreset = cfg && cfg.__meta ? cfg.__meta.preset : null
+
+      // 可折叠分组（2026-12-02）。
+      //
+      // 为什么需要：配置页原来把 39 个控件全平铺，常用项和「变化点合并间隔」
+      // 这种一辈子不改一次的项混在一起。用户找不到该改的，也容易被一堆
+      // 听都没听过的参数劝退。
+      //
+      // 用法：foldSection(key, 标题, 说明, [控件列表])
+      //   key 用来记住展开状态，刷新后保持。
+      const [folded, setFolded] = useState({})
+      const foldSection = (key, title, hint, children) => {
+        const open = Boolean(folded[key])
+        return h('div', {
+          style: {
+            marginTop: 12,
+            border: '1px solid ' + C.border,
+            borderRadius: 10,
+            overflow: 'hidden',
+            background: C.layer1
+          }
+        },
+          h('button', {
+            style: {
+              display: 'flex', alignItems: 'center', gap: 8, width: '100%',
+              padding: '9px 12px', border: 'none', cursor: 'pointer',
+              background: 'transparent', textAlign: 'left',
+              fontSize: 12, color: C.muted, fontFamily: 'inherit'
+            },
+            onClick: () => setFolded(Object.assign({}, folded, { [key]: !open }))
+          },
+            h('span', {
+              style: {
+                display: 'inline-block', transition: 'transform 160ms ease-out',
+                transform: open ? 'rotate(90deg)' : 'rotate(0deg)',
+                fontSize: 10, color: C.faint
+              }
+            }, '▶'),
+            h('span', { style: { fontWeight: 600, color: open ? C.accent : C.muted } }, title),
+            hint ? h('span', { style: { fontSize: 10.5, color: C.faint } }, '· ' + hint) : null
+          ),
+          open ? h('div', { style: { padding: '2px 12px 12px' } }, children) : null
+        )
+      }
+
+      // 分组标题（2026-12-02 美化）。
+      // 原来每个分组各写一遍 h('div', { fontSize: 12.5, ... })，样式分散。
+      // 统一成一处，加一条细分隔线，让层次能一眼看出来。
+      const sectionHeader = (text, hint) =>
+        h('div', { style: { marginBottom: 10 } },
+          h('div', {
+            style: {
+              display: 'flex', alignItems: 'baseline', gap: 8,
+              paddingBottom: 6, borderBottom: '1px solid ' + C.border
+            }
+          },
+            h('span', { style: { fontSize: 12.5, color: C.accent, fontWeight: 600 } }, text),
+            hint ? h('span', { style: { fontSize: 10.5, color: C.faint } }, hint) : null
+          )
+        )
 
       // 常用行：标签 + 控件 + 提示
       const row = (label, control, hint) =>
@@ -2008,7 +2066,7 @@ window.__ModuleLoader__.load({
 
         // ===== 模型服务 =====
         cfg ? h('div', { style: { marginTop: 14 } },
-          h('div', { style: { fontSize: 12.5, color: C.accent, fontWeight: 600 } }, '模型服务'),
+          sectionHeader('模型服务'),
 
           row('后端',
             select(m.provider, [
@@ -2202,7 +2260,7 @@ window.__ModuleLoader__.load({
 
         // ===== 机况预设 =====
         h('div', { style: { marginTop: 18 } },
-          h('div', { style: { fontSize: 12.5, color: C.accent, fontWeight: 600 } }, '机况预设'),
+          sectionHeader('机况预设'),
           h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 } },
             presets.map((p) => h('button', {
               key: p.key,
@@ -2220,8 +2278,8 @@ window.__ModuleLoader__.load({
         ),
 
         // ===== 视频 =====
-        cfg ? h('div', { style: { marginTop: 18 } },
-          h('div', { style: { fontSize: 12.5, color: C.accent, fontWeight: 600 } }, '视频分析'),
+        // 视频分析（折叠：不常用）
+        cfg ? foldSection('video', '视频分析', '分辨率 / 拼图 / 张数', [
 
           row('下载分辨率',
             select(v.height, [
@@ -2312,11 +2370,11 @@ window.__ModuleLoader__.load({
                   : '显存仅 ' + health.gpuFit.vramRatio + '%，建议 1')
               : null
           )
-        ) : null,
+        ]) : null,
 
         // ===== 变化点检测（0.12.0 新增：以前这 6 项只有配置文件能改）=====
-        ch ? h('div', { style: { marginTop: 18 } },
-          h('div', { style: { fontSize: 12.5, color: C.accent, fontWeight: 600 } }, '变化点检测'),
+        // 变化点检测（折叠：不常用）
+        ch ? foldSection('changes', '变化点检测', '6 个阈值，一般不用改', [
           h('p', { style: { margin: '4px 0 0', fontSize: 11.5, color: C.faint, lineHeight: 1.6 } },
             '这组参数决定「哪里变了」有多敏感。调小更敏感但误报更多。'),
 
@@ -2359,20 +2417,11 @@ window.__ModuleLoader__.load({
             slider(ch.registerMaxSemitone, 4, 30, 1, (val) => save({ changes: { registerMaxSemitone: val } }), ' 半音'),
             '默认 12'
           )
-        ) : null,
+        ]) : null,
 
         // ===== 说话人（0.12.0 新增）=====
         sp ? h('div', { style: { marginTop: 18 } },
-          h('div', { style: { fontSize: 12.5, color: C.accent, fontWeight: 600 } }, '说话人'),
-          row('分离窗口',
-            select(sp.diarizeWindow, [
-              { value: 1.0, label: '1.0 秒 · 细但抖' },
-              { value: 1.5, label: '1.5 秒' },
-              { value: 2.0, label: '2.0 秒 · 默认' },
-              { value: 3.0, label: '3.0 秒 · 稳但粗' }
-            ], (val) => save({ speaker: { diarizeWindow: Number(val) } })),
-            '小于 1.5 秒嵌入会不稳'
-          ),
+          sectionHeader('说话人'),
 
           // 分离后端（2026-12-02）。两种后端在真实多人录音上差别巨大：
           // resemblyzer 是「一句话一个向量」，10 分钟播客 552 句全挤成一簇；
@@ -2422,6 +2471,20 @@ window.__ModuleLoader__.load({
 
           // 后端选择（0.20.0）。两个模型的 raw 坐标系完全不同，所以要把
           // 各自的「不同人通常多少」写出来，否则用户会拿旧阈值套新数字。
+
+
+          // 嵌入模型细节（折叠）：只在换模型或排查时才动
+          foldSection('emb', '嵌入模型', '换模型时才会改', [
+          row('分离窗口',
+            select(sp.diarizeWindow, [
+              { value: 1.0, label: '1.0 秒 · 细但抖' },
+              { value: 1.5, label: '1.5 秒' },
+              { value: 2.0, label: '2.0 秒 · 默认' },
+              { value: 3.0, label: '3.0 秒 · 稳但粗' }
+            ], (val) => save({ speaker: { diarizeWindow: Number(val) } })),
+            '小于 1.5 秒嵌入会不稳'
+          ),
+
           row('嵌入模型',
             select(sp.backend, [
               { value: 'auto', label: '自动 · 有 CAM++ 就用' },
@@ -2443,11 +2506,13 @@ window.__ModuleLoader__.load({
             }),
             '选 campplus 又找不到模型时会退回 resemblyzer'
           )
+
+          ])
         ) : null,
 
         // ===== 音频 =====
         cfg ? h('div', { style: { marginTop: 18 } },
-          h('div', { style: { fontSize: 12.5, color: C.accent, fontWeight: 600 } }, '音频与转写'),
+          sectionHeader('音频与转写'),
 
           // VAD 后端（2026-12-02）。静音判定原来是纯能量阈值（rms），
           // Google Research 2026 实测 Silero 显著优于 WebRTC 和 RMS。
@@ -2524,41 +2589,35 @@ window.__ModuleLoader__.load({
         ) : null,
 
         // ===== 高级 =====
-        cfg ? h('div', { style: { marginTop: 18 } },
-          h('button', {
-            style: Object.assign({}, S.secondarySmall, { marginBottom: 6 }),
-            onClick: () => setShowAdvanced(!showAdvanced)
-          }, showAdvanced ? '收起高级' : '展开高级'),
-
-          showAdvanced ? h('div', {},
-            row('上下文长度',
-              select(m.numCtx, [
-                { value: 2048, label: '2048' },
-                { value: 4096, label: '4096 · 省显存' },
-                { value: 8192, label: '8192 · 默认' },
-                { value: 16384, label: '16384' }
-              ], (val) => save({ model: { numCtx: Number(val) } }))
-            ),
-            row('单次输出上限',
-              slider(m.numPredict, 200, 2000, 100, (val) => save({ model: { numPredict: val } }), ' token')
-            ),
-            row('请求超时',
-              select(m.timeoutSec, [
-                { value: 120, label: '2 分钟' },
-                { value: 300, label: '5 分钟' },
-                { value: 600, label: '10 分钟 · 默认' },
-                { value: 1200, label: '20 分钟' },
-                { value: 1800, label: '30 分钟' }
-              ], (val) => save({ model: { timeoutSec: Number(val) } }))
-            ),
-            row('日志保留',
-              slider(l.maxLogLines, 100, 2000, 100, (val) => save({ limits: { maxLogLines: val } }), ' 行')
-            ),
-            row('任务保留',
-              slider(l.maxJobs, 10, 200, 10, (val) => save({ limits: { maxJobs: val } }), ' 个')
-            )
-          ) : null
-        ) : null,
+        // ===== 高级（折叠：模型推理细节）=====
+        cfg ? foldSection('advanced', '高级', '上下文 / token / 超时 / 保留', [
+              row('上下文长度',
+                select(m.numCtx, [
+                  { value: 2048, label: '2048' },
+                  { value: 4096, label: '4096 · 省显存' },
+                  { value: 8192, label: '8192 · 默认' },
+                  { value: 16384, label: '16384' }
+                ], (val) => save({ model: { numCtx: Number(val) } }))
+              ),
+              row('单次输出上限',
+                slider(m.numPredict, 200, 2000, 100, (val) => save({ model: { numPredict: val } }), ' token')
+              ),
+              row('请求超时',
+                select(m.timeoutSec, [
+                  { value: 120, label: '2 分钟' },
+                  { value: 300, label: '5 分钟' },
+                  { value: 600, label: '10 分钟 · 默认' },
+                  { value: 1200, label: '20 分钟' },
+                  { value: 1800, label: '30 分钟' }
+                ], (val) => save({ model: { timeoutSec: Number(val) } }))
+              ),
+              row('日志保留',
+                slider(l.maxLogLines, 100, 2000, 100, (val) => save({ limits: { maxLogLines: val } }), ' 行')
+              ),
+              row('任务保留',
+                slider(l.maxJobs, 10, 200, 10, (val) => save({ limits: { maxJobs: val } }), ' 个')
+              )
+        ]) : null,
 
         // ===== 底部 =====
         h('div', { style: { marginTop: 20, paddingTop: 14, borderTop: '1px solid ' + C.border, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
