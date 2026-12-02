@@ -460,6 +460,111 @@ def t_cross_check_rendered():
     return True
 
 
+# ══════════════════════════════════════════════════════
+print()
+print("=== B 站 405 报告修复（2026-12-02）===")
+
+
+def t_ytdlp_after_local():
+    """本地文件分析不能依赖 yt-dlp。
+
+    报告 4.2：which_ytdlp() 排在 is_local_file 之前，
+    没装 yt-dlp 的机器分析本地 mp4 直接抛错——而错误信息自己写着
+    「本地文件不受影响」。
+    """
+    p = os.path.join(ROOT, "lib", "video_watch.py")
+    src = io.open(p, encoding="utf-8").read()
+    i_local = src.find("local = is_local_file(url)")
+    i_ytdlp = src.find("ytdlp = which_ytdlp()")
+    if i_local < 0:
+        return "找不到 is_local_file 判断"
+    if i_ytdlp < 0:
+        return "找不到 which_ytdlp 调用"
+    if i_ytdlp < i_local:
+        return "which_ytdlp 在 is_local_file 之前（本地文件会被 yt-dlp 拦住）"
+    return True
+
+
+def t_ffmpeg_in_path():
+    """pythonEnv 必须把 ffmpeg 目录加进子进程 PATH。
+
+    报告 4.3a：yt-dlp 分片下载要 ffmpeg 在 PATH 上，
+    否则报 ffmpeg is not installed 并退回整条下载。
+    """
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    i = src.find("function pythonEnv(")
+    if i < 0:
+        return "找不到 pythonEnv"
+    seg = src[i:i + 2500]
+    lines = seg.split(chr(10))
+    # 按行找属性名恰好是 PATH 的行——
+    # 查 "PATH:" 会命中 "XIYOUNG_UNUSED_PATH:" 这种别的键（踩过）
+    hit = None
+    for k, line in enumerate(lines):
+        s = line.strip()
+        if s.startswith("//"):
+            continue
+        if s.startswith("PATH:"):
+            hit = k
+            break
+    if hit is None:
+        return "pythonEnv 没有设置 PATH 属性（可能被改名或删了）"
+    # 该属性（含换行续写）要用到 FFMPEG
+    window = chr(10).join(lines[hit:hit + 3])
+    if "FFMPEG" not in window:
+        return "PATH 没用到 FFMPEG 的目录"
+    return True
+
+
+def t_download_accepts_any_video():
+    """预下载不能只看 video.mp4。
+
+    报告 4.3b：没有 ffmpeg 时 yt-dlp 写出 video.f30080.mp4，
+    写死查 video.mp4 会把下载成功判成失败。
+    """
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    # 找预下载 close 回调那段
+    i = src.find("child.on('close', (code) => {")
+    if i < 0:
+        return "找不到下载完成回调"
+    seg = src[i:i + 1200]
+    # 找实际赋值那行，验证它真的调用 readdirSync——
+    # 查词会命中「// readdirSync(dlDir)」这种注释（踩过）
+    lines = seg.split(chr(10))
+    hit = None
+    for line in lines:
+        s = line.strip()
+        if s.startswith("//"):
+            continue
+        if s.startswith("const cands ="):
+            hit = s
+            break
+    if hit is None:
+        return "找不到 cands 赋值"
+    # 只看 // 之前的代码部分——变异测试会把 readdirSync 塞进注释里骗过断言（踩过）
+    code_part = hit.split("//")[0]
+    if "readdirSync(dlDir)" not in code_part:
+        return "cands 没扫描 dlDir（可能写死成 video.mp4）"
+    return True
+
+
+def t_analyze_awaits():
+    """/analyze 路由必须 await startAnalyze。
+
+    报告第 2 条：没有 await 时 job 是 Promise，job.id 是 undefined，
+    页面拿到 { analyzeId: undefined }，后续轮询 404。
+    """
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    i = src.find("register('/xiyoungtools/analyze'")
+    if i < 0:
+        return "找不到 /analyze 路由"
+    j = src.find("async execute", i)
+    seg = src[i:j] if j > i else src[i:i + 3000]
+    if "await startAnalyze" not in seg:
+        return "/analyze 路由没有 await startAnalyze（analyzeId 会是 undefined）"
+    return True
+
+
 def t_analyze_reports_frame_content():
     """画面逐格内容不能丢。
 
@@ -498,6 +603,10 @@ def t_transcript_no_truncate():
 
 check("每条亮点都有依据（不是只前三个）", t_all_highlights_have_reason)
 check("逐格内容内联打印（video.report）", t_analyze_reports_frame_content)
+check("本地文件不依赖 yt-dlp", t_ytdlp_after_local)
+check("ffmpeg 目录进了子进程 PATH", t_ffmpeg_in_path)
+check("预下载接受任意 video.*", t_download_accepts_any_video)
+check("/analyze 路由 await startAnalyze", t_analyze_awaits)
 check("音视频印证声明了 crossCheck", t_cross_check_declared)
 check("音视频印证真的印出来了", t_cross_check_rendered)
 check("转写不截断", t_transcript_no_truncate)
