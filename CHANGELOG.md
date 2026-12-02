@@ -5,6 +5,81 @@
 
 ---
 
+## 0.27.0
+
+**底层测量的两处修正 —— 之前一整层数字都建立在它们上面。**
+
+### VAD：从 RMS 能量阈值换成 Silero
+
+原来判「静音」用能量分布的 P10 + 12dB，本质是 RMS 阈值。
+Google Research 2026 实测：Silero 显著优于 WebRTC 和 RMS。
+
+关键差别不是精度，是测的东西不同——能量阈值答「有没有声音」，
+VAD 答「是不是人在说话」。纯噪声能量很高，能量法判「不静音」，但它显然不是说话。
+
+| 样本 | 时长 | 旧（RMS）判静音 | Silero 判非语音 |
+|---|---|---|---|
+| 真人语音 | 15.0s | 0.7% | **22.6%** |
+| 真人语音 | 29.4s | 0.0% | **23.7%** |
+| car / white / rain | 30.0s | 0.0% | **100%** |
+| cafe | 30.0s | 0.0% | 98.5% |
+
+真人语音上 `silenceRatio` 从 0.007 修正到 0.226。新增配置 `audio.vadBackend`
+（auto / silero / webrtcvad / rms），没有包时自动回退。
+回归影响：180 个非言语样本 146/180 → 145/180，少 1 个。
+
+### 响度：补上标准 LUFS
+
+原来的 `db = 20*log10(rms/peak)` 是相对本段峰值的，跨录音不可比，缺 K-weighting。
+新增 `lufsIntegrated` / `lufsRange`（ITU-R BS.1770-4，只用 scipy）。
+
+实测（同一段音频只改音量）：
+
+| 版本 | LUFS | dbRange（旧） |
+|---|---|---|
+| 原音量 | **−14.12** | 11.4 |
+| −10 dB | **−24.13** | 11.4 |
+| −20 dB | **−34.12** | 11.4 |
+
+LUFS 精确跟随音量，旧指标完全不变。
+
+### 说话人分离：新增 pyannote 可选后端
+
+旧方案在真实多人录音上分不开人（10 分钟播客 552 句，502 句挤成一簇）。
+新增 `--backend pyannote`（pyannote-segmentation-3.0 + ERes2Net + FastClustering）。
+
+| 配置 | 结果 |
+|---|---|
+| resemblyzer | 502/503 句 → 1 个说话人 |
+| pyannote，指定 2 人 | 140 段，337s vs 415s |
+| pyannote，指定 6 人 | 162 段，S2 58.6% / S1 52.4% + 4 个次要 |
+
+**自动估计不可靠**：同一段自动估出 87 人（threshold 0.5）/ 58 人（0.7），
+但「主要说话人」（占比 ≥3%）稳定。已加 `trustworthy=false` +
+`effectiveSpeakerCount` + caveats 警告。新增 `speaker.diarizeBackend` / `diarizeSpeakers`。
+
+### 背景声识别
+
+`classify_background()`：三个语义类（宽带噪声 / 低频机械 / 人声嘈杂）+ 未知。
+同时修了 car 噪声落在两个判据盲区、被误判成说话的既有 bug。
+
+边界：**说话时的背景测不到**（-18dB 以上噪声填满静音帧），如实返回「测不到」。
+
+### 自研指标改名 + 边界写清
+
+`dbSwing` → `dbInterSegStd`，`dbJitter` → `dbIntraSegStd`（旧名保留 alias）。
+新增 [指标使用指南](docs/metrics-guide.md)。核心：`pitchOscillation` 不是 Praat 的
+jitter（3-12Hz 通带 RMS / 半音 vs 周期级时长差 / 百分比），不能对照。
+
+### 文档
+
+新增：[声音研究第二阶段探针](docs/sound-phase2-probes.md)、
+[说话人分离业界对比](docs/diarization-landscape.md)、
+[现有结论验证](docs/claims-validation.md)、
+[自研指标审计](docs/custom-metrics-audit.md)、
+[指标使用指南](docs/metrics-guide.md)。
+
+---
 ## 0.26.0
 
 > 版本号说明：npm 上一个发布版本是 **0.24.2**。
