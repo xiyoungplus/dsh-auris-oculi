@@ -1180,12 +1180,23 @@ window.__ModuleLoader__.load({
             api('/xiyoungtools/analyzes').catch(() => ({ analyzes: [] })),
             api('/xiyoungtools/jobs').catch(() => ({ jobs: [] }))
           ])
+          // 2026-12-02：B站任务现在也走 /analyze（旧的独立路由已删），
+          // 任务存在 analyzeJobs 里。历史记录里来自 /analyzes 的条目——
+          // 不管来源是 B站还是本地——查询必须走 analyze 路径；
+          // 只有旧 jobs 表里的遗留条目才走 bili 的 /report 路径。
           const rows = []
           for (const x of (a.analyzes || [])) {
-            rows.push({ kind: 'local', id: x.id, status: x.status, label: x.source, createdAt: x.createdAt })
+            rows.push({
+              kind: /^BV[0-9A-Za-z]+$/.test(String(x.source || '')) || /bilibili\.com|b23\.tv/i.test(String(x.source || '')) ? 'bili' : 'local',
+              q: 'local',   // 查询路径固定走 analyze
+              id: x.id, status: x.status, label: x.source, createdAt: x.createdAt
+            })
           }
           for (const x of (b.jobs || [])) {
-            rows.push({ kind: 'bili', id: x.id, status: x.status, label: x.url, createdAt: x.createdAt })
+            rows.push({
+              kind: 'bili', q: 'bili',
+              id: x.id, status: x.status, label: x.url, createdAt: x.createdAt
+            })
           }
           rows.sort((p, q) => (q.createdAt || 0) - (p.createdAt || 0))
           if (alive.current) setHistory(rows.slice(0, 8))
@@ -1242,25 +1253,24 @@ window.__ModuleLoader__.load({
         writeStorage(URL_KEY, text)
         setError(''); setBusy(true); setResult(null); setJob(null)
         try {
-          if (k === 'bili') {
-            const res = await api('/xiyoungtools/video-watch', {
+          // 2026-12-02 修复：原来的独立视频路由在 dd379fa
+          // （砍 5 工具 12 路由）被删了，前端没跟着改，B 站点「开始」必 405。
+          // 现在的 /analyze 直接吃 B 站链接（内部预下载），B 站和本地
+          // 走同一条路。B 站保持「只看画面」的旧语义（only=video）。
+          {
+            const res = await api('/xiyoungtools/analyze', {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
               body: JSON.stringify({
-                url: text,
+                source: text,
+                only: k === 'bili' ? 'video' : only,
                 model: health && Array.isArray(health.models) && health.models.length ? health.models[0] : undefined,
                 summary: true
               })
             })
-            activeId.current = res.jobId
-            await poll(res.jobId, 'bili')
-          } else {
-            const res = await api('/xiyoungtools/analyze', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ source: text, only })
-            })
             activeId.current = res.analyzeId
+            // 任务在 analyzeJobs 表里，poll 必须走 local 路径
+            // （/analyze + /analyze-result），bili 路径查的是已废弃的 jobs 表。
             await poll(res.analyzeId, 'local')
           }
         } catch (err) {
@@ -1272,7 +1282,9 @@ window.__ModuleLoader__.load({
       const attach = async (id, k) => {
         activeId.current = id
         setBusy(true); setError(''); setResult(null)
-        await poll(id, k)
+        // 2026-12-02：用查询路径 q（analyze 任务固定 'local'），
+        // 不再直接用展示用的 kind（bili 会查废弃的 /report 路由）。
+        await poll(id, k === 'bili' ? 'bili' : 'local')
       }
 
       const audio = result && result.__kind === 'local' ? result.audio : null
@@ -1466,9 +1478,9 @@ window.__ModuleLoader__.load({
           ),
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 } },
             history.map((entry) => h('button', {
-              key: entry.kind + entry.id,
+              key: entry.q + entry.id,
               style: Object.assign({}, S.historyRow, job && job.id === entry.id ? { borderColor: C.accent } : null),
-              onClick: () => attach(entry.id, entry.kind),
+              onClick: () => attach(entry.id, entry.q || entry.kind),
               title: entry.label
             },
               h('span', { style: Object.assign({}, S.dot, { background: statusColor(entry.status) }) }),

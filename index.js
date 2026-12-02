@@ -1,7 +1,7 @@
 /**
  * Auris Oculi 感知工具箱 — Host half.
  *
- * Serves the local routes the browser page uses to start a video-watch job,
+ * Serves the local routes the browser page uses to start a video/audio analyze job,
  * poll it, read the report, and fetch a contact sheet. The heavy lifting stays
  * in video_watch.py (yt-dlp + ffmpeg + local Ollama vision model); this file
  * only manages jobs and files.
@@ -2036,9 +2036,18 @@ function writeAnalyzeMeta(job) {
 function appendAnalyzeLog(job, chunk) {
   pumpLog(job, chunk, {
     onLine(text) {
-      if (text.startsWith('[prosody]')) job.audioState = text.replace(/^\[prosody\]\s*/, '')
-      else if (text.startsWith('[video]')) job.videoState = text.replace(/^\[video\]\s*/, '')
-      else if (text.startsWith('[analyze]')) job.stage = text.replace(/^\[analyze\]\s*/, '')
+      if (text.startsWith('[prosody]')) {
+        job.audioState = text.replace(/^\[prosody\]\s*/, '')
+      } else if (text.startsWith('[video]')) {
+        job.videoState = text.replace(/^\[video\]\s*/, '')
+        // 2026-12-02：画面流水线在干活时，stage 也要跟着走。
+        // 之前只有 [analyze] 前缀更新 stage，而抽帧/拼图/逐格推理
+        // 阶段只发 [video]，于是那几分钟里页面一直停在「准备中」，
+        // 看着像卡死（实测 12 张拼图串行推理要 8-10 分钟）。
+        if (job.status === 'running') job.stage = job.videoState
+      } else if (text.startsWith('[analyze]')) {
+        job.stage = text.replace(/^\[analyze\]\s*/, '')
+      }
     },
   })
 }
@@ -2326,7 +2335,7 @@ function readAnalyzeSheets(job) {
  * 返回 { file: [{time, scene, characters, action, text}] }。
  * 结果可能很大（12 张 × 4 格 × 每格上百字），只给前 N 张。
  */
-function readAnalyzeSheetTexts(job, maxSheets = 6) {
+function readAnalyzeSheetTexts(job, maxSheets = 200) {
   try {
     const analysis = JSON.parse(readFileSync(
       path.join(job.outDir, 'video', 'analysis.json'), 'utf8'))
@@ -2412,7 +2421,9 @@ function analyzeToolResult(job) {
     // 现在返回 file 列表 + 每张拼图的逐格文字，供前端渲染成
     // 「缩略图 + 时间戳 + 场景/角色/动作/字幕」对照卡。
     sheets: readAnalyzeSheets(job),
-    sheetTexts: readAnalyzeSheetTexts(job, 6),
+    // 逐格文字：拼图几张就给几组，前端按 file 对上号。
+    // （以前这里写死 6，后 6 张拼图在页面上没有文字，看着像丢了数据。）
+    sheetTexts: readAnalyzeSheetTexts(job),
     // 音视频互相印证（B+C）。默认开——没画面是常态，必须说出来。
     crossCheck: buildCrossCheck(videoReport, audio ? audio.transcript : null),
     // 画面覆盖度（2026-12-02）。用户看到「48 帧」不会自己换算成「只看了 20%」，
@@ -7193,7 +7204,12 @@ const DOWNLOADABLE_MODELS = {
         const running = activeAnalyze()
         if (running) return sendJson(res, 409, { error: '已有分析在跑', analyzeId: running.id })
         const only = String(body.only || 'both')
+        // 2026-12-02：B 站链接要走预下载分支（和工具箱里的
+        // toolbox_analyze 一致）。之前这里没传 biliSource，
+        // 网页端提交 B 站链接永远进不了 startAnalyze 的下载路径。
+        const isBili = parsed.kind === 'url' && /bilibili\.com|b23\.tv/i.test(parsed.url)
         const job = startAnalyze(parsed.kind === 'local' ? parsed.path : parsed.url, {
+          biliSource: isBili ? parsed.url : null,
           video: only !== 'audio',
           audio: only !== 'video',
           model: body.model,
