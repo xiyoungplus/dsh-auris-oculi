@@ -2342,6 +2342,9 @@ function analyzeToolResult(job) {
     } : null,
     // 音视频互相印证（B+C）。默认开——没画面是常态，必须说出来。
     crossCheck: buildCrossCheck(videoReport, audio ? audio.transcript : null),
+    // 画面覆盖度（2026-12-02）。用户看到「48 帧」不会自己换算成「只看了 20%」，
+    // 必须直接说出来。GDELT 实测建议 1fps 或 0.5fps，我们默认每 5 秒一帧。
+    videoCoverage: buildVideoCoverage(videoReport, summary ? summary.duration : null),
     outDir: job.outDir,
     log: job.log.slice(-20),
     error: job.error || null,
@@ -2403,6 +2406,51 @@ function extractSubtitles(report) {
  *   画面字幕和转写各自可能错，两个可疑来源的「一致」不能当证据。
  *   所以只把两边的候选并列出来，判定交给读者。
  */
+/**
+ * 画面覆盖度：这次到底看了多大比例的画面。
+ *
+ * 为什么加（2026-12-02 审计）：用户看到回执里的「48 帧」不会自己换算成
+ * 「244 秒的视频只看了 20%」。文档里也没写这个代价。
+ *
+ * 参照：GDELT 用 1 小时新闻实测，1fps 或 0.5fps 是最佳抽样率，
+ * 低于这个密度会漏掉大量画面文字。我们默认 12×4=48 帧，
+ * 244 秒视频相当于每 5.09 秒一帧。
+ *
+ * 返回 null 表示拿不到帧数和时长（比如只看声音）。
+ */
+function buildVideoCoverage(videoReport, durationSec) {
+  if (!videoReport || !durationSec || durationSec <= 0) return null
+  // 报告里写着「共 48 帧」
+  const m = videoReport.match(/共\s*(\d+)\s*帧/)
+  if (!m) return null
+  const frames = Number(m[1])
+  if (!Number.isFinite(frames) || frames <= 0) return null
+  const fps = frames / durationSec          // 每秒看了多少帧
+  const secondsPerFrame = durationSec / frames
+  // GDELT 的实测区间
+  const recommendedFps = 0.5
+  const ratio = fps / recommendedFps
+  let verdict = null
+  if (ratio < 0.6) {
+    verdict = '这次抽帧明显偏稀（推荐的 0.5 帧/秒 的 ' + Math.round(ratio * 100)
+      + '%）。画面文字很可能漏看。要看更细把 video.maxSheets 调大。'
+  } else if (ratio < 1.2) {
+    verdict = '抽帧密度接近业界推荐值（0.5 帧/秒）。'
+  } else {
+    verdict = '抽帧密度高于业界推荐值，画面覆盖充分。'
+  }
+  return {
+    frames,
+    durationSec: Math.round(durationSec * 10) / 10,
+    secondsPerFrame: Math.round(secondsPerFrame * 100) / 100,
+    framesPerSecond: Math.round(fps * 1000) / 1000,
+    recommendedFramesPerSecond: recommendedFps,
+    note: '这次看了 ' + frames + ' 帧 / ' + Math.round(durationSec) + ' 秒，'
+      + '等于每 ' + (Math.round(secondsPerFrame * 100) / 100) + ' 秒一帧。'
+      + verdict,
+  }
+}
+
 function buildCrossCheck(videoReport, transcript) {
   const subs = extractSubtitles(videoReport)
   const hasVideo = Boolean(videoReport && videoReport.trim())
@@ -2482,7 +2530,15 @@ const analyzeTool = {
       maxSheets: { type: 'integer', minimum: 1, maximum: 500, description: '画面最多拼图张数，默认 12。想看得更全就调大——本机不怕慢的话给 100 也不过分。' },
       interval: { type: 'number', minimum: 0.05, maximum: 3600, description: '抽帧间隔秒数。给了就严格按它走（不再被 1 秒下限夹住），0.5 表示每半秒看一帧。' },
       minInterval: { type: 'number', minimum: 0.05, maximum: 60, description: '自动规划时的间隔下限，默认取配置（1.0）。配合 density:"max" 用。' },
-      density: { type: 'string', enum: ['budget', 'max', 'smart'], description: 'budget=在 maxSheets 预算内均匀铺满（默认）；max=不管预算，抽到 minInterval 那么密。本机不在意时间就选 max。' },
+      density: {
+        type: 'string',
+        enum: ['budget', 'max', 'smart'],
+        description: 'budget=在 maxSheets 预算内均匀铺满（默认）；max=不管预算，抽到 minInterval 那么密；'
+          + 'smart=按画面变化抽帧。'
+          + '⚠️ smart 会漏字幕：GDELT 用 1 小时新闻实测，场景检测即使 1% 阈值也会丢掉'
+          + '滚动字幕的中间部分，且时间间隔不均匀（有的隔 1 帧、有的隔几十帧），'
+          + '不利于和转写做时间对照。需要完整字幕时用 budget。'
+      },
       framesPerSheet: { type: 'integer', minimum: 1, maximum: 12, description: '每张拼图放几帧，默认 4。9 能一屏看更多但每格更小。' },
       perRow: { type: 'integer', minimum: 1, maximum: 4, description: '拼图每行几格，默认 2。' },
       sheetWidth: { type: 'integer', minimum: 256, maximum: 2400, description: '拼图总宽，默认取配置（1000）。单格宽 = 这个值 ÷ perRow。' },
@@ -2516,6 +2572,7 @@ const analyzeTool = {
           video: { oneOf: [{ type: 'object' }, { type: 'null' }] },
       // 音视频互相印证：有没有画面佐证、几格有字幕
       crossCheck: { oneOf: [{ type: 'object' }, { type: 'null' }] },
+      videoCoverage: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         outDir: { type: 'string' },
         log: { type: 'array' },
         error: { oneOf: [{ type: 'string' }, { type: 'null' }] },
