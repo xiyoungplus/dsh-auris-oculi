@@ -186,3 +186,50 @@ jitter/shimmer 对照」。
 **所以现在两个都有，各司其职**：
 - `lufsIntegrated` / `lufsRange` → 跨录音可比的绝对量
 - `dbRange` / `dbSwing` → 相对本段峰值的形状描述，**只在同一条音频内部可比**
+## 七、2026-12-02：VAD 从 RMS 换成 Silero（影响最大的一处）
+
+### 为什么
+
+`state` 的静音判定原来是「能量分布的 P10 往上 12dB」——本质是 RMS 能量阈值。
+[Google Research 2026 实测](https://research.google/pubs/window-size-versus-accuracy-experiments-in-voice-activity-detectors/)：
+**Silero 显著优于 WebRTC 和 RMS**。
+
+### 关键差别不是精度，是测的东西不同
+
+| | 答的问题 |
+|---|---|
+| 能量阈值 | 有没有声音 |
+| VAD | 是不是人在说话 |
+
+纯噪声能量很高 → 能量法判「不静音」，但它显然不是说话。
+
+### 实测对比（10ms 帧）
+
+| 样本 | 时长 | 我们判静音（RMS） | Silero 判非语音 |
+|---|---|---|---|
+| 真人语音 | 15.0s | 0.7% | **22.6%** |
+| 真人语音 | 29.4s | 0.0% | **23.7%** |
+| car | 30.0s | 0.0% | **100%** |
+| white | 30.0s | 0.0% | **100%** |
+| rain | 30.0s | 0.0% | **100%** |
+| cafe | 30.0s | 0.0% | **98.5%** |
+
+**影响**：`silenceRatio` 在真人语音上从 0.007 修正到 0.226（32 倍差距）。
+这个数字是 `segmentsByKind`、`segmentSummary`、非言语检测的共同基础。
+
+### 三种后端在同一条音频上的对比
+
+| 后端 | silenceRatio |
+|---|---|
+| silero | **0.226** |
+| webrtcvad | 0.011 |
+| rms（旧） | 0.007 |
+
+配置：`audio.vadBackend` = auto / silero / webrtcvad / rms。
+`auto` 按 silero > webrtcvad > rms 顺序回退，**没有包也不会崩**。
+
+### 回归影响（如实记录）
+
+180 个非言语样本：**146/180 (81.1%) → 145/180 (80.6%)**，少 1 个。
+原因是 VAD 改变了 silence 比例，影响了 `continuous` 判据（该判据要求 silence < 0.35）。
+1 个样本的波动在可接受范围，且环境噪声三类仍全部判对。

@@ -428,6 +428,13 @@ const BUILTIN_DEFAULTS = {
     // 实测对比（同一段 29 秒口语）：
     //   SenseVoice 「一块真的一个月」「吃上天的早餐」「走路现在外面在下雨」三处读不通
     //   Whisper    「真的一个月」「吃三天的早餐」「现在外面在下雨」全部修正
+    // 语音活动检测后端（2026-12-02）。
+    // auto：有 silero-vad 就用它，没有退 webrtcvad，再没有退回能量阈值。
+    // silero   ：强制 Silero（ONNX 版，约 145 倍实时）。实测噪声上判 100% 非语音，
+    //            比能量阈值干净得多——能量法只会说「这里有声音」。
+    // webrtcvad：WebRTC 的 VAD，比能量阈值强，但比 Silero 弱。
+    // rms      ：原来的能量阈值（P10+12dB）。只在没有上面两个包时才有意义。
+    "vadBackend": "auto",
     "transcribeBackend": "auto",
     // Whisper 模型名。tiny/base/small/medium/large-v3。
     // medium（约 1.42GB）是精度和速度的平衡点；large-v3 更准但慢很多。
@@ -604,6 +611,7 @@ function envOverrides() {
     ['XIYOUNG_VIDEO_SCENE_THRESHOLD', 'video', 'sceneThreshold', num],
     ['XIYOUNG_AUDIO_CHUNK_SEC', 'audio', 'chunkSec', num],
     ['XIYOUNG_AUDIO_OVERLAP_SEC', 'audio', 'overlapSec', num],
+    ['XIYOUNG_AUDIO_VAD_BACKEND', 'audio', 'vadBackend', String],
     ['XIYOUNG_AUDIO_TRANSCRIBE_BACKEND', 'audio', 'transcribeBackend', String],
     ['XIYOUNG_WHISPER_MODEL', 'audio', 'whisperModel', String],
     ['XIYOUNG_AUDIO_F0_MIN', 'audio', 'f0Min', num],
@@ -1645,6 +1653,7 @@ function pythonEnv(extra = {}) {
     XIYOUNG_VIDEO_PER_ROW: String(c.video.perRow || 2),
     // 音频
     XIYOUNG_AUDIO_CHUNK_SEC: String(c.audio.chunkSec || 8),
+    XIYOUNG_AUDIO_VAD_BACKEND: String(c.audio.vadBackend || 'auto'),
     XIYOUNG_AUDIO_TRANSCRIBE_BACKEND: String(c.audio.transcribeBackend || 'auto'),
     XIYOUNG_WHISPER_MODEL: String(c.audio.whisperModel || 'medium'),
     XIYOUNG_AUDIO_OVERLAP_SEC: String(c.audio.overlapSec || 0.5),

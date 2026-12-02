@@ -1232,6 +1232,135 @@ def spectral_features(y, sr, hop, n_fft=2048):
 
 
 
+
+# ---------------------------------------------------------------------------
+# 语音活动检测（VAD）——2026-12-02 加
+#
+# 为什么换：state 的 silence 判定原来是「能量分布的 P10 往上 12dB」，
+# 本质是 RMS 能量阈值。Google Research 2026 的实测结论是
+# **Silero 显著优于 WebRTC 和 RMS**（Window Size Versus Accuracy
+# Experiments in Voice Activity Detectors）。
+#
+# 实测对比（本项目，2026-12-02，10ms 帧）：
+#   case          时长    我们判静音   Silero 判非语音
+#   speech15s     15.0s      0.7%         22.6%
+#   chandou29s    29.4s      0.0%         23.7%
+#   car/white/rain 30.0s     0.0%        100.0%
+#   cafe          30.0s      0.0%         98.5%
+#
+# 关键差别不是精度，是**测的东西不同**：
+#   能量阈值答的是「有没有声音」
+#   VAD 答的是「是不是人在说话」
+# 纯噪声能量很高，所以能量法判「不静音」——和「不是说话」并不矛盾，
+# 但那意味着「这不是人声」这件事只能靠 detect_non_speech 那套音域启发式去猜。
+#
+# 退回策略：没装 silero-vad 时用 webrtcvad；再不行退回原来的能量阈值。
+# 三层保证行为不会因为缺包而崩。
+# ---------------------------------------------------------------------------
+
+_VAD_CACHE = {}
+
+
+def silero_speech_mask(y, sr, hop_s=0.01, min_silence_ms=200):
+    """用 Silero VAD 算逐帧「这里是不是人在说话」。失败返回 None。"""
+    if "silero" in _VAD_CACHE and _VAD_CACHE["silero"] is None:
+        return None
+    key = "silero"
+    try:
+        if key not in _VAD_CACHE:
+            from silero_vad import load_silero_vad
+            _VAD_CACHE[key] = load_silero_vad(onnx=True)
+        model = _VAD_CACHE[key]
+    except Exception:
+        _VAD_CACHE[key] = None
+        return None
+    try:
+        import torch
+        from silero_vad import get_speech_timestamps
+        ts = get_speech_timestamps(
+            torch.from_numpy(np.asarray(y, dtype=np.float32)), model,
+            sampling_rate=sr,
+            return_seconds=False,
+            min_speech_duration_ms=100,
+            min_silence_duration_ms=int(min_silence_ms),
+        )
+    except Exception:
+        return None
+    hop = max(1, int(round(sr * hop_s)))
+    n = len(y) // hop + 1
+    mask = np.zeros(n, dtype=bool)
+    for seg in ts:
+        a = int(seg["start"]) // hop
+        b = int(seg["end"]) // hop
+        mask[max(0, a):min(n, b)] = True
+    return mask
+
+
+def webrtc_speech_mask(y, sr, hop_s=0.01):
+    """用 webrtcvad 算逐帧语音掩码。失败返回 None。"""
+    try:
+        import webrtcvad
+    except Exception:
+        return None
+    try:
+        vad = webrtcvad.Vad(2)   # 0-3，2 是中等保守
+        if sr not in (8000, 16000, 32000, 48000):
+            return None
+        frame_ms = 20
+        n_samples = int(sr * frame_ms / 1000)
+        hop = max(1, int(round(sr * hop_s)))
+        n = len(y) // hop + 1
+        mask = np.zeros(n, dtype=bool)
+        y16 = np.clip(np.asarray(y, dtype=np.float32), -1.0, 1.0)
+        pcm = (y16 * 32767).astype(np.int16)
+        for s in range(0, len(pcm) - n_samples + 1, n_samples):
+            chunk = pcm[s:s + n_samples]
+            try:
+                if vad.is_speech(chunk.tobytes(), sr):
+                    a = s // hop
+                    b = (s + n_samples) // hop
+                    mask[max(0, a):min(n, b)] = True
+            except Exception:
+                continue
+        return mask
+    except Exception:
+        return None
+
+
+def resolve_vad_backend():
+    """按配置和可用性决定用哪个 VAD。
+
+    auto: silero > webrtcvad > none（none = 退回能量阈值）
+    """
+    want = (cfg_str("XIYOUNG_AUDIO_VAD_BACKEND", "auto") or "auto").lower()
+    if want not in ("auto", "silero", "webrtcvad", "rms"):
+        want = "auto"
+    if want == "rms":
+        return "rms"
+    if want == "silero":
+        try:
+            from silero_vad import load_silero_vad  # noqa: F401
+            return "silero"
+        except Exception:
+            return "rms"
+    if want == "webrtcvad":
+        try:
+            import webrtcvad  # noqa: F401
+            return "webrtcvad"
+        except Exception:
+            return "rms"
+    # auto
+    try:
+        from silero_vad import load_silero_vad  # noqa: F401
+        return "silero"
+    except Exception:
+        pass
+    try:
+        import webrtcvad  # noqa: F401
+        return "webrtcvad"
+    except Exception:
+        return "rms"
+
 def lufs_integrated(y, sr):
     """积分响度（ITU-R BS.1770-4 / EBU R128），单位 LUFS。
 
@@ -1444,20 +1573,49 @@ def analyze(y, sr, hop_s=0.01, fmin=75.0, fmax=400.0):
     except Exception:
         pass
 
-    # 自适应静音阈值：取能量分布的 P10 往上 12dB，避免整体音量小的录音全被判成静音。
-    # 但如果整段都是 -80dB（数字静音），阈值就该是 -80，让所有帧都算静音。
+    # 静音判定（2026-12-02 改）：优先用 VAD，退回能量阈值。
+    #
+    # 为什么改：能量阈值答的是「有没有声音」，VAD 答的是「是不是人在说话」。
+    # 实测纯噪声能量很高 → 能量法判「不静音」，但它显然不是说话。
+    # Google Research 2026 实测 Silero 显著优于 WebRTC 和 RMS。
+    vad_backend = resolve_vad_backend()
+    speech_mask = None
+    if vad_backend == "silero":
+        speech_mask = silero_speech_mask(y, sr, hop_s)
+    elif vad_backend == "webrtcvad":
+        speech_mask = webrtc_speech_mask(y, sr, hop_s)
+    if speech_mask is not None and len(speech_mask) < len(times):
+        speech_mask = np.pad(speech_mask, (0, len(times) - len(speech_mask)),
+                             mode="edge")
+    elif speech_mask is not None:
+        speech_mask = speech_mask[:len(times)]
+    if speech_mask is None:
+        vad_backend = "rms"
+
+    # 能量阈值（VAD 不可用时的兜底，逻辑和原来完全一致）
+    # 取能量分布的 P10 往上 12dB，避免整体音量小的录音全被判成静音。
     if peak <= 1e-8:
         silent_threshold_db = -79.0
     else:
         silent_threshold_db = float(min(-35.0, max(-60.0, np.percentile(db, 10) + 12.0)))
+
     state = np.full(len(times), "silence", dtype=object)
     for i in range(len(times)):
-        if db[i] <= silent_threshold_db:
-            state[i] = "silence"
-        elif not np.isnan(f0[i]):
-            state[i] = "voiced"
+        if vad_backend != "rms":
+            # VAD 说这里没人说话 → silence
+            if not speech_mask[i]:
+                state[i] = "silence"
+            elif not np.isnan(f0[i]):
+                state[i] = "voiced"
+            else:
+                state[i] = "unvoiced"
         else:
-            state[i] = "unvoiced"
+            if db[i] <= silent_threshold_db:
+                state[i] = "silence"
+            elif not np.isnan(f0[i]):
+                state[i] = "voiced"
+            else:
+                state[i] = "unvoiced"
 
     # pyin 会给出八度错误（跳到 2x 或 0.5x）。先按邻域一致性把整倍跳变拉回来，
     # 再做中值平滑去掉剩下的孤立跳变。置信度只用来剔除极低分的猜测，
