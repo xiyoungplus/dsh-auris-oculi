@@ -1636,6 +1636,15 @@ function pythonEnv(extra = {}) {
   const env = Object.assign({}, process.env, {
     PYTHONIOENCODING: 'utf-8',
     PYTHONUNBUFFERED: '1',
+    // 2026-12-02：把 ffmpeg 所在目录加进子进程 PATH。
+    //
+    // 为什么：yt-dlp 分片下载（DASH）需要 ffmpeg 在 PATH 上。
+    // 之前只有插件自己用绝对路径调 ffmpeg，子进程里没有，
+    // 于是 yt-dlp 报 "ffmpeg is not installed"，退回整条下载并写出
+    // video.f30080.mp4（不是 video.mp4），预下载检查就判「下载失败」。
+    PATH: FFMPEG
+      ? path.dirname(FFMPEG) + path.delimiter + (process.env.PATH || '')
+      : (process.env.PATH || ''),
     // 模型
     XIYOUNG_MODEL_PROVIDER: String(c.model.provider || 'ollama'),
     XIYOUNG_MODEL_API_KEY: String(c.model.apiKey || ''),
@@ -2161,15 +2170,51 @@ async function startAnalyze(source, options = {}) {
       })
       child.stderr.on('data', (chunk) => appendAnalyzeLog(job, chunk))
       child.on('close', (code) => {
-        // video_watch 下完会写 video.mp4 在 outdir 里
-        const p = path.join(dlDir, 'video.mp4')
-        resolve(code === 0 && existsSync(p) ? p : null)
+        // 2026-12-02：不能只看 video.mp4。
+        //
+        // yt-dlp 在没有 ffmpeg 时会退回整条下载，产物名是
+        // video.<format_id>.mp4（如 video.f30080.mp4）。
+        // 写死查 video.mp4 会把「下载成功 72MB」判成失败。
+        // 这里扫一遍 dlDir，取第一个 video.* 的媒体文件。
+        let found = null
+        try {
+          const MEDIA_EXT = new Set(['.mp4', '.mkv', '.flv', '.webm', '.mov', '.m4a', '.mp3', '.wav'])
+          const cands = readdirSync(dlDir)
+            .filter((f) => f.startsWith('video.') && MEDIA_EXT.has(path.extname(f).toLowerCase()))
+            .map((f) => path.join(dlDir, f))
+          // 优先精确的 video.mp4，其次任意 media
+          found = cands.find((f) => path.basename(f) === 'video.mp4') || cands[0] || null
+        } catch {
+          found = null
+        }
+        resolve(code === 0 && found && existsSync(found) ? found : null)
       })
       child.on('error', () => resolve(null))
     })
     if (got) {
       appendAnalyzeLog(job, '[analyze] 下载完成：' + got)
       job.downloadedPath = got
+      // 2026-12-02：预下载时 video_watch.py 写了 meta.json（真实标题/UP 主）。
+      // 读出来存进 job，正式分析的视频流水线要用它覆盖 video.mp4 推出来的错标题。
+      try {
+        const metaPath = path.join(dlDir, 'meta.json')
+        if (existsSync(metaPath)) {
+          const m = JSON.parse(readFileSync(metaPath, 'utf8'))
+          job.biliMeta = {
+            title: String(m.title || '').trim() || null,
+            uploader: String(m.uploader || '').trim() || null,
+            duration: Number(m.duration) || 0,
+          }
+          if (job.biliMeta.title) {
+            appendAnalyzeLog(job, '[analyze] 标题：' + job.biliMeta.title)
+          }
+          if (job.biliMeta.uploader) {
+            appendAnalyzeLog(job, '[analyze] UP 主：' + job.biliMeta.uploader)
+          }
+        }
+      } catch (e) {
+        appendAnalyzeLog(job, '[analyze] meta.json 读取失败（不影响分析）：' + String(e && e.message ? e.message : e))
+      }
     } else {
       appendAnalyzeLog(job, '[analyze] 下载失败，两条流水线都无法继续')
       job.status = 'error'
@@ -2229,6 +2274,13 @@ async function startAnalyze(source, options = {}) {
     if (options.perRow) videoArgs.push('--per-row', String(options.perRow))
     if (options.concurrency && options.concurrency > 1) {
       videoArgs.push('--concurrency', String(Math.min(8, Math.floor(options.concurrency))))
+    }
+    // 2026-12-02：B 站预下载拿到了真实标题/UP 主，传下去覆盖 video.mp4 的错标题。
+    if (job.biliMeta && job.biliMeta.title) {
+      videoArgs.push('--title', job.biliMeta.title)
+    }
+    if (job.biliMeta && job.biliMeta.uploader) {
+      videoArgs.push('--uploader', job.biliMeta.uploader)
     }
     const child = spawn(PYTHON, videoArgs, {
       cwd: ANALYZE_ROOT,
@@ -2386,6 +2438,16 @@ function analyzeToolResult(job) {
     if (tm) title = tm[1].trim()
     const um = videoReport.match(/^-\s*UP 主：(.+)$/m)
     if (um) uploader = um[1].trim()
+  }
+  // 2026-12-02 兜底：B 站预下载的 meta 里有真实标题/UP 主。
+  // 报告解析不到（或仍是 video.mp4）时用它兜底。
+  if (job.biliMeta) {
+    if (job.biliMeta.title && (!title || /^video\./i.test(title))) {
+      title = job.biliMeta.title
+    }
+    if (job.biliMeta.uploader && !uploader) {
+      uploader = job.biliMeta.uploader
+    }
   }
 
   return {
@@ -2607,7 +2669,11 @@ const analyzeTool = {
         enum: ['both', 'video', 'audio'],
         description: '只做哪一路，默认 both。',
       },
-      model: { type: 'string', enum: ['qwen3.5:4b'], description: '本地视觉模型。' },
+      // 2026-12-02：去掉写死的 enum ['qwen3.5:4b']。
+      // 之前 agent 没法选别的已装视觉模型（用户本机装了 Qwen3-vl:8b-instruct，
+      // 只有配置页能选）。schema 是静态的、拿不到运行时模型列表，
+      // 所以放宽成 string：不传就用配置里的 model.name。
+      model: { type: 'string', description: '本地视觉模型名（默认取配置 model.name）。留空即用配置。' },
       start: { oneOf: [{ type: 'string' }, { type: 'number' }], description: '只看这一段：起点。' },
       end: { oneOf: [{ type: 'string' }, { type: 'number' }], description: '只看这一段：终点。' },
       duration: { oneOf: [{ type: 'string' }, { type: 'number' }], description: '只看这一段：长度。' },
@@ -3102,14 +3168,15 @@ const toolboxDoctorTool = {
     }
 
     // ---------------------------------------------------------------- 磁盘
+    // 2026-12-02：只统计还在产出的目录。
+    // batches / clusters / bench 是已砍工具的目录，h.*Root 已经是 undefined，
+    // 留着只会误导（看起来像还有这三类任务）。analyze 之前漏了，补上。
     const roots = {
       runs: h.workRoot,
       clips: h.clipRoot,
       prosody: h.prosodyRoot,
-      batches: h.batchRoot,
-      clusters: h.clusterRoot,
+      analyze: h.analyzeRoot,
       diarize: h.diarizeRoot,
-      bench: h.benchRoot,
       cache: VIDEO_CACHE_ROOT
     }
     const disk = {}
@@ -5920,6 +5987,9 @@ async function collectHealth() {
     diarizeRoot: DIARIZE_ROOT,
     diarizeScript: DIARIZE_SCRIPT,
     diarizeScriptExists: existsSync(DIARIZE_SCRIPT),
+    // 2026-12-02：analyze 目录之前没暴露，导致 doctor 的磁盘统计漏了
+    // 分析任务（占比最大的那一类）。
+    analyzeRoot: ANALYZE_ROOT,
     // Python 包状态（2026-11-27）：前端据此显示「缺哪些包」并给安装按钮。
     // probePythonDeps 已经缓存 60 秒，不会每次都起 python。
     pythonDeps: probePythonDeps(),
@@ -7208,7 +7278,11 @@ const DOWNLOADABLE_MODELS = {
         // toolbox_analyze 一致）。之前这里没传 biliSource，
         // 网页端提交 B 站链接永远进不了 startAnalyze 的下载路径。
         const isBili = parsed.kind === 'url' && /bilibili\.com|b23\.tv/i.test(parsed.url)
-        const job = startAnalyze(parsed.kind === 'local' ? parsed.path : parsed.url, {
+        // 2026-12-02：必须 await。startAnalyze 是 async，不等待的话
+        // job 是 Promise，job.id 是 undefined，页面拿到 { analyzeId: undefined }
+        // 之后轮询 /analyze?id=undefined，表现为 404。
+        // 代价：B 站链接会等预下载完才返回 HTTP（几十秒），可接受。
+        const job = await startAnalyze(parsed.kind === 'local' ? parsed.path : parsed.url, {
           biliSource: isBili ? parsed.url : null,
           video: only !== 'audio',
           audio: only !== 'video',

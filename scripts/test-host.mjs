@@ -487,6 +487,30 @@ check('profile 引用了一致的包名', () => {
   return problems.length === 0 ? true : problems.join('; ')
 })
 
+
+console.log('\n=== /analyze：必须返回字符串 analyzeId（2026-12-02 405 报告）===')
+{
+  // 造一个能通过 existsSync 的本地文件（内容不重要——响应在分析开始前就返回）
+  const fakeVideo = path.join(SANDBOX, 'fake.mp4')
+  writeFileSync(fakeVideo, Buffer.from('not a real video'))
+
+  const r = await call('POST', '/xiyoungtools/analyze', { body: { source: fakeVideo, only: 'audio' } })
+  check('/analyze 返回 200 或 409（已有任务在跑）', () => (
+    r.status === 200 || r.status === 409 ? true : 'status=' + r.status + ' ' + JSON.stringify(r.json || {}).slice(0, 120)))
+
+  if (r.status === 200) {
+    check('analyzeId 是非空字符串', () => (
+      typeof r.json.analyzeId === 'string' && r.json.analyzeId.length > 0
+        ? true
+        : 'analyzeId=' + JSON.stringify(r.json.analyzeId) + '（漏 await startAnalyze 时是 undefined）'))
+  } else {
+    // 409 说明已有任务，也算路由正常
+    check('409 时带 analyzeId', () => (
+      typeof r.json.analyzeId === 'string' ? true : 'analyzeId=' + JSON.stringify(r.json.analyzeId)))
+  }
+}
+
+
 // 收拾临时目录
 try { rmSync(SANDBOX, { recursive: true, force: true }) } catch { /* 忽略 */ }
 

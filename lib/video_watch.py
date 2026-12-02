@@ -1596,6 +1596,11 @@ def main():
                          "结果整条视频永远只有 1 帧（2026-12-01 验收发现）。")
     ap.add_argument("--scene-threshold", type=float, default=None,
                     help="smart 模式的画面变化阈值（0~1，默认取配置 0.30）。越高越挑。")
+    # 2026-12-02：分析本地文件时用这两个覆盖 probe_local_media 的结果。
+    # B 站链接预下载后交给这里的是 video.mp4，不传这两个的话
+    # 报告标题会变成《video.mp4》、UP 主为空（真实标题在预下载的 meta 里）。
+    ap.add_argument("--title", default=None, help="覆盖视频标题（B 站预下载后回填）")
+    ap.add_argument("--uploader", default=None, help="覆盖 UP 主 / 作者（B 站预下载后回填）")
     args = ap.parse_args()
 
     # 参数没给就从配置取（配置来自 Host 注入的环境变量）
@@ -1622,18 +1627,29 @@ def main():
     if re.fullmatch(r"BV[0-9A-Za-z]+", url):
         url = "https://www.bilibili.com/video/" + url
 
-    ytdlp = which_ytdlp()
     extra = []
     if args.cookies_from_browser:
         extra += ["--cookies-from-browser", args.cookies_from_browser]
 
     # 本地文件不走 yt-dlp：它只会报 "Unsupported url scheme" 之类。
     # 这是 toolbox_analyze 需要的路径——给个视频文件就该能看。
+    #
+    # 2026-12-02：yt-dlp 的解析必须放在 local 判断**之后**。
+    # 之前写在前面，没装 yt-dlp 的新机器分析本地 mp4 会直接抛
+    # 「下载 B 站视频需要 yt-dlp」——而那条错误信息自己都说
+    # 「本地文件不受影响」，自相矛盾。
     local = is_local_file(url)
     if local:
         log("[meta] 本地文件，用 ffprobe 读信息...")
         meta = probe_local_media(url)
+        # 2026-12-02：上层（B 站预下载）知道真实标题/UP 主，传下来就覆盖。
+        # 不覆盖的话，B 站链接的报告标题会是《video.mp4》。
+        if getattr(args, "title", None):
+            meta["title"] = args.title
+        if getattr(args, "uploader", None):
+            meta["uploader"] = args.uploader
     else:
+        ytdlp = which_ytdlp()
         log("[meta] 读取视频信息...")
         meta = fetch_meta(url, ytdlp, extra)
     vid = meta.get("id") or "video"
@@ -1734,6 +1750,20 @@ def main():
                                section=not args.no_section_download)
     if getattr(args, "download_only", False):
         log("[download] 已下载到 %s（--download-only，到此为止）" % video)
+        # 2026-12-02：把 meta 落盘，上层（startAnalyze）要拿标题/UP 主
+        # 回填到正式分析的 --title / --uploader。
+        try:
+            with open(os.path.join(outdir, "meta.json"), "w", encoding="utf-8") as f:
+                json.dump({
+                    "title": meta.get("title") or "",
+                    "uploader": meta.get("uploader") or "",
+                    "duration": meta.get("duration") or 0,
+                    "id": vid,
+                    "video": os.path.basename(video),
+                }, f, ensure_ascii=False, indent=1)
+            log("[download] meta 已写：meta.json")
+        except Exception as exc:
+            log("[download] meta.json 写入失败（不影响下载）：%s" % exc)
         return
     frames_dir = os.path.join(outdir, "frames")
     sheets_dir = os.path.join(outdir, "sheets")

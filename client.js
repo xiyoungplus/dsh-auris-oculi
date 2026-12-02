@@ -1282,8 +1282,10 @@ window.__ModuleLoader__.load({
       const attach = async (id, k) => {
         activeId.current = id
         setBusy(true); setError(''); setResult(null)
-        // 2026-12-02：用查询路径 q（analyze 任务固定 'local'），
-        // 不再直接用展示用的 kind（bili 会查废弃的 /report 路由）。
+        // k 来自历史条目的 q 字段（不是展示用的 kind）：
+        //   新 analyze 任务 → q:'local' → /analyze?id + /analyze-result?id
+        //   旧 jobs 表遗留 → q:'bili'  → /job?id + /report?id（仅读旧数据）
+        // 所以这里必须照 k 走，不能硬编码 'local'——否则旧条目会 404。
         await poll(id, k === 'bili' ? 'bili' : 'local')
       }
 
