@@ -1472,6 +1472,24 @@ window.__ModuleLoader__.load({
           how: '点按钮安装，约 400 MB，1-2 分钟。',
           detail: pyMissing.length ? '缺：' + pyMissing.join(', ') : ''
         })
+        // 语音转写模型（2026-12-02）。之前环境卡完全不查：
+        // sherpa_onnx 装了、模型没装，跑 prosody 时 transcriptStatus=no_model 才知道。
+        items.push({
+          key: 'sensevoice', name: '语音转写模型（SenseVoice）',
+          ok: Boolean(health.modelFiles && health.modelFiles.sensevoice),
+          affects: 'prosody_analyze 的 transcript（不装则语速/文本缺失）',
+          mode: 'download',
+          model: 'sensevoice',
+          how: '点下载（约 163 MB，解包到 DSH speech-to-text 目录，语音输入插件共用）'
+        })
+        items.push({
+          key: 'pyannote', name: '说话人分离模型（pyannote 后端）',
+          ok: Boolean(health.modelFiles && health.modelFiles.pyannoteSeg && health.modelFiles.pyannoteEmb),
+          affects: 'speaker_diarize 的 pyannote 后端（分不开人时才需要）',
+          mode: 'download',
+          model: 'pyannoteSeg',
+          how: '两个 ONNX 约 32 MB，下载到插件 models/ 目录'
+        })
         items.push({
           key: 'ytdlp', name: 'yt-dlp',
           ok: Boolean(health.ytdlpExists),
@@ -1498,6 +1516,8 @@ window.__ModuleLoader__.load({
 
       const missing = items.filter((it) => !it.ok)
 
+      // 下载模型（2026-12-02）。大文件直链，和 pip 安装分开。
+
       async function doInstall(item) {
         if (busy) return
         setBusy(item.key)
@@ -1516,6 +1536,32 @@ window.__ModuleLoader__.load({
             if (onRecheck) await onRecheck()
           } else {
             setErr((res && res.message) || '安装失败，原因不明')
+            setLog([])
+          }
+        } catch (e) {
+          setErr(String(e && e.message ? e.message : e))
+          setLog([])
+        } finally {
+          setBusy('')
+        }
+      }
+
+      async function doDownload(item) {
+        if (busy) return
+        setBusy('dl-' + item.model)
+        setErr('')
+        setLog(['开始下载 ' + item.name + '…'])
+        try {
+          const res = await api('/xiyoungtools/download-models', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ model: item.model })
+          })
+          if (res && res.ok === true) {
+            setLog(['下载完成（' + Math.round((res.bytes || 0) / 1e6) + ' MB）'])
+            if (onRecheck) await onRecheck()
+          } else {
+            setErr((res && res.error) || '下载失败，原因不明')
             setLog([])
           }
         } catch (e) {
@@ -1570,7 +1616,7 @@ window.__ModuleLoader__.load({
                     marginLeft: 8, fontSize: 11.5, fontWeight: 400,
                     color: it.ok ? C.faint : C.accent
                   }
-                }, it.ok ? '已就绪' : (it.mode === 'auto' ? '可自动安装' : '需要手动'))
+                }, it.ok ? '已就绪' : (it.mode === 'auto' ? '可自动安装' : (it.mode === 'download' ? '可下载' : '需要手动')))
               ),
               h('div', { style: { fontSize: 11.5, color: C.muted, marginTop: 3 } },
                 it.ok ? ('用于 ' + it.affects) : ('缺它：' + it.affects)),
@@ -1581,15 +1627,17 @@ window.__ModuleLoader__.load({
                 style: { fontSize: 11.5, color: C.faint, marginTop: 4 }
               }, it.how) : null
             ),
-            !it.ok && it.mode === 'auto' ? h('button', {
+            !it.ok && (it.mode === 'auto' || it.mode === 'download') ? h('button', {
               style: Object.assign({}, S.button, {
                 flex: '0 0 auto',
-                opacity: busy && busy !== it.key ? 0.4 : 1,
+                opacity: busy && busy !== it.key && busy !== 'dl-' + it.model ? 0.4 : 1,
                 cursor: busy ? 'not-allowed' : 'pointer'
               }),
               disabled: Boolean(busy),
-              onClick: () => doInstall(it)
-            }, busy === it.key ? '安装中…' : '帮我装') : null
+              onClick: () => (it.mode === 'download' ? doDownload(it) : doInstall(it))
+            }, busy === it.key || busy === 'dl-' + it.model
+              ? '处理中…'
+              : (it.mode === 'download' ? '下载' : '帮我装')) : null
           ))
         ),
 
@@ -2064,6 +2112,20 @@ window.__ModuleLoader__.load({
         error ? h('div', { style: S.error }, error) : null,
         note ? h('div', { style: { marginTop: 10, padding: '8px 10px', background: C.layer1, border: '1px solid ' + C.border, borderRadius: 8, fontSize: 11.5, color: C.warn, lineHeight: 1.6 } }, note) : null,
 
+        // 页面引导（2026-12-02 整理）。
+        // 用户反馈「UI 凌乱」：39 个控件平铺，不知道先看哪个。
+        // 现在：常用项直接可见，不常用的收进折叠组；环境依赖在底部环境卡。
+        h('div', {
+          style: {
+            marginTop: 2, padding: '8px 12px', borderRadius: 8,
+            background: C.layer1, border: '1px solid ' + C.border,
+            fontSize: 11.5, color: C.muted, lineHeight: 1.7
+          }
+        },
+          '常用项直接改；「视频分析」「变化点检测」「嵌入模型」「高级」'
+          + '这四个折叠组平时不用动。缺什么依赖翻到最底下的环境检查。'
+        ),
+
         // ===== 模型服务 =====
         cfg ? h('div', { style: { marginTop: 14 } },
           sectionHeader('模型服务'),
@@ -2289,7 +2351,7 @@ window.__ModuleLoader__.load({
               { value: 720, label: '720p · 清晰' },
               { value: 1080, label: '1080p · 最清晰' }
             ], (val) => save({ video: { height: Number(val) } })),
-            '越低越快'
+            '下载清晰度，越高越慢、越大。B 站 480p 足够看清字幕'
           ),
 
           row('拼图宽度',
@@ -2335,7 +2397,7 @@ window.__ModuleLoader__.load({
               { value: 6, label: '6 格（2x3）' },
               { value: 9, label: '9 格（3x3）· 一屏看更多' }
             ], (val) => save({ video: { framesPerSheet: Number(val) } })),
-            '格数越多，每格越小'
+            '一张拼图放几帧。格数越多单格越小，小字会认不出'
           ),
 
           row('每行格数',
@@ -2343,7 +2405,7 @@ window.__ModuleLoader__.load({
               { value: 2, label: '2 格/行 · 默认' },
               { value: 3, label: '3 格/行 · 适合宽画面' }
             ], (val) => save({ video: { perRow: Number(val) } })),
-            '影响单格宽高比'
+            '拼图每行几格，决定单格宽高比。2×2 的格子是竖的'
           ),
 
           row('单帧宽度',
@@ -2385,12 +2447,12 @@ window.__ModuleLoader__.load({
 
           row('响度变化下限',
             slider(ch.loudnessFloorDb, 3, 40, 1, (val) => save({ changes: { loudnessFloorDb: val } }), ' dB'),
-            '默认 12'
+            '低于它的音量变化不算变化点。调小更敏感、误报多'
           ),
 
           row('响度变化上限',
             slider(ch.loudnessCeilDb, 5, 60, 1, (val) => save({ changes: { loudnessCeilDb: val } }), ' dB'),
-            '默认 25'
+            '高于它的音量变化会被截断。调大能看出大喊大叫'
           ),
 
           row('停顿判定',
@@ -2415,7 +2477,7 @@ window.__ModuleLoader__.load({
 
           row('换腔判定上限',
             slider(ch.registerMaxSemitone, 4, 30, 1, (val) => save({ changes: { registerMaxSemitone: val } }), ' 半音'),
-            '默认 12'
+            '换腔判定的偏移上限。超过这个半音数就不算换了个发声位置'
           )
         ]) : null,
 
@@ -2544,7 +2606,7 @@ window.__ModuleLoader__.load({
               { value: 'medium', label: 'medium · 约 1.4GB 推荐' },
               { value: 'large-v3', label: 'large-v3 · 约 3GB 最准' }
             ], (val) => save({ audio: { whisperModel: val } })),
-            '首次用会自动下载'
+            'Whisper 模型，首次用会自动下载。small 快但错字多，medium 均衡'
           ),
 
           row('转写块长',
@@ -2555,7 +2617,7 @@ window.__ModuleLoader__.load({
               { value: 12, label: '12 秒 · 省' },
               { value: 20, label: '20 秒 · 最省' }
             ], (val) => save({ audio: { chunkSec: Number(val) } })),
-            '8 秒实测最优'
+            '转写切块长度。块太长上下文漂移，太短每句没头没尾'
           ),
 
           row('说话人基频范围',

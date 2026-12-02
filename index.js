@@ -5718,7 +5718,10 @@ function probePythonDeps() {
     return _pyDepsCache.value
   }
   const value = {}
-  for (const mod of ['numpy', 'librosa', 'soundfile', 'scipy']) {
+  // 2026-12-02：补上转写（sherpa_onnx）和 VAD（silero_vad/webrtcvad）。
+  // 之前环境卡只查 4 个基础包，转写和语音检测缺了也不显示。
+  for (const mod of ['numpy', 'librosa', 'soundfile', 'scipy',
+                       'sherpa_onnx', 'silero_vad', 'webrtcvad']) {
     try {
       const r = spawnSync(PYTHON, ['-c', 'import ' + mod], {
         timeout: 20000,
@@ -5732,6 +5735,35 @@ function probePythonDeps() {
   }
   _pyDepsCache = { at: now, value }
   return value
+}
+
+/**
+ * 模型文件在不在（2026-12-02）。
+ *
+ * 之前环境卡只查 python 包，模型文件缺了只会在跑任务时报错。
+ * 这些文件都在插件目录之外（用户家目录 / 插件 models/），
+ * 用 existsSync 直接查最快，不需要起 python。
+ */
+function probeModelFiles() {
+  const home = DSH_HOME
+  const pluginModels = fileURLToPath(new URL('./models', import.meta.url))
+  const senseVoiceDirs = [
+    process.env.XIYOUNG_SENSEVOICE_DIR,
+    path.join(home, 'speech-to-text', 'sensevoice', 'models', 'sensevoice-onnx'),
+  ].filter(Boolean)
+  let sensevoice = false
+  for (const d of senseVoiceDirs) {
+    if (existsSync(path.join(d, 'model.int8.onnx')) && existsSync(path.join(d, 'tokens.txt'))) {
+      sensevoice = true
+      break
+    }
+  }
+  // pyannote 分离后端要的两个 ONNX（fp32，不要 int8 版）
+  const seg = existsSync(path.join(pluginModels, 'pyannote-segmentation-3-0.onnx'))
+  const emb = existsSync(path.join(pluginModels, '3dspeaker-eres2net-en.onnx'))
+  // CAM++ 中文模型（speaker_compare 用）
+  const campplus = existsSync(path.join(pluginModels, '3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx'))
+  return { sensevoice, pyannoteSeg: seg, pyannoteEmb: emb, campplus }
 }
 
 /**
@@ -5814,6 +5846,7 @@ async function collectHealth() {
     dshLlmAvailable: dshLlmAvailable(),
     dshModels: await cachedDshModels(),
     speakerModelAvailable: probeResemblyzer(),
+    modelFiles: probeModelFiles(),
     model: currentModel,
     ollama: OLLAMA(),
     ollamaOK,
@@ -6288,6 +6321,112 @@ export function apply(ctx) {
    *
    * 同步返回（pip 通常 30-90 秒）。前端显示「正在装」再加等待。
    */
+/**
+ * 可下载的模型清单（2026-12-02）。
+ *
+ * 给环境卡加「下载」按钮用。每个模型：
+ *   url      官方直链
+ *   to(dir)  解包/落盘目录（相对 DSH_HOME 或插件目录）
+ *   after    下载后的动作：'none'（就是文件）或 'tar'（解包后删包）
+ *
+ * 来源：
+ *   SenseVoice: sherpa-onnx 官方 release（k2-fsa），SHA256 已记录
+ *   pyannote 分段 / ERes2Net: 本插件 models/README.md 的下载指引
+ */
+const DOWNLOADABLE_MODELS = {
+  sensevoice: {
+    name: 'SenseVoice 转写模型',
+    affects: '语音转文字（prosody_analyze 的 transcript）',
+    url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2',
+    sha256: '7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e',
+    sizeMB: 163,
+    to: (home) => path.join(home, 'speech-to-text', 'sensevoice', 'models', 'sensevoice-onnx'),
+    after: 'tar',
+  },
+  pyannoteSeg: {
+    name: 'pyannote 分段模型',
+    affects: '说话人分离的 pyannote 后端',
+    url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/pyannote-segmentation-3-0.onnx',
+    sha256: null,
+    sizeMB: 6,
+    to: () => fileURLToPath(new URL('./models', import.meta.url)),
+    after: 'none',
+  },
+  eres2net: {
+    name: 'ERes2Net 说话人嵌入',
+    affects: '说话人分离的 pyannote 后端',
+    url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker-eres2net-en.onnx',
+    sha256: null,
+    sizeMB: 26,
+    to: () => fileURLToPath(new URL('./models', import.meta.url)),
+    after: 'none',
+  },
+}
+
+
+  /**
+   * 下载模型文件（2026-12-02，环境卡「下载」按钮用）。
+   *
+   * 和 install-deps 分开：pip 包给包名就行，模型是 163 MB 大文件直链，
+   * 要落到特定目录。下载用流式写盘，不把整包塞内存。
+   */
+  register('/xiyoungtools/download-models', async (req, res) => {
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' })
+    if (!originOK(req)) return sendJson(res, 403, { error: 'origin not allowed' })
+    if (!contentTypeOK(req)) return sendJson(res, 415, { error: 'content-type must be application/json' })
+    try {
+      const body = await readBody(req)
+      const model = DOWNLOADABLE_MODELS[String(body.model || '')]
+      if (!model) return sendJson(res, 400, { error: '未知模型：' + String(body.model || '') })
+      const dir = model.to(DSH_HOME)
+      mkdirSync(dir, { recursive: true })
+      const fileName = model.url.split('/').pop()
+      const outFile = path.join(dir, fileName)
+
+      const resp = await fetch(model.url, { redirect: 'follow' })
+      if (!resp.ok) {
+        return sendJson(res, 502, { ok: false, error: '下载失败 HTTP ' + resp.status + '：' + model.url })
+      }
+      const out = createWriteStream(outFile)
+      let bytes = 0
+      if (resp.body && typeof resp.body.getReader === 'function') {
+        const reader = resp.body.getReader()
+        for (;;) {
+          const chunk = await reader.read()
+          if (chunk.done) break
+          const buf = Buffer.from(chunk.value)
+          bytes += buf.length
+          if (!out.write(buf)) await new Promise((r) => out.once('drain', r))
+        }
+      } else if (resp.body && typeof resp.body.pipe === 'function') {
+        await new Promise((resolve, reject) => {
+          resp.body.on('data', (c) => { bytes += c.length })
+          resp.body.pipe(out)
+          resp.body.on('error', reject)
+          out.on('finish', resolve)
+        })
+      } else {
+        const arr = new Uint8Array(await resp.arrayBuffer())
+        bytes = arr.length
+        out.end(Buffer.from(arr))
+        await new Promise((r) => out.once('finish', r))
+      }
+      out.end()
+
+      // tar 包解压（用 python 的 tarfile，Windows 上对 bz2 也稳）
+      if (model.after === 'tar' && (fileName.endsWith('.tar.bz2') || fileName.endsWith('.tar.gz'))) {
+        const pyScript = 'import tarfile,sys\nwith tarfile.open(sys.argv[1],"r:*") as t: t.extractall(sys.argv[2])'
+        const p = spawn(PYTHON, ['-c', pyScript, outFile, dir], { windowsHide: true, env: pythonEnv() })
+        await new Promise((r) => p.on('close', r))
+        try { unlinkSync(outFile) } catch { /* 删不掉就留着 */ }
+      }
+
+      sendJson(res, 200, { ok: true, model: body.model, bytes, dir })
+    } catch (error) {
+      sendJson(res, 500, { ok: false, error: String(error && error.message ? error.message : error) })
+    }
+  })
+
   register('/xiyoungtools/install-deps', async (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' })
     if (!originOK(req)) return sendJson(res, 403, { error: 'origin not allowed' })
