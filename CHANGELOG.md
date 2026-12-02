@@ -5,6 +5,96 @@
 
 ---
 
+## 0.28.0
+
+**画面活跃度：给「这段到底动没动」一个数字。**
+
+### 为什么加
+
+用户反馈（原文）：
+
+> 我夸过一条片子「四格排得好」，回头一量：2.38MB／57.6 秒 ≈ 331kbps，
+> 画面几乎不动。四张静帧正好避开它最会露馅的地方。
+
+拼图看的是「这个时刻有什么」，**看不出「这段到底动没动」**。
+四张静帧能很好看，而整条片子可能是 PPT 轮播或固定机位。
+
+### 做了什么
+
+`video_watch.py` 新增 `probe_liveness()`：
+
+| 指标 | 含义 |
+|---|---|
+| `bitrateKbps` | 视频流码率（不是文件整体） |
+| `sceneP50` / `sceneP90` / `sceneMax` | 逐帧「与前一帧差异」分数（ffmpeg scdet） |
+| `staticRatio` | 「几乎不动」（<0.01）的帧占比 |
+
+报告里直接输出，且 `staticRatio > 0.7` 时给警告：
+「拼图会显得很规整，但这片子本身可能接近静态。『四格排得好』不等于『画面信息丰富』。」
+
+实测（10 分钟多人播客 480p 源）：
+
+```
+bitrateKbps : 159.6
+sceneP50    : 0.0016
+sceneP90    : 0.0092
+staticRatio : 0.92（92% 的帧几乎不动）
+```
+
+### 说话人分离加 min/max 范围
+
+pyannote 官方博客：**the count is only estimated when you don't provide it**，
+并称这是「the single cheapest accuracy improvement available」。
+
+之前只支持确切人数，不知道确切人数时体验差。新增 `--min-speakers` / `--max-speakers`。
+
+底层 sherpa 只暴露 `num_clusters`（固定簇数），没有范围参数，
+所以实现是「按 max 切分，再按占比判断主要说话人」——**不是严格的范围内约束**，
+caveats 里如实说明。
+
+实测（10 分钟多人播客，min=2 max=10）：`speakers=10`，`effectiveSpeakerCount=5`。
+
+### UI 同步（补上 0.27.0 漏的）
+
+0.27.0 加了 5 个配置项，但 `client.js` 里出现 **0 次**——用户无法通过界面操作。
+这是流程漏洞：加配置项时忘了同步 UI。
+
+配置页新增 4 个控件：
+
+- 「分离后端」resemblyzer / pyannote
+- 「已知人数」数字输入（0=自动）
+- 「人数范围」min ~ max
+- 「语音检测」auto / silero / webrtcvad / rms
+
+结果展示新增：
+
+- prosody 结果表加「响度 LUFS」「动态范围 LU」
+- analyze 结果加「画面覆盖度」区块，低于推荐值 60% 时用警告色
+
+### 视频路径审计
+
+新增 [docs/video-path-audit.md](docs/video-path-audit.md)，用 GDELT 的大规模实测核对抽帧策略。
+
+**最大发现：我们默认抽帧比业界建议稀疏 2.5–5 倍。**
+
+| 密度 | 244 秒视频需要 |
+|---|---|
+| 1fps（GDELT 推荐） | 244 帧 |
+| 0.5fps（最低建议） | 122 帧 |
+| **我们默认** | **48 帧** |
+
+GDELT 原话：「We find that 1fps and 1/2fps sampling rates work the best」，
+且「scene detection… ultimately leads to too much missed text」。
+
+**没改默认值**（CPU 时间从 8 分钟涨到 16–32 分钟，是用户该自己决定的取舍），
+但回执里新增 `videoCoverage` 直接报覆盖度，`density: smart` 的描述加漏字警告。
+
+### 配置项
+
+50 → 52：新增 `speaker.diarizeMinSpeakers`、`speaker.diarizeMaxSpeakers`。
+
+---
+
 ## 0.27.0
 
 **底层测量的两处修正 —— 之前一整层数字都建立在它们上面。**
