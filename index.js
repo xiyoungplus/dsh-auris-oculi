@@ -2296,6 +2296,63 @@ function readAnalyzeVideoReport(job) {
   }
 }
 
+/**
+ * 读拼图清单（2026-12-02 恢复）。
+ *
+ * 拼图一直生成在 video/sheets/ 下，manifest 也一直在，但结果里
+ * 从来没返回过——等于「眼睛的产物只有文字报告，图被丢在目录里」。
+ * 这里把 manifest 转成 [{ file, range, frames:[{time, frame}] }]，
+ * 前端和 agent 都能按 file 拼 /xiyoungtools/sheet 的 URL。
+ */
+function readAnalyzeSheets(job) {
+  try {
+    const manifest = JSON.parse(readFileSync(
+      path.join(job.outDir, 'video', 'sheets_manifest.json'), 'utf8'))
+    if (!Array.isArray(manifest)) return []
+    return manifest.map((s) => ({
+      file: String(s.file || ''),
+      range: s.range || null,
+      frames: Array.isArray(s.frames)
+        ? s.frames.map((f) => ({ time: f.time || null, frame: f.frame || null }))
+        : [],
+    }))
+  } catch {
+    return []
+  }
+}
+
+/**
+ * 读每张拼图的逐格文字（analysis.json 里的 items）。
+ * 返回 { file: [{time, scene, characters, action, text}] }。
+ * 结果可能很大（12 张 × 4 格 × 每格上百字），只给前 N 张。
+ */
+function readAnalyzeSheetTexts(job, maxSheets = 6) {
+  try {
+    const analysis = JSON.parse(readFileSync(
+      path.join(job.outDir, 'video', 'analysis.json'), 'utf8'))
+    const list = Array.isArray(analysis) ? analysis
+      : Array.isArray(analysis.value) ? analysis.value : []
+    const out = []
+    for (const sheet of list.slice(0, maxSheets)) {
+      const items = Array.isArray(sheet.items) ? sheet.items : []
+      out.push({
+        file: String(sheet.file || ''),
+        range: sheet.range || null,
+        items: items.map((it) => ({
+          time: it.time || null,
+          scene: it.scene || null,
+          characters: it.characters || null,
+          action: it.action || null,
+          text: it.text || null,
+        })),
+      })
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
 async function waitForAnalyze(job, timeoutMs) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
@@ -2350,6 +2407,12 @@ function analyzeToolResult(job) {
       reportTruncated: videoReport.length > 12000,
       reportPath: path.join(job.outDir, 'video', 'report.md'),
     } : null,
+    // 拼图清单（2026-12-02 恢复）。
+    // 之前拼图只在目录里，结果不返回、前端不渲染——图等于丢了。
+    // 现在返回 file 列表 + 每张拼图的逐格文字，供前端渲染成
+    // 「缩略图 + 时间戳 + 场景/角色/动作/字幕」对照卡。
+    sheets: readAnalyzeSheets(job),
+    sheetTexts: readAnalyzeSheetTexts(job, 6),
     // 音视频互相印证（B+C）。默认开——没画面是常态，必须说出来。
     crossCheck: buildCrossCheck(videoReport, audio ? audio.transcript : null),
     // 画面覆盖度（2026-12-02）。用户看到「48 帧」不会自己换算成「只看了 20%」，
@@ -2583,6 +2646,9 @@ const analyzeTool = {
       // 音视频互相印证：有没有画面佐证、几格有字幕
       crossCheck: { oneOf: [{ type: 'object' }, { type: 'null' }] },
       videoCoverage: { oneOf: [{ type: 'object' }, { type: 'null' }] },
+        // 拼图清单（2026-12-02 恢复）：file 列表 + 每张的逐格文字。
+        sheets: { type: 'array' },
+        sheetTexts: { type: 'array' },
         outDir: { type: 'string' },
         log: { type: 'array' },
         error: { oneOf: [{ type: 'string' }, { type: 'null' }] },
@@ -2650,6 +2716,11 @@ const analyzeTool = {
         }
       }
 
+      if (Array.isArray(value.sheets) && value.sheets.length) {
+        lines.push('')
+        lines.push('拼图 ' + value.sheets.length + ' 张已生成（' + value.outDir
+          + '\\video\\sheets），逐格文字在 sheetTexts 里。')
+      }
       lines.push('')
       lines.push('输出：' + value.outDir)
       return [{ type: 'text', text: lines.join('\n') }]
@@ -6521,12 +6592,19 @@ const DOWNLOADABLE_MODELS = {
   register('/xiyoungtools/sheet', async (req, res) => {
     if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' })
     const url = new URL(req.url || '/', 'http://localhost')
-    const job = jobs.get(url.searchParams.get('id') || '')
+    const id = url.searchParams.get('id') || ''
     const file = url.searchParams.get('file') || ''
-    if (!job) return sendJson(res, 404, { error: 'job not found' })
     if (!/^sheet_\d+\.jpg$/.test(file)) return sendJson(res, 400, { error: 'bad file name' })
-    const sheetPath = path.join(job.outDir, 'sheets', file)
-    if (!existsSync(sheetPath)) return sendJson(res, 404, { error: 'sheet not found' })
+    // 2026-12-02 修复：以前只查旧任务表 jobs，toolbox_analyze 的任务
+    // 存在 analyzeJobs 里、拼图在 video/sheets/ 下——所以访问通道对
+    // 视频分析一直是 404。现在两个表、两个目录都认。
+    const candidates = []
+    const legacy = jobs.get(id)
+    if (legacy) candidates.push(path.join(legacy.outDir, 'sheets', file))
+    const analyze = analyzeJobs.get(id)
+    if (analyze) candidates.push(path.join(analyze.outDir, 'video', 'sheets', file))
+    const sheetPath = (candidates.find((p) => existsSync(p))) || null
+    if (!sheetPath) return sendJson(res, 404, { error: 'sheet not found (job 不存在或该拼图已被清理)' })
     try {
       const bytes = readFileSync(sheetPath)
       res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store' })

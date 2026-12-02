@@ -1277,6 +1277,9 @@ window.__ModuleLoader__.load({
 
       const audio = result && result.__kind === 'local' ? result.audio : null
       const video = result && result.__kind === 'local' ? result.video : null
+      // 拼图清单与逐格文字（2026-12-02 恢复）：之前结果里不返回，图等于丢了。
+      const sheets = result && Array.isArray(result.sheets) ? result.sheets : []
+      const sheetTexts = result && Array.isArray(result.sheetTexts) ? result.sheetTexts : []
   const coverage = result ? result.videoCoverage : null
       const biliReport = result && result.__kind === 'bili' ? result : null
 
@@ -1377,6 +1380,62 @@ window.__ModuleLoader__.load({
                 ? C.warn : C.muted
             }
           }, coverage.note)
+        ) : null,
+
+        // 拼图网格（2026-12-02 恢复）。
+        // 用户反馈「拼图细节展示挺好，修着修着修没了」——数据一直都在
+        // （video/sheets/ 下的 jpg + manifest），是前端从没渲染过。
+        // 现在恢复：缩略图网格 + 每张的逐格文字对照。
+        sheets.length ? h('div', { style: { marginTop: 16 } },
+          h('div', { style: { fontSize: 12, color: C.accent, fontWeight: 600, marginBottom: 8 } },
+            '拼图（' + sheets.length + ' 张）'),
+          h('div', {
+            style: {
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))',
+              gap: 8
+            }
+          },
+            sheets.map((s) => {
+              const txt = sheetTexts.find((t) => t.file === s.file)
+              return h('div', {
+                key: s.file,
+                style: {
+                  background: C.layer1,
+                  border: '1px solid ' + C.border,
+                  borderRadius: 8,
+                  overflow: 'hidden'
+                }
+              },
+                h('img', {
+                  src: '/xiyoungtools/sheet?id=' + encodeURIComponent(job ? job.id : '') + '&file=' + encodeURIComponent(s.file),
+                  alt: s.range || s.file,
+                  style: { width: '100%', display: 'block' },
+                  loading: 'lazy'
+                }),
+                h('div', {
+                  style: {
+                    padding: '5px 8px', fontSize: 10.5, color: C.faint,
+                    fontFamily: C.mono, borderTop: '1px solid ' + C.border
+                  }
+                }, s.range || s.file),
+                txt && Array.isArray(txt.items) ? h('div', {
+                  style: { padding: '6px 8px', borderTop: '1px solid ' + C.border }
+                },
+                  txt.items.map((it) => h('div', {
+                    key: it.time,
+                    style: { marginTop: 4, fontSize: 11, lineHeight: 1.55 }
+                  },
+                    h('span', { style: { fontFamily: C.mono, color: C.faint, marginRight: 5 } }, it.time || ''),
+                    h('span', { style: { color: C.muted } }, it.scene || ''),
+                    (it.characters || '无') !== '无' ? h('div', { style: { color: C.faint, fontSize: 10.5 } }, '角色：' + (it.characters || '')) : null,
+                    (it.action || '无') !== '无' ? h('div', { style: { color: C.faint, fontSize: 10.5 } }, '动作：' + (it.action || '')) : null,
+                    (it.text || '无') !== '无' ? h('div', { style: { color: C.text, fontSize: 11, marginTop: 1 } }, '字幕：' + (it.text || '')) : null
+                  ))
+                ) : null
+              )
+            })
+          )
         ) : null,
 
         video && video.report ? h('div', { style: { marginTop: 14 } },
