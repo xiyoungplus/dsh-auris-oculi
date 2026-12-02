@@ -1231,6 +1231,92 @@ def spectral_features(y, sr, hop, n_fft=2048):
             "flatness": flatness, "hnr": hnr}
 
 
+
+def lufs_integrated(y, sr):
+    """积分响度（ITU-R BS.1770-4 / EBU R128），单位 LUFS。
+
+    为什么加（2026-12-02）：项目原来用的 db 是「相对本段峰值的 dB」，
+    不是绝对响度，跨录音不可比；而且没有 K-weighting（人耳对低频不敏感），
+    低频能量会被高估。行业标准是 LUFS。
+
+    照着 BS.1770-4 实现：
+      1. K-weighting 两级滤波（+4dB 高架 @1.5kHz + 38Hz 高通）
+      2. 400ms 块、75% 重叠
+      3. 绝对门限 -70 LUFS
+      4. 相对门限 -10 dB 再筛一次
+    只用 scipy，不新增依赖。
+    """
+    try:
+        from scipy import signal as _sig
+    except Exception:
+        return None
+    y = np.asarray(y, dtype=np.float64)
+    if len(y) < int(0.4 * sr):
+        return None
+    x = _kweight(y, sr, _sig)
+    block, step = int(0.4 * sr), int(0.1 * sr)
+    if len(x) < block:
+        return None
+    powers = np.array([float(np.mean(x[s:s + block] ** 2))
+                       for s in range(0, len(x) - block + 1, step)])
+    if len(powers) == 0:
+        return None
+
+    def to_lufs(p):
+        return -0.691 + 10.0 * np.log10(max(float(p), 1e-12))
+
+    keep = np.array([to_lufs(p) > -70.0 for p in powers])
+    if not keep.any():
+        return None
+    l1 = to_lufs(float(np.mean(powers[keep])))
+    keep2 = np.array([to_lufs(p) > (l1 - 10.0) for p in powers]) & keep
+    if not keep2.any():
+        return None
+    return round(float(to_lufs(float(np.mean(powers[keep2])))), 2)
+
+
+def lufs_range(y, sr):
+    """响度动态范围：400ms 块 LUFS 的 P95-P10（LU）。"""
+    try:
+        from scipy import signal as _sig
+    except Exception:
+        return None
+    y = np.asarray(y, dtype=np.float64)
+    if len(y) < int(1.0 * sr):
+        return None
+    x = _kweight(y, sr, _sig)
+    block, step = int(0.4 * sr), int(0.1 * sr)
+    vals = []
+    for s in range(0, len(x) - block + 1, step):
+        p = float(np.mean(x[s:s + block] ** 2))
+        if p > 1e-12:
+            vals.append(-0.691 + 10.0 * np.log10(p))
+    vals = np.array([v for v in vals if v > -70.0])
+    if len(vals) < 5:
+        return None
+    return round(float(np.percentile(vals, 95) - np.percentile(vals, 10)), 2)
+
+
+def _kweight(y, sr, _sig):
+    """BS.1770-4 的 K-weighting 两级滤波。"""
+    f0, G, Q = 1681.974450955533, 3.999843853973347, 0.7071752369554196
+    K = np.tan(np.pi * f0 / sr)
+    Vh = 10.0 ** (G / 20.0)
+    Vb = Vh ** 0.4996667741545416
+    a0 = 1.0 + K / Q + K * K
+    b1 = np.array([(Vh + Vb * K / Q + K * K) / a0,
+                   2.0 * (K * K - Vh) / a0,
+                   (Vh - Vb * K / Q + K * K) / a0])
+    a1 = np.array([1.0, 2.0 * (K * K - 1.0) / a0,
+                   (1.0 - K / Q + K * K) / a0])
+    f0, Q = 38.13547087602444, 0.5003270373238773
+    K = np.tan(np.pi * f0 / sr)
+    den = 1.0 + K / Q + K * K
+    a2 = np.array([1.0, 2.0 * (K * K - 1.0) / den,
+                   (1.0 - K / Q + K * K) / den])
+    b2 = np.array([1.0, -2.0, 1.0])
+    return _sig.lfilter(b2, a2, _sig.lfilter(b1, a1, y))
+
 def loudness_envelope(db, hop_s=0.01, win_sec=0.5):
     """音强包络的起伏特征——"这句话是一口气平推，还是忽高忽低"。
 
@@ -1347,6 +1433,16 @@ def analyze(y, sr, hop_s=0.01, fmin=75.0, fmax=400.0):
     else:
         db = 20.0 * np.log10(np.maximum(rms, 1e-12) / peak)
         db = np.clip(db, -80.0, 0.0)
+
+    # 标准响度（2026-12-02）：上面的 db 是"相对本段峰值"，跨录音不可比。
+    # 这里按 ITU-R BS.1770-4 算绝对响度。
+    lufs = None
+    lufs_rng = None
+    try:
+        lufs = lufs_integrated(y, sr)
+        lufs_rng = lufs_range(y, sr)
+    except Exception:
+        pass
 
     # 自适应静音阈值：取能量分布的 P10 往上 12dB，避免整体音量小的录音全被判成静音。
     # 但如果整段都是 -80dB（数字静音），阈值就该是 -80，让所有帧都算静音。
@@ -1537,6 +1633,8 @@ def analyze(y, sr, hop_s=0.01, fmin=75.0, fmax=400.0):
         "pitchOscillationRate": pitch_osc_rate,
         "db": db,
         "state": state,
+        "lufs": lufs,
+        "lufsRange": lufs_rng,
         "ref_hz": ref_hz,
         "local_ref": local_ref,
         "drift": drift,
@@ -3687,6 +3785,13 @@ def segment_summary(a, times, min_voiced=0.15):
     except Exception:
         pass
 
+
+    # 标准响度（2026-12-02）：LUFS 是跨录音可比的绝对量，
+    # 上面的 dbRange/dbSwing/dbJitter 都是相对本段峰值算的，不能横向比。
+    if a.get("lufs") is not None:
+        out["lufsIntegrated"] = a["lufs"]
+    if a.get("lufsRange") is not None:
+        out["lufsRange"] = a["lufsRange"]
     # 频谱特征的汇总。只统计"有声"帧（浊音+清音），静音帧的频谱是底噪，
     # 混进来会把质心/滚降拉低——这是实测踩过的坑：静音多的录音全都显得"闷"。
     spec = a.get("spectral") or {}
