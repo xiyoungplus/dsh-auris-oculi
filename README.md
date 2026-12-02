@@ -189,6 +189,7 @@ CUDA 不可用时自动走 CPU，只是慢。
 | [实现细节](docs/DETAIL.md) | 算法怎么做的、阈值怎么定的 |
 | [声纹可靠性实测](docs/speaker-reliability.md) | 24 说话人的完整数据 |
 | [情绪可行性实测](docs/emotion-findings.md) | 六套语料的测试结论 |
+| [指标使用指南](docs/metrics-guide.md) | 每个数字能干什么、不能干什么 |
 | [开发与贡献](CONTRIBUTING.md) | 怎么跑测试、哪些问题不用报 |
 | [交接书](docs/HANDOVER.md) | 状态、失败结论、踩过的坑 |
 | [更新日志](CHANGELOG.md) | 每个版本做了什么 |
@@ -214,6 +215,11 @@ CUDA 不可用时自动走 CPU，只是慢。
   「这句话是催还是试探」留给人判断，那需要标注样本。
 - **微颤需要多样本**：单条录音的抖动数字可能只是噪声。
 - **声纹比对需要长音频**：4 秒以下「不像」的结论不可信。
+- **自研指标不可与文献直接对照**：`pitchOscillation` 不是 Praat 的 jitter
+  （前者是 3-12Hz 带通后的音高振荡，单位半音；后者是周期级时长差，单位百分比）。
+  `dbRange` / `dbInterSegStd` / `dbIntraSegStd` 都是**相对本段峰值**的，
+  只在同一条音频内部可比；**跨录音比音量请用 `lufsIntegrated` / `lufsRange`**（LUFS）。
+  详见 [指标使用指南](docs/metrics-guide.md)。
 - **跨设备未验证**：换麦克风、换嘈杂环境还没测。
 
 ---

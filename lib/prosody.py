@@ -1487,8 +1487,16 @@ def loudness_envelope(db, hop_s=0.01, win_sec=0.5):
         means.append(float(np.mean(seg)))
         stds.append(float(np.std(seg)))
     if len(means) >= 3:
-        out["dbSwing"] = float(np.std(means))
-        out["dbJitter"] = float(np.mean(stds))
+        # 新名（2026-12-02）：避免和 Praat 的 jitter/shimmer 混淆。
+        # Praat 的 shimmer (local, dB) 是「相邻周期振幅差」，
+        # 我们这两个是「窗口间 / 窗口内 dB 标准差」，时间尺度差一个量级。
+        # 旧名保留为 alias，不破坏已有报告和下游。
+        inter = float(np.std(means))     # 段均值之间的波动（慢变化）
+        intra = float(np.mean(stds))     # 段内标准差的均值（快变化）
+        out["dbInterSegStd"] = inter
+        out["dbIntraSegStd"] = intra
+        out["dbSwing"] = inter           # alias，旧名
+        out["dbJitter"] = intra          # alias，旧名
     return out
 
 
