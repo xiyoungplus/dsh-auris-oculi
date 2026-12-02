@@ -4398,6 +4398,20 @@ const prosodyAnalyzeTool = {
       lines.push('基频中位 ' + (s.f0Median || 0).toFixed(1) + ' Hz，音域 ' + (s.semitoneRange || 0).toFixed(1) + ' 半音')
       lines.push('浊音 ' + Math.round((s.voicedRatio || 0) * 100) + '% · 清音 ' + Math.round((s.unvoicedRatio || 0) * 100)
         + '% · 静音 ' + Math.round((s.silenceRatio || 0) * 100) + '%')
+
+      // 语速（2026-12-02 反馈修正）：
+      // 数字早就在 summary 里，prosody.md 也印，但回执从来没印——
+      // 反馈者原话「回执不印，等于把唯一能读的那部分藏起来了」。
+      // 有就印，没有就把原因写清，不静默省略（省略会被读成「这个指标不存在」）。
+      if (typeof s.charsPerSec === 'number' && s.charsPerSec > 0) {
+        lines.push('语速 ' + s.charsPerSec.toFixed(1) + ' 字/秒'
+          + (typeof s.speechDensity === 'number' ? ' · 说话占 ' + Math.round(s.speechDensity * 100) + '%' : ''))
+      } else {
+        const _ts = value.transcriptStatus
+        const _why = (_ts === 'no_model' || _ts === 'decode_fail')
+          ? '（转写没跑成：' + _ts + '）' : '（需要转写，本次未生成）'
+        lines.push('语速：未生成 ' + _why)
+      }
       // 2026-11-27：jitterPeaks 已删，改成时段 + 过零率。
       // 标签写成「音高振荡」，不写「抖」——数字给现象，判断留给读的人。
       if (s.pitchOscillationMedian !== undefined && s.pitchOscillationMedian !== null) {
