@@ -5,6 +5,91 @@
 
 ---
 
+## 0.28.1
+
+**修 B 站链接在页面上报 HTTP 405，以及一批「用户装的是 0.28.0」看不到的修复。**
+
+> 0.28.0 发布后又有 8 个提交没进 npm。这个版本把它们放出去——
+> 下面每一条都是使用者实测反馈触发的。
+
+### P0：B 站链接点「开始」报 HTTP 405
+
+现象：分析页粘贴 BV 号点开始，输入框下方直接红字 `HTTP 405`，
+不建任务、没日志、不下载。**同一台机器 `toolbox_analyze` 工具调用正常**，
+所以后端没坏，坏在页面调的旧接口。
+
+三个原因叠在一起：
+
+1. **页面还在调已删除的 `/xiyoungtools/video-watch`**
+   `dd379fa` 砍工具时删了这个路由，`client.js` 的 B 站分支没跟着改。
+2. **`/analyze` 路由漏了 `await startAnalyze(...)`**
+   `startAnalyze` 是 async，不等待时 `job` 是 Promise，
+   `job.id` 是 `undefined`，页面拿到 `{ analyzeId: undefined }`，
+   后续轮询 404。**本地文件入口同样起不来**，不只是 B 站。
+3. **B 站分支的轮询还在查已废弃的 `jobs` 表**
+   新任务在 `analyzeJobs` 里，`/job` + `/report` 查不到。
+
+修法：B 站和本地统一走 `/analyze` + `/analyze?id` + `/analyze-result?id`；
+补 `await`；历史条目的查询路径用 `q` 字段区分（新任务 `local`，旧数据 `bili`）。
+
+### P1：B 站标题 / UP 主丢失
+
+报告标题变成《video.mp4》、UP 主为空。原因：预下载后交给 `video_watch.py`
+的是本地 `video.mp4`，`probe_local_media` 从文件名取标题，
+预下载拿到的 `[meta]` 标题/UP 主没传下去。
+
+修：`--download-only` 时写 `meta.json`；正式分析传 `--title/--uploader` 覆盖。
+
+### P1：本地文件强制依赖 yt-dlp
+
+`which_ytdlp()` 排在 `is_local_file()` 之前，没装 yt-dlp 的机器
+分析本地 mp4 直接抛「下载 B 站视频需要 yt-dlp」——
+而那条错误信息自己写着「本地文件不受影响」。
+
+修：yt-dlp 解析挪进远程分支。
+
+### P1：yt-dlp 找不到 ffmpeg / 预下载产物名写死
+
+- `pythonEnv()` 没把 ffmpeg 目录加进子进程 `PATH`，
+  yt-dlp 分片下载报 `ffmpeg is not installed`，退回整条下载并写出
+  `video.f30080.mp4`。
+- 预下载完成却写死检查 `video.mp4`，于是「下载成功 72MB」判成失败。
+
+修：`pythonEnv` 加 `PATH: dirname(FFMPEG) + 原PATH`；
+预下载后扫目录取任意 `video.*` 媒体文件。
+
+### P2：`toolbox_analyze` 的 model 枚举写死
+
+`schema` 是 `enum: ['qwen3.5:4b']`，agent 选不了已装的其他视觉模型
+（用户本机有 `Qwen3-vl:8b-instruct`）。schema 是静态的、拿不到运行时列表，
+所以放宽成 string：不传就用配置里的 `model.name`。
+
+### P2：doctor 磁盘统计漏了 analyze
+
+分析任务目录（占比最大的一类）没被统计。
+顺带删掉 `batches/clusters/bench` 三个已砍工具的残留根。
+
+### 使用者反馈：回执印语速 + 停顿措辞中性化
+
+> ① 语速算得出来，但回执不印。
+> ② 「停顿 X 秒（可能换人说话）」是写死的字符串，单人录音也照打。
+> 我差点把它当成有第二个人在场。
+>
+> 这条对我影响最大：我本来就容易把话里的一点点线索当成真的。
+
+- 语速进回执（有值印值，没有就印「未生成 + 原因」，不再静默消失）。
+- 停顿措辞改成中性的「可能是换段、换人或换气」——
+  **短停顿不指向任何一种原因**，判断留给读的人。
+
+### 回归测试
+
+- `POST /analyze` 必须返回字符串 `analyzeId`（HTTP 回归，变异测试确认能抓住）
+- 本地文件不依赖 yt-dlp
+- ffmpeg 目录进了子进程 PATH
+- 预下载接受任意 `video.*`
+
+---
+
 ## 0.28.0
 
 **画面活跃度：给「这段到底动没动」一个数字。**
