@@ -90,6 +90,24 @@ def detect_ffmpeg():
 
 FFMPEG = detect_ffmpeg()
 
+
+def detect_ffprobe():
+    """找 ffprobe（2026-12-02 加，量码率要用）。"""
+    exe = shutil.which("ffprobe")
+    if exe:
+        return exe
+    for candidate in (
+        r"C:\ProgramData\chocolatey\bin\ffprobe.exe",
+        r"C:\ffmpeg\bin\ffprobe.exe",
+        os.path.expanduser("~/scoop/apps/ffmpeg/current/bin/ffprobe.exe"),
+    ):
+        if os.path.exists(candidate):
+            return candidate
+    return "ffprobe"
+
+
+FFPROBE = detect_ffprobe()
+
 PROMPT = """这是一张由 {n} 个视频画面拼成的图，每个格子左上角有黄色时间戳（mm:ss）。请逐格描述这一格的画面。
 
 要求：
@@ -1112,6 +1130,108 @@ def write_entries(path, results):
     return out
 
 
+
+# ---------------------------------------------------------------------------
+# 画面「活不活」的客观量（2026-12-02 加）
+#
+# 为什么加：用户反馈原话——
+#   「我夸过一条片子『四格排得好』，回头一量：2.38MB／57.6 秒 ≈ 331kbps，
+#     画面几乎不动。四张静帧正好避开它最会露馅的地方。」
+#
+# 拼图看的是「这个时刻有什么」，看不出「这段到底动没动」。四张静帧能很
+# 好看，而整条片子可能是 PPT 轮播或静态镜头。
+#
+# 两个客观量：
+#   bitrate        视频流码率（kbps）。低码率 + 高分辨率 = 高度压缩的静态画面
+#   sceneScore     逐帧「与前一帧的差异」分数（ffmpeg 的 scdet 算法，0~1）
+#                  给 P50/P90/max 和「几乎不动」的帧占比
+#
+# 实测（10 分钟多人播客的 480p 源，21MB）：
+#   视频流 159 kbps，帧间差 P50=0.0022 / P90=0.0116，86.6% 的帧 < 0.01
+#   → 这就是「画面几乎不动」的数字版本
+# ---------------------------------------------------------------------------
+
+def probe_liveness(video, ffprobe=None, ffmpeg_bin=None, sample_seconds=None):
+    """量一段视频的码率和帧间差分布。
+
+    sample_seconds 给了就只采样前 N 秒（长片快速体检用）。
+    返回 dict；任何一项拿不到就置 None，不编数字。
+    """
+    out = {
+        "bitrateKbps": None,
+        "durationSec": None,
+        "frameCount": None,
+        "sceneP50": None,
+        "sceneP90": None,
+        "sceneMax": None,
+        "staticRatio": None,
+        "note": None,
+    }
+    probe = ffprobe or FFPROBE
+    if not probe or not video or not os.path.exists(video):
+        out["note"] = "拿不到 ffprobe 或文件，跳过"
+        return out
+
+    # --- 码率 ---
+    try:
+        r = subprocess.run(
+            [probe, "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "stream=bit_rate,avg_frame_rate",
+             "-show_entries", "format=bit_rate,duration",
+             "-of", "json", video],
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=60)
+        if r.returncode == 0 and r.stdout.strip():
+            info = json.loads(r.stdout)
+            st = (info.get("streams") or [{}])[0]
+            fm = info.get("format") or {}
+            br = st.get("bit_rate") or fm.get("bit_rate")
+            if br:
+                out["bitrateKbps"] = round(float(br) / 1000.0, 1)
+            if fm.get("duration"):
+                out["durationSec"] = round(float(fm["duration"]), 2)
+    except Exception:
+        pass
+
+    # --- 帧间差（scene 分数）---
+    ff = ffmpeg_bin or FFMPEG
+    if not ff:
+        if out.get("note") is None:
+            out["note"] = "拿不到 ffmpeg，只能给码率"
+        return out
+    try:
+        cmd = [ff, "-hide_banner", "-v", "error"]
+        if sample_seconds:
+            cmd += ["-t", str(sample_seconds)]
+        cmd += ["-i", video, "-an",
+                "-vf", "select='gte(scene,0)',metadata=print:file=-",
+                "-f", "null", "-"]
+        r = subprocess.run(cmd, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=600)
+        scores = []
+        for line in (r.stdout or "").splitlines():
+            if "scene_score=" in line:
+                try:
+                    scores.append(float(line.split("scene_score=")[1].split()[0]))
+                except (ValueError, IndexError):
+                    continue
+        if scores:
+            scores.sort()
+            n = len(scores)
+            out["frameCount"] = n
+            out["sceneP50"] = round(scores[int(n * 0.5)], 4)
+            out["sceneP90"] = round(scores[int(n * 0.9)], 4)
+            out["sceneMax"] = round(scores[-1], 4)
+            # 「几乎不动」的阈值取 0.01：实测这个值以下的帧，
+            # 肉眼看就是同一张画面（压缩噪声级别的差异）。
+            out["staticRatio"] = round(
+                sum(1 for v in scores if v < 0.01) / float(n), 4)
+    except Exception as e:
+        out["note"] = "帧间差计算失败：%s" % str(e)[:80]
+
+    return out
+
+
 def write_report(outdir, video_meta, results, args, interval, range_info=None):
     """写报告。range_info 给定时说明只看了某一段——这点必须写在最前面，
 
@@ -1143,6 +1263,28 @@ def write_report(outdir, video_meta, results, args, interval, range_info=None):
                  % (interval, sum(len(m["frames"]) for m in sheets), args.frames_per_sheet,
                     2, int(math.ceil(args.frames_per_sheet / 2)), args.model))
     lines.append("- 说明：引号内为画面字幕 OCR，可能有错字；只描述画面，不做剧情推测。")
+    # 画面「活不活」的客观量（2026-12-02）。
+    # 拼图看的是「这个时刻有什么」，看不出「这段到底动没动」。
+    # 用户反馈过：四格静帧很好看，一量 331kbps、画面几乎不动。
+    # 视频文件在 outdir 下；本地文件路径在 args.url 里。两处都试。
+    _vid = os.path.join(outdir, "video.mp4")
+    if not os.path.exists(_vid):
+        _vid = args.url if is_local_file(getattr(args, "url", "")) else None
+    liv = probe_liveness(_vid, sample_seconds=120) if _vid else {}
+    if liv.get("bitrateKbps") is not None or liv.get("sceneP50") is not None:
+        bits = []
+        if liv.get("bitrateKbps") is not None:
+            bits.append("视频流 %s kbps" % liv["bitrateKbps"])
+        if liv.get("sceneP50") is not None:
+            bits.append("帧间差 P50 %s / P90 %s" % (liv["sceneP50"], liv["sceneP90"]))
+        if liv.get("staticRatio") is not None:
+            bits.append("%.1f%% 的帧几乎不动（<0.01）" % (liv["staticRatio"] * 100))
+        lines.append("- **画面活跃度**：" + "；".join(bits) + "。")
+        if liv.get("staticRatio") is not None and liv["staticRatio"] > 0.7:
+            lines.append("  - ⚠️ 超过 70%% 的帧几乎不动。拼图会显得很规整，"
+                         "但这片子本身可能接近静态（PPT 轮播、固定机位）。"
+                         "「四格排得好」不等于「画面信息丰富」。" % ())
+    lines.append("")
     lines.append("")
     if video_meta.get("description"):
         lines.append("## 简介")
