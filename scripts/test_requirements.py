@@ -222,12 +222,32 @@ print("=== 需求三：转写免责说明 ===")
 
 
 def t_caveat_const():
-    if not hasattr(P, "TRANSCRIPT_CAVEAT"):
-        return "没有 TRANSCRIPT_CAVEAT"
-    c = P.TRANSCRIPT_CAVEAT
-    for kw in ["自动识别", "同音字", "不要当作"]:
-        if kw not in c:
-            return "免责说明缺关键词「%s」" % kw
+    """免责说明要完整，且带真实后端名（2026-12-03 从常量改成函数）。
+
+    原来写死「SenseVoice」，用 Whisper 时也这么写。
+    现在 transcript_caveat() 按 _BACKEND_USED 选名字。
+    """
+    if not hasattr(P, "transcript_caveat"):
+        return "没有 transcript_caveat()"
+    old = P._BACKEND_USED
+    try:
+        out = {}
+        for backend in ("whisper", "sensevoice"):
+            P._BACKEND_USED = backend
+            out[backend] = P.transcript_caveat()
+        P._BACKEND_USED = old
+    finally:
+        P._BACKEND_USED = old
+    for backend, txt in out.items():
+        for kw in ["自动识别", "同音字", "不要当作"]:
+            if kw not in txt:
+                return "%s 的免责说明缺关键词「%s」" % (backend, kw)
+    if "Whisper" not in out["whisper"]:
+        return "whisper 后端没在免责说明里出现 Whisper"
+    if "SenseVoice" not in out["sensevoice"]:
+        return "sensevoice 后端没在免责说明里出现 SenseVoice"
+    if "Whisper" in out["sensevoice"] or "SenseVoice" in out["whisper"]:
+        return "后端名串了（whisper 里出现 SenseVoice 或反之）"
     return True
 
 
@@ -287,7 +307,7 @@ def t_caveat_in_md():
     return True
 
 
-check("TRANSCRIPT_CAVEAT 常量存在且完整", t_caveat_const)
+check("免责说明完整且带真实后端名", t_caveat_const)
 check("summary 里带 caveat", t_caveat_in_summary)
 check("工具回执里带 caveat", t_caveat_in_receipt)
 check("md 报告里带 caveat", t_caveat_in_md)
@@ -565,6 +585,113 @@ def t_analyze_awaits():
     return True
 
 
+# ══════════════════════════════════════════════════════
+print()
+print("=== 转写可读性（2026-12-03 使用者反馈）===")
+
+
+def t_punct_added():
+    """没有标点的转写要补上分隔符。
+
+    反馈原话：「转写文字都是一堆糊在一起的文字，没有任何标点符号」。
+    实测 Whisper 在中文短音频上常常一句标点都不给（95 字 0 标点）。
+    """
+    p = os.path.join(ROOT, "lib", "prosody.py")
+    src = io.open(p, encoding="utf-8").read()
+    if "def _ensure_punctuated(" not in src:
+        return "没有 _ensure_punctuated 实现"
+    if "def _join_segments_with_punct(" not in src:
+        return "没有 _join_segments_with_punct 实现"
+    # 调度器必须真的调用它
+    i = src.find("def transcribe(wav_path")
+    if i < 0:
+        return "找不到 transcribe"
+    seg = src[i:i + 900]
+    if "_ensure_punctuated" not in seg:
+        return "transcribe 没调用 _ensure_punctuated（加了函数但没用上）"
+    return True
+
+
+def t_punct_keeps_words():
+    """补标点不能改字 —— 真跑函数，不查字符串。
+
+    两个用例：
+      1. 分段和全文一致 -> 补标点，但去掉标点后字数必须一字不差
+      2. 分段和全文不一致 -> 必须原样返回（宁可不补，也不拼出别的句子）
+
+    变异测试会把一致性校验改成 if False，用用例 2 才能抓住。
+    """
+    if not hasattr(P, "_ensure_punctuated"):
+        return "没有 _ensure_punctuated"
+
+    # 用例 1：一致，应该补上标点且不改字
+    text = "你好世界今天天气不错我们出去走走吧"
+    segs = [
+        {"start": 0.0, "end": 1.0, "text": "你好世界"},
+        {"start": 2.0, "end": 3.0, "text": "今天天气不错"},
+        {"start": 3.0, "end": 4.0, "text": "我们出去走走吧"},
+    ]
+    out = P._ensure_punctuated(text, segs)
+    if not any(c in out for c in "。，"):
+        return "一致的分段没补上标点：%r" % out
+    strip = lambda s: "".join(ch for ch in s if ch not in "。，！？；：、,.!?;: " and not ch.isspace())
+    if strip(out) != strip(text):
+        return "补标点改了字：%r -> %r" % (text, out)
+
+    # 用例 2：不一致，必须原样返回
+    bad_text = "完全不相干的一句话"
+    bad_segs = [{"start": 0.0, "end": 1.0, "text": "另一段内容"}]
+    out2 = P._ensure_punctuated(bad_text, bad_segs)
+    if out2 != bad_text:
+        return "分段对不上时没有原样返回（会拼出别的句子）：%r -> %r" % (bad_text, out2)
+    return True
+
+
+def t_no_initial_prompt():
+    """不该靠 initial_prompt 让模型加标点（会改字）。"""
+    p = os.path.join(ROOT, "lib", "prosody.py")
+    src = io.open(p, encoding="utf-8").read()
+    i = src.find("model.transcribe(")
+    if i < 0:
+        return "找不到 model.transcribe 调用"
+    seg = src[i:i + 500]
+    if "initial_prompt" in seg:
+        return "用了 initial_prompt（实测评测会改字、会幻觉）"
+    return True
+
+
+def t_caveat_names_backend():
+    """免责声明要说真实后端名。
+
+    之前写死「SenseVoice」，用 Whisper 时也这么写，
+    会让人以为后端没切成功。
+    """
+    p = os.path.join(ROOT, "lib", "prosody.py")
+    src = io.open(p, encoding="utf-8").read()
+    if "def transcript_caveat(" not in src:
+        return "没有 transcript_caveat() 函数"
+    i = src.find("def transcript_caveat(")
+    j = src.find("\ndef ", i + 10)
+    body = src[i:j] if j > i else src[i:i + 900]
+    if "Whisper" not in body:
+        return "transcript_caveat 里没有 Whisper 分支"
+    if "_BACKEND_USED" not in body:
+        return "transcript_caveat 没读 _BACKEND_USED"
+    return True
+
+
+def t_caveat_reaches_result():
+    """免责声明必须真的进工具回执。
+
+    这是「算了但没读」的老坑：prosody.py 写了 transcriptCaveat，
+    但 index.js 构建 result 时不读，render 永远走兜底字符串。
+    """
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    if src.count("transcriptCaveat") < 3:
+        return "index.js 里 transcriptCaveat 少于 3 处（可能只渲染没读数据）"
+    return True
+
+
 def t_analyze_reports_frame_content():
     """画面逐格内容不能丢。
 
@@ -603,6 +730,11 @@ def t_transcript_no_truncate():
 
 check("每条亮点都有依据（不是只前三个）", t_all_highlights_have_reason)
 check("逐格内容内联打印（video.report）", t_analyze_reports_frame_content)
+check("没标点的转写会补分隔符", t_punct_added)
+check("补标点不改字（有字数校验）", t_punct_keeps_words)
+check("没用 initial_prompt 改字", t_no_initial_prompt)
+check("免责声明带真实后端名", t_caveat_names_backend)
+check("免责声明真的进回执", t_caveat_reaches_result)
 check("本地文件不依赖 yt-dlp", t_ytdlp_after_local)
 check("ffmpeg 目录进了子进程 PATH", t_ffmpeg_in_path)
 check("预下载接受任意 video.*", t_download_accepts_any_video)

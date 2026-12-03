@@ -321,10 +321,24 @@ def format_highlights(summary, max_n=4):
 # 而且我写东西的时候会直接引用转写」。
 # 实测 SenseVoice 的 result 不给置信度（ys_log_probs 长度 0，greedy_search 不解码概率），
 # 所以退而求其次：明确告诉读的人「这是自动识别的，可能错」。
-TRANSCRIPT_CAVEAT = (
-    "转写为自动识别（SenseVoice），同音字、人名、专有名词可能错。"
-    "不要当作可直接引用的原文——引用前请核对原始音频。"
-)
+# 实际用过的转写后端，由转写调度器写入。
+# 免责声明要说出真实后端名——之前写死「SenseVoice」，
+# 用 Whisper 时也这么写，会让人以为后端没切成功（2026-12-03 修）。
+_BACKEND_USED = None
+
+
+def transcript_caveat():
+    """转写的免责说明。带真实后端名。"""
+    used = _BACKEND_USED
+    if used == "whisper":
+        name = "Whisper"
+    elif used == "sensevoice":
+        name = "SenseVoice"
+    else:
+        name = ""
+    head = "转写为自动识别（%s），同音字、人名、专有名词可能错。" % name if name \
+        else "转写为自动识别，同音字、人名、专有名词可能错。"
+    return head + "不要当作可直接引用的原文——引用前请核对原始音频。"
 
 
 def rebuild_sentences(chunks, min_sec=0.8, max_sec=12.0, gap_sec=0.45):
@@ -584,6 +598,79 @@ def transcribe_whisper(wav_path, model_name="medium", language="zh", device=None
     return (text or raw), segments, status
 
 
+_TXT_PUNCT = "。，！？；：、,.!?;:"
+_CJK_RE = None
+
+
+def _is_cjk(text):
+    """文本里有没有中日韩汉字（决定用全角还是半角标点）。"""
+    global _CJK_RE
+    if _CJK_RE is None:
+        import re as _re
+        _CJK_RE = _re.compile(r"[\u4e00-\u9fff]")
+    return bool(_CJK_RE.search(text or ""))
+
+
+def _join_segments_with_punct(segments, long_gap=1.0):
+    """把分段拼成带标点的全文。只加分隔符，不改字。
+
+    2026-12-03 使用者反馈：转写「是一堆糊在一起的文字，没有任何标点」。
+    实测 Whisper 在中文短音频上常常一句标点都不给（95 字 0 标点）。
+
+    为什么按停顿插、而不是让模型加 prompt：见模块注释里的实测对比——
+    initial_prompt 能出标点但会改字（刘承浩 → 刘成浩、多出「哈哈哈哈」）。
+    """
+    parts = []
+    for i, s in enumerate(segments or []):
+        txt = (s.get("text") or "").strip()
+        if not txt:
+            continue
+        parts.append(txt)
+        if i + 1 >= len(segments):
+            break
+        if txt[-1] in _TXT_PUNCT:
+            continue                      # 模型自己给了标点，不重复加
+        try:
+            gap = float(segments[i + 1].get("start") or 0) - float(s.get("end") or 0)
+        except (TypeError, ValueError):
+            gap = 0.0
+        cjk = _is_cjk(txt)
+        if gap >= long_gap:
+            parts.append("。" if cjk else ". ")
+        else:
+            parts.append("，" if cjk else ", ")
+    out = "".join(parts).strip()
+    if out and out[-1] not in _TXT_PUNCT:
+        out += "。" if _is_cjk(out[:-1] or out) else "."
+    return out
+
+
+def _ensure_punctuated(text, segments, long_gap=1.0):
+    """全文几乎没有标点时，用分段 + 停顿补上。
+
+    不动已经有标点的文本（SenseVoice 的 use_itn=True 会正常出标点）。
+    判定用「平均每个标点覆盖多少字」：> 25 字才补，
+    避免只缺一两个标点也重拼一遍。
+    """
+    if not text:
+        return text
+    n = sum(1 for c in text if c in _TXT_PUNCT)
+    if n > 0 and len(text) / float(n) <= 25.0:
+        return text              # 标点够密，原样返回
+    if not segments:
+        return text              # 没分段可依，不瞎猜
+    joined = _join_segments_with_punct(segments, long_gap=long_gap)
+    if not joined:
+        return text
+    # 加标点不该改变字数（去掉标点后必须完全一致），不一致就放弃——
+    # 说明 text 和 segments 不是同一份内容，宁可保留原样。
+    strip_p = lambda x: "".join(ch for ch in x if ch not in _TXT_PUNCT and not ch.isspace())
+    if strip_p(joined) != strip_p(text):
+        print("[prosody] 分段和全文对不上，跳过自动标点", flush=True)
+        return text
+    return joined
+
+
 def transcribe(wav_path, model=None, tokens=None, language="zh"):
     """转写调度器。按 audio.transcribeBackend 选后端。
 
@@ -593,25 +680,38 @@ def transcribe(wav_path, model=None, tokens=None, language="zh"):
 
     返回值契约不变：(全文, 分段列表, 状态)，两个后端语义一致。
     """
+    text, segments, status = _transcribe_dispatch(wav_path, model, tokens, language)
+    # 2026-12-03：Whisper 常不给标点，全文一坨。这里用分段+停顿补，
+    # 只加分隔符不改字。已有标点的（SenseVoice）原样返回。
+    return _ensure_punctuated(text, segments), segments, status
+
+
+def _transcribe_dispatch(wav_path, model=None, tokens=None, language="zh"):
     backend = str(cfg_str("XIYOUNG_AUDIO_TRANSCRIBE_BACKEND", "auto") or "auto").lower()
+
+    global _BACKEND_USED
 
     if backend == "whisper":
         name = cfg_str("XIYOUNG_WHISPER_MODEL", "medium") or "medium"
+        _BACKEND_USED = "whisper"
         return transcribe_whisper(wav_path, model_name=name, language=language)
 
     if backend == "sensevoice":
         if not (model and tokens):
             print("[prosody] 指定了 sensevoice 后端，但没找到模型", flush=True)
             return None, [], "no_model"
+        _BACKEND_USED = "sensevoice"
         return transcribe_sensevoice(wav_path, model, tokens, language)
 
     # auto：SenseVoice 优先（快），没有再退 Whisper
     if model and tokens:
+        _BACKEND_USED = "sensevoice"
         return transcribe_sensevoice(wav_path, model, tokens, language)
     ok, why = whisper_available()
     if ok:
         print("[prosody] 没找到 SenseVoice 模型，改用 Whisper", flush=True)
         name = cfg_str("XIYOUNG_WHISPER_MODEL", "medium") or "medium"
+        _BACKEND_USED = "whisper"
         return transcribe_whisper(wav_path, model_name=name, language=language)
     print("[prosody] 没有可用的转写后端：%s" % (why or "原因未知"), flush=True)
     return None, [], "no_model"
@@ -2581,7 +2681,7 @@ def _detect_nonverbal(summary, transcript=None, transcript_status=None):
         漏判两个盲区（实测）：
           ① 连续发声：浊音 >0.9，停顿极少（如 7IOA 浊音 0.95）
           ② f0 贴下限 75Hz 但音域 10.6（不满足"窄"，被漏掉）
-        加这两条后覆盖 146/180（81.1%）。
+        加这两条后覆盖 145/180（80.6%）。
         剩 35 个（音域 3-15、浊音不高、f0 正常）确实难区分，不强行判。
 
     护栏（最重要，不能动）：
@@ -4464,7 +4564,7 @@ def main():
     # 之前放在前面，白噪声读到的还是旧的 False，contentClass 报成了 speech。
     # 转写的免责说明：只有真的出字时才带（没字的时候说「可能错」没意义）
     if transcript and has_meaningful_text(transcript):
-        summary["transcriptCaveat"] = TRANSCRIPT_CAVEAT
+        summary["transcriptCaveat"] = transcript_caveat()
 
     # 一句话概览（2026-11-28）。
     # 使用者反馈：「那 27 个数字我一个没看，只看 summary 里四五个。

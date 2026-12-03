@@ -4369,6 +4369,12 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
     nonSpeechReasons: summary ? (summary.nonSpeechReasons || []) : [],
     // 转写结果单独提出来：其他会话最常要的就是这段文字
     transcript: data ? (data.transcript || null) : null,
+    // 转写免责声明（2026-12-03 修）：prosody.py 已经按真实后端写好了
+    // （"自动识别（Whisper）" / "（SenseVoice）"），但这里一直没读进来，
+    // 渲染只能走写死的兜底，用 Whisper 时也报 SenseVoice。
+    transcriptCaveat: data
+      ? (data.transcriptCaveat || (data.summary && data.summary.transcriptCaveat) || null)
+      : null,
     segments: data && Array.isArray(data.segments) ? data.segments : [],
     // 统一裁决：解决 musicLike / suspectedNonSpeech 指方向相反时谁算数的问题
     contentClass: (data && (data.contentClass || (data.summary && data.summary.contentClass))) || null,
@@ -4596,7 +4602,7 @@ const prosodyAnalyzeTool = {
       // 2026-11-28：转写是自动识别的，同音字会错。
       // 使用者反馈「我写东西的时候会直接引用转写」，所以每次都要提醒。
       lines.push('  ⚠️ ' + (value.transcriptCaveat
-        || '转写为自动识别（SenseVoice），同音字、人名、专有名词可能错。'
+        || '转写为自动识别，同音字、人名、专有名词可能错。'
            + '不要当作可直接引用的原文——引用前请核对原始音频。'))
     }
 
