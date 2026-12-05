@@ -9,7 +9,7 @@
  * 用法：node scripts/test-host.mjs
  */
 
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync, existsSync } from 'node:fs'
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync, existsSync, statSync, globSync } from 'node:fs'
 import { tmpdir, homedir as osHomedir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
@@ -510,6 +510,125 @@ console.log('\n=== /analyze：必须返回字符串 analyzeId（2026-12-02 405 �
   }
 }
 
+
+// ---------------------------------------------------------------------
+// anchors-use / anchors：used_flag 回填（2026-12-05，《坚耳方案》4.1 E2）
+//
+// 为什么这两条要测：
+//   锚点表能给出「第 456 秒那句话」，但「这次生成到底用了哪一条」
+//   只有生成那一侧知道。不回填，锚点表就只是另一个日志——
+//   承诺的「我说过是哪句」就对不上原件。
+// ---------------------------------------------------------------------
+console.log('\n=== anchors-use / anchors：used_flag 回填 ===')
+
+{
+  // ---- A 层：参数校验与 404（不依赖真实分析） ----
+
+  const noArg = await call('GET', '/xiyoungtools/anchors')
+  check('两个都不给时 404', () => (noArg.status === 404 ? true : 'status=' + noArg.status))
+  check('404 说明要 prosodyId 或 source', () => (
+    String((noArg.json || {}).error || '').includes('prosodyId')
+      ? true
+      : 'error=' + JSON.stringify((noArg.json || {}).error).slice(0, 90)))
+
+  const badId = await call('GET', '/xiyoungtools/anchors', { query: { id: 'not-exist-xyz' } })
+  check('未知 prosodyId 返回 404', () => (badId.status === 404 ? true : 'status=' + badId.status))
+  check('404 说明了缺的是哪个 prosodyId', () => (
+    String((badId.json || {}).error || '').includes('not-exist-xyz')
+      ? true
+      : 'error 里没带 id：' + String((badId.json || {}).error || '').slice(0, 80)))
+
+  const badSrc = await call('GET', '/xiyoungtools/anchors', { query: { source: '/no/such.wav' } })
+  check('未知 source 返回 404', () => (badSrc.status === 404 ? true : 'status=' + badSrc.status))
+
+  const postBad = await call('POST', '/xiyoungtools/anchors-use', { body: { unit_ids: ['u1'] } })
+  check('POST 不给 prosodyId/source 时 404', () => (
+    postBad.status === 404 ? true : 'status=' + postBad.status))
+
+  // ---- B 层：回填链路（fixture + prosodyPath，不依赖真实分析） ----
+  //
+  // 为什么用 fixture 而不是跑 /analyze：
+  //   测试沙箱里缺 Python 依赖/模型，真实分析会失败、整段被跳过，
+  //   于是「把 used 映射写死」的变异抓不住——回填等于没有测试。
+  //   fixture 能直接造出 3 单元的锚点表，几秒跑完，且测的是真逻辑。
+  //
+  // 顺带收益：prosodyPath 让「任务从列表淘汰后仍能查锚点」成立——
+  //   进程重启 Map 清空，结果文件还在盘上，这时按 id 找不到、按路径还能查。
+  const fixtureDir = path.join(SANDBOX, 'fixture-prosody')
+  mkdirSync(fixtureDir, { recursive: true })
+  const fixturePath = path.join(fixtureDir, 'prosody.json')
+  writeFileSync(fixturePath, JSON.stringify({
+    source: 'fixture.wav',
+    anchors: [
+      { unit_id: 'u1', audio_ref: 'fixture.wav', t_start: 0.0, t_end: 1.5,
+        text_span: '第一句', merge_of: null, used_flag: null },
+      { unit_id: 'u2', audio_ref: 'fixture.wav', t_start: 1.5, t_end: 3.0,
+        text_span: '第二句', merge_of: null, used_flag: null },
+      { unit_id: 'u3', audio_ref: 'fixture.wav', t_start: 3.0, t_end: 4.5,
+        text_span: '第三句', merge_of: null, used_flag: null },
+    ],
+  }, null, 2), 'utf8')
+
+  const byPath = await call('GET', '/xiyoungtools/anchors', {
+    query: { prosodyPath: fixturePath },
+  })
+  check('按 prosodyPath 能读到锚点表', () => (
+    byPath.status === 200 ? true : 'status=' + byPath.status + ' ' + String((byPath.json || {}).error || '').slice(0, 90)))
+  check('fixture 读到 3 个单元', () => {
+    const n = ((byPath.json || {}).anchors || []).length
+    return n === 3 ? true : '读到 ' + n + ' 个'
+  })
+  check('初始 used_flag 全是 null', () => {
+    const list = (byPath.json || {}).anchors || []
+    return list.every((a) => a.used_flag === null) ? true : '有非 null 值'
+  })
+
+  // 标记 u1、u3
+  const mark2 = await call('POST', '/xiyoungtools/anchors-use', {
+    body: { prosodyPath: fixturePath, prosodyId: 'fixture-anchors-01', unit_ids: ['u1', 'u3'] },
+  })
+  check('POST 用 prosodyPath 回填成功', () => (
+    mark2.status === 200 && (mark2.json || {}).ok === true
+      ? true : 'status=' + mark2.status + ' ' + JSON.stringify(mark2.json || {}).slice(0, 90)))
+
+  // 读写必须用同一个 id：used 记录是按 prosodyId 存盘的，
+  // 只给路径时 GET 会用路径哈希另算一个 id，读到的就不是刚写的那份。
+  const after2 = await call('GET', '/xiyoungtools/anchors', {
+    query: { prosodyPath: fixturePath, id: 'fixture-anchors-01' },
+  })
+  const l2 = (after2.json || {}).anchors || []
+  const u1 = l2.find((a) => a.unit_id === 'u1')
+  const u2 = l2.find((a) => a.unit_id === 'u2')
+  const u3 = l2.find((a) => a.unit_id === 'u3')
+
+  // 关键断言：标记过的必须是 true。
+  // 变异「used.never_used = true」写死映射时，这条会读到 null → 红。
+  check('标记后 u1.used_flag 为 true', () => (
+    u1 && u1.used_flag === true ? true : 'used_flag=' + JSON.stringify(u1 && u1.used_flag)))
+  check('标记后 u3.used_flag 为 true', () => (
+    u3 && u3.used_flag === true ? true : 'used_flag=' + JSON.stringify(u3 && u3.used_flag)))
+  // 没标记的仍是 null——「未判定」不是「没用上」
+  check('未标记的 u2 仍是 null（不是 false）', () => (
+    u2 && u2.used_flag === null ? true : 'used_flag=' + JSON.stringify(u2 && u2.used_flag)))
+  check('marked 计数为 2', () => {
+    const m = (after2.json || {}).marked
+    return m === 2 ? true : 'marked=' + JSON.stringify(m)
+  })
+
+  // 不存在的 unit_id 要报错
+  const badUnit = await call('POST', '/xiyoungtools/anchors-use', {
+    body: { prosodyPath: fixturePath, prosodyId: 'fixture-anchors-01', unit_ids: ['u_not_exist'] },
+  })
+  check('回填不存在的 unit_id 返回 400', () => (
+    badUnit.status === 400 ? true : 'status=' + badUnit.status))
+
+  // 按不存在的路径查
+  const badPath = await call('GET', '/xiyoungtools/anchors', {
+    query: { prosodyPath: path.join(SANDBOX, 'no-such.json') },
+  })
+  check('prosodyPath 不存在返回 404', () => (
+    badPath.status === 404 ? true : 'status=' + badPath.status))
+}
 
 // 收拾临时目录
 try { rmSync(SANDBOX, { recursive: true, force: true }) } catch { /* 忽略 */ }

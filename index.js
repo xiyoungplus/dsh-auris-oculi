@@ -12,7 +12,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, createHash } from 'node:crypto'
 import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -4190,10 +4190,252 @@ function loadAnalyzes() {
 }
 
 function readProsodyCurves(job) {
+  // job 可能带显式 prosodyPath（resolveAnchorTarget 给的，或测试 fixture）
+  if (job && job.prosodyPath) {
+    try {
+      return JSON.parse(readFileSync(job.prosodyPath, 'utf8'))
+    } catch {
+      return null
+    }
+  }
   try {
     return JSON.parse(readFileSync(path.join(job.outDir, 'prosody.json'), 'utf8'))
   } catch {
+    /* 直接路径没有，再试音视频分析的子目录（见下面 readAnalyzeProsody） */
+  }
+  return readAnalyzeProsody(job)
+}
+
+/**
+ * 音视频分析（/analyze）的 prosody.json 在 <outDir>/audio/ 下。
+ *
+ * 2026-12-05 修：/anchors 只查 prosodies Map，而音视频分析的任务在
+ * analyzeJobs 里——用户跑 B 站视频时锚点表已经写进 audio/prosody.json，
+ * 但 /anchors 找不到任务，等于锚点表拿不出来。
+ * 这里让读 prosody.json 的两条路径都试一遍。
+ */
+function readAnalyzeProsody(job) {
+  if (!job || !job.outDir) return null
+  try {
+    return JSON.parse(readFileSync(path.join(job.outDir, 'audio', 'prosody.json'), 'utf8'))
+  } catch {
     return null
+  }
+}
+
+// ---------------------------------------------------------------------------
+// used_flag 回填（2026-12-05，《坚耳方案》3.2 / 4.1 E2 / 4.2 T2）
+//
+// 锚点表已经在 prosody.py 里落地（commit 850ea8b），但 used_flag 固定 null：
+// 没有回填机制，耳朵就不知道「这次生成到底取用了哪几个单元」，
+// 于是 T2（锚点错配 / 假听见）永远检测不出来——4.2 要求它「主动报得出」，
+// 报不出的原因不是判据不够，而是那份「用了没用」的账根本没人记。
+//
+// 三条设计约束，都是为了「回填」这两个字不作假：
+//
+//   1. 回填只发生在生成之后。插件绝不预填（「不要在生成前预填」）——
+//      生成前写下的 used_flag 只能是从生成文本里猜的，那是编数据。
+//   2. 这份账与锚点表本身分开存。anchors/ 只放「哪几个用上了」，
+//      prosody.json 里 build_anchor_table 的字段定义一个字不动（3.2 是规范）。
+//   3. 没标记 = null，不是 false。「未判定」和「明确没用上」是两件事：
+//      false 会让 T2 把一个从没被核过的单元判成「错配」，那是假故障。
+// ---------------------------------------------------------------------------
+
+const ANCHOR_ROOT = process.env.XIYOUNG_ANCHOR_ROOT || path.join(TOOLBOX_HOME, 'anchors')
+
+/**
+ * source 可能带引号（agent 常把路径连着引号贴进来），先统一剥掉再比。
+ * 只用于「按来源找最近一次分析」，不改变原值的任何语义。
+ */
+function normalizeAnchorSource(raw) {
+  const text = String(raw || '').trim().replace(/^"(.*)"$/, '$1').trim()
+  if (!text) return ''
+  try {
+    return path.resolve(text).replace(/\\/g, '/').toLowerCase()
+  } catch {
+    return text.replace(/\\/g, '/').toLowerCase()
+  }
+}
+
+/**
+ * 按来源找「最近一次」韵律分析。
+ *
+ * 为什么按目录 mtime 而不是 createdAt：loadProsodies 会补建内存条目，
+ * 但重启后 createdAt 来自 job.json 的可选字段；目录 mtime 每个任务都有。
+ * 两个都看，mtime 优先——「最近」的含义是用户最后一次碰它的时间。
+ */
+function findLatestProsodyBySource(source) {
+  const want = normalizeAnchorSource(source)
+  if (!want) return null
+  const cands = []
+  // 2026-12-05：两张任务表都扫——纯音频任务在 prosodies，
+  // 音视频任务在 analyzeJobs（锚点在 <outDir>/audio/ 下）。
+  const pools = []
+  for (const job of prosodies.values()) pools.push(job)
+  if (typeof analyzeJobs !== 'undefined' && analyzeJobs) {
+    for (const job of analyzeJobs.values()) pools.push(job)
+  }
+  for (const job of pools) {
+    if (!job || !job.source) continue
+    // 音视频任务的 source 是下载后的本地文件，但 job.biliSource 记着原始链接；
+    // 两个都比一遍，用户贴原始链接也能找到。
+    const candidates = [job.source, job.biliSource].filter(Boolean).map(normalizeAnchorSource)
+    if (!candidates.includes(want)) continue
+    let mtime = job.createdAt || 0
+    try {
+      mtime = statSync(job.outDir).mtimeMs
+    } catch {
+      /* 目录没了就按 createdAt 排 */
+    }
+    cands.push({ job, mtime })
+  }
+  if (!cands.length) return null
+  cands.sort((a, b) => b.mtime - a.mtime)
+  return cands[0].job
+}
+
+function anchorUsedFile(prosodyId, root = ANCHOR_ROOT) {
+  // prosodyId 来自请求体 / query，直接拼进路径会有 `../` 出去的余地。
+  // 这里强制只认 id 形状（时间戳-8位十六进制），不合法的一律当「没有」。
+  if (!/^[0-9A-Za-z][0-9A-Za-z_-]{0,63}$/.test(String(prosodyId || ''))) return null
+  return path.join(root, String(prosodyId) + '.json')
+}
+
+/**
+ * 读某次分析的 used 映射。文件不存在 = 从没回填过，返回空映射而不是报错——
+ * 「还没标」是正常状态，不是故障。
+ *
+ * 2026-12-05：加 root 参数。原本固定读 ANCHOR_ROOT，测试没法注入临时目录
+ * （测试要的是「这条逻辑对不对」，不是「会不会污染真实数据」）。
+ */
+function readAnchorUsed(prosodyId, root = ANCHOR_ROOT) {
+  const file = anchorUsedFile(prosodyId, root)
+  if (!file) return {}
+  try {
+    const data = JSON.parse(readFileSync(file, 'utf8'))
+    const used = data && typeof data.used === 'object' && data.used ? data.used : {}
+    const out = {}
+    for (const [key, value] of Object.entries(used)) {
+      // 只认真正的 true。写成字符串 "true"、1、别的值都不算标过——
+      // 宁可当作没标，也不能把可疑的值转成「用上了」。
+      if (value === true) out[key] = true
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+function writeAnchorUsed(prosodyId, used, root = ANCHOR_ROOT) {
+  const file = anchorUsedFile(prosodyId, root)
+  if (!file) throw new BadRequestError('prosodyId 形状不对：' + String(prosodyId))
+  mkdirSync(root, { recursive: true })
+  const payload = {
+    prosodyId: String(prosodyId),
+    updatedAt: Date.now(),
+    used,
+  }
+  writeFileSync(file, JSON.stringify(payload, null, 2), 'utf8')
+  return payload
+}
+
+/**
+ * 解析一次请求要作用的分析：给了 prosodyId 就用它，否则按 source 找最近的。
+ * 两条都缺 / 都对不上时把「缺什么」说清楚——404 光有一句话没法排查。
+ */
+function resolveAnchorTarget({ prosodyId, source, prosodyPath }) {
+  // 先算 id：path 分支和 id 分支都要用
+  const id = String(prosodyId || '').trim()
+
+  // 2026-12-05：支持直接给 prosody.json 路径。
+  // 两个用处：
+  //   1. 分析任务已从任务列表淘汰（重启后 Map 清空），但结果文件还在盘上——
+  //      这时按 id 找不到，按路径还能查到。锚点不该因为进程重启就失效。
+  //   2. 测试可以直接指向一份 fixture，不必真的跑一遍 prosody.py。
+  // 路径必须落到盘上真实存在，否则报错说清是哪个路径。
+  const p = String(prosodyPath || '').trim()
+  if (p) {
+    const abs = path.resolve(p)
+    if (!existsSync(abs)) {
+      return { error: 'prosodyPath 不存在：' + abs }
+    }
+    // 用一个最小 job 形状去复用后面的读取逻辑。
+    // id 用请求里给的 prosodyId（回填要写 <id>.json，没 id 就没地方存）；
+    // 没给 id 时用路径哈希兜一个稳定 id——同一个文件始终对应同一份 used 记录，
+    // 不能因为没 id 就让回填失败（按路径查锚点本来就是为「任务已淘汰」准备的）。
+    const fallbackId = id || ('path-' + createHash('sha1').update(abs).digest('hex').slice(0, 16))
+    return {
+      job: { id: fallbackId, outDir: path.dirname(abs), source: null, prosodyPath: abs },
+    }
+  }
+
+  if (id) {
+    // 2026-12-05：两张任务表都查。
+    //   prosodies   —— prosody_analyze 纯音频任务
+    //   analyzeJobs —— toolbox_analyze 音视频任务（锚点在 <outDir>/audio/ 下）
+    // 只查 prosodies 的话，用户跑 B 站视频后锚点表拿不出来。
+    const job = prosodies.get(id) || (typeof analyzeJobs !== 'undefined' && analyzeJobs
+      ? analyzeJobs.get(id) : null)
+    if (!job) {
+      return { error: '找不到韵律分析 ' + id + '（prosodyId 不存在或已从任务列表淘汰）' }
+    }
+    return { job }
+  }
+  const src = String(source || '').trim()
+  if (!src) {
+    return { error: '需要 prosodyId 或 source 其中之一：prosodyId 直接用分析编号，source 按音频来源找最近一次分析' }
+  }
+  const job = findLatestProsodyBySource(src)
+  if (!job) {
+    return { error: '没有找到来源为 ' + src + ' 的韵律分析（source 必须和分析时传的完全一致）' }
+  }
+  return { job }
+}
+
+/**
+ * 读出锚点表 + 用 used 映射覆盖 used_flag。
+ *
+ * 覆盖规则（为什么这样写）：
+ *   - 只有映射里明确是 true 的单元才写 true；
+ *   - used 映射里没有它的，保持锚点表原值（build_anchor_table 写的是 null）；
+ *   - **不把其余单元改成 false**——「未判定」不是「明确没用上」。
+ *     如果这里顺手写 false，T2 会把所有没核过的单元当成错配，报假故障。
+ */
+function readAnchorsWithUsed(job) {
+  const data = readProsodyCurves(job)
+  if (!data) return { error: '找不到 ' + path.join(job.outDir, 'prosody.json') + '（这次分析没有产出锚点用的 prosody.json）' }
+  const anchors = Array.isArray(data.anchors) ? data.anchors
+    : ((data.summary && Array.isArray(data.summary.anchors)) ? data.summary.anchors : null)
+  if (!anchors) {
+    return {
+      error: '这次分析的 prosody.json 里没有 anchors 字段（' + path.join(job.outDir, 'prosody.json')
+        + '）——多半是锚点表落地之前跑的旧任务，重新跑一次就有',
+    }
+  }
+  // path 模式下 job.id 是 null——这时不能回填（没有任务身份），
+  // 但也别崩：readAnchorUsed 对 null 返回空映射，表照常读出（全是 null）。
+  const used = readAnchorUsed(job.id)
+  const merged = anchors.map((anchor) => {
+    const id = anchor && anchor.unit_id
+    if (id && used[id] === true) return Object.assign({}, anchor, { used_flag: true })
+    // 没标过的保持原值（null），不默认 false
+    return Object.assign({}, anchor)
+  })
+  const marked = merged.filter((a) => a.used_flag === true).length
+  return {
+    job,
+    anchors: merged,
+    total: merged.length,
+    marked,
+    unjudged: merged.length - marked,
+    updatedAt: (() => {
+      const file = anchorUsedFile(job.id)
+      try {
+        return JSON.parse(readFileSync(file, 'utf8')).updatedAt || null
+      } catch {
+        return null
+      }
+    })(),
   }
 }
 
@@ -4435,9 +4677,29 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
     //
     // merge_of 固定 null——它要等编码器层做了并帧才有真值。
     // 留空比填假数据好：锚点表里出现假值，整张表就不能当依据用了。
+    //
+    // used_flag（2026-12-05）：这里**原样透传，不做任何覆盖**。
+    // 回填由 POST /anchors-use 在生成后写入，GET /anchors 读取时覆盖。
+    // 如果在回执里顺手用 used 映射改写，就等于「读一次分析回执 = 判定一次用没用上」——
+    // 分析回执不是回填的时机，生成才是。
     anchors: (data && Array.isArray(data.anchors))
       ? data.anchors
       : ((summary && Array.isArray(summary.anchors)) ? summary.anchors : []),
+    // 已回填的单元（只含明确标成 true 的）。给它是为了让调用方知道「核对到哪一步」，
+    // 同时 anchors 里的 used_flag 保持原值——两处不冲突，也不互相顶替。
+    anchorsUsed: (() => {
+      const list = (data && Array.isArray(data.anchors))
+        ? data.anchors
+        : ((summary && Array.isArray(summary.anchors)) ? summary.anchors : [])
+      if (!list.length) return []
+      const used = readAnchorUsed(job.id)
+      return Object.keys(used).filter(Boolean)
+    })(),
+    anchorsHint: ((data && Array.isArray(data.anchors) && data.anchors.length)
+      || (summary && Array.isArray(summary.anchors) && summary.anchors.length))
+      ? '生成后可用 POST /xiyoungtools/anchors-use { prosodyId, unit_ids } 回填 used_flag；'
+        + 'GET /xiyoungtools/anchors?id=<prosodyId> 读回带 used_flag 的锚点表（未回填仍是 null）'
+      : null,
     // 统一裁决：解决 musicLike / suspectedNonSpeech 指方向相反时谁算数的问题
     contentClass: (data && (data.contentClass || (data.summary && data.summary.contentClass))) || null,
     // 转写状态：区分"模型跑了没出字"和"环境坏了"
@@ -4567,6 +4829,10 @@ const prosodyAnalyzeTool = {
         speakerLabelNote: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         // 锚点表（2026-12-05）：每个声音单元的 unit_id / 秒区间 / 原句
         anchors: { type: 'array' },
+        // 已回填 used_flag=true 的单元编号（2026-12-05）。未回填的不在这里出现，
+        // anchors 里的 used_flag 保持原值（null = 未判定，不是没用上）。
+        anchorsUsed: { type: 'array' },
+        anchorsHint: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         contentClass: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         transcriptStatus: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         musicLike: { oneOf: [{ type: 'object' }, { type: 'null' }] },
@@ -4700,6 +4966,26 @@ const prosodyAnalyzeTool = {
       } else if (value.speakerLabelNote) {
         lines.push('')
         lines.push('【说话人标注】未标注：' + value.speakerLabelNote)
+      }
+
+      // 锚点表（2026-12-05，《坚耳方案》3.2）。
+      // 每个单元能回指到原音频的第几秒、原句是什么——这是「我说过是哪句」的依据。
+      // 回执里只印前几个：完整表在 anchors 字段和 anchors.json 里，
+      // 全印会把上下文吃光（10 分钟音频有 400+ 单元）。
+      const anchorList = Array.isArray(value.anchors) ? value.anchors : []
+      if (anchorList.length) {
+        lines.push('')
+        lines.push('【锚点】共 ' + anchorList.length + ' 个单元（可回指到原音频秒数）')
+        for (const a of anchorList.slice(0, 8)) {
+          const mark = a.used_flag === true ? '✓' : (a.used_flag === false ? '✗' : ' ')
+          lines.push('  ' + mark + ' ' + a.unit_id + '  ' + a.t_start.toFixed(1) + 's  '
+            + String(a.text_span || '').slice(0, 40))
+        }
+        if (anchorList.length > 8) {
+          lines.push('  …还有 ' + (anchorList.length - 8) + ' 个，见 anchors 字段')
+        }
+        lines.push('  注：unit_id + 秒数可用于回指原音频；used_flag=null 表示还没判定用没用上，')
+        lines.push('      不是「没用上」。回填用 POST /xiyoungtools/anchors-use。')
       }
 
       // 内容类型：一个明确结论，替代两个字段自己猜
@@ -7282,6 +7568,112 @@ const DOWNLOADABLE_MODELS = {
     if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' })
     try {
       sendJson(res, 200, { ok: true, stats: cacheStats() })
+    } catch (error) {
+      const status = error instanceof BadRequestError ? 400 : 500
+      sendJson(res, status, { error: String(error && error.message ? error.message : error) })
+    }
+  })
+
+  // -------------------------------------------------------------------------
+  // used_flag 回填路由（2026-12-05，《坚耳方案》4.1 E2）
+  //
+  // 两条路由分工：
+  //   POST /anchors-use  生成之后，把「这次用上了哪几个单元」记下来
+  //   GET  /anchors      读回锚点表，把 used_flag 按记录覆盖上去
+  //
+  // 为什么回填要走 POST 而不是让 prosody.py 在跑的时候自己猜：
+  //   「用没用上」只有生成这一侧知道；python 侧在生成开始前就结束了，
+  //   让它填只能是猜（见 3.2「不把锚点变成事后解释」）。
+  // -------------------------------------------------------------------------
+
+  register('/xiyoungtools/anchors-use', async (req, res) => {
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' })
+    if (!originOK(req)) return sendJson(res, 403, { error: 'origin not allowed' })
+    if (!contentTypeOK(req)) return sendJson(res, 415, { error: 'content-type must be application/json' })
+    try {
+      const body = await readBody(req)
+      const target = resolveAnchorTarget({
+        prosodyId: body.prosodyId || body.id,
+        source: body.source,
+        prosodyPath: body.prosodyPath,
+      })
+      if (target.error) return sendJson(res, 404, { error: target.error })
+      const job = target.job
+
+      const raw = body.unit_ids
+      if (!Array.isArray(raw)) {
+        return sendJson(res, 400, { error: 'unit_ids 必须是数组，例如 ["u1","u3"]' })
+      }
+      // 去重 + 去重空格。传 [] 是合法请求（表示「这次一个也没用上」，
+      // 但仍然是明示判定），不该被当成错误。
+      const wanted = []
+      for (const item of raw) {
+        const id = String(item === null || item === undefined ? '' : item).trim()
+        if (!id) return sendJson(res, 400, { error: 'unit_ids 里有空值' })
+        if (!wanted.includes(id)) wanted.push(id)
+      }
+
+      const table = readAnchorsWithUsed(job)
+      if (table.error) return sendJson(res, 404, { error: table.error })
+      const known = new Set(table.anchors.map((a) => String(a && a.unit_id)))
+      // 不存在的 unit_id 必须报出来，而且**一条都不写**。
+      // 部分写入会让「哪些标上了、哪些没标」变成一件说不清的事，
+      // 回填本来就是用来核对的账，账不能写一半。
+      const unknown = wanted.filter((id) => !known.has(id))
+      if (unknown.length) {
+        return sendJson(res, 400, {
+          error: '这些 unit_id 不在本次分析的锚点表里：' + unknown.join(', ')
+            + '（本次共 ' + known.size + ' 个单元）',
+          unknown,
+          total: known.size,
+        })
+      }
+
+      // 累加而不是覆盖：分两次回填（先 u1，后 u3）应当都算数。
+      // 覆盖式写入会让后一次把前一次抹掉，账就少了一半。
+      const used = readAnchorUsed(job.id)
+      for (const id of wanted) used[id] = true
+      writeAnchorUsed(job.id, used)
+
+      sendJson(res, 200, {
+        ok: true,
+        prosodyId: job.id,
+        // marked = 这次请求里被标上的单元数（已存在的也算，因为结果就是它们被标上了）
+        marked: wanted.length,
+        total: known.size,
+        unit_ids: wanted,
+        usedTotal: Object.keys(used).length,
+      })
+    } catch (error) {
+      const status = error instanceof BadRequestError ? 400 : 500
+      sendJson(res, status, { error: String(error && error.message ? error.message : error) })
+    }
+  })
+
+  register('/xiyoungtools/anchors', async (req, res) => {
+    if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' })
+    try {
+      const url = new URL(req.url || '/', 'http://localhost')
+      const target = resolveAnchorTarget({
+        prosodyId: url.searchParams.get('id') || url.searchParams.get('prosodyId') || '',
+        source: url.searchParams.get('source') || '',
+        prosodyPath: url.searchParams.get('prosodyPath') || '',
+      })
+      if (target.error) return sendJson(res, 404, { error: target.error })
+      const table = readAnchorsWithUsed(target.job)
+      if (table.error) return sendJson(res, 404, { error: table.error })
+      sendJson(res, 200, {
+        ok: true,
+        prosodyId: table.job.id,
+        source: table.job.source || null,
+        updatedAt: table.updatedAt,
+        total: table.total,
+        marked: table.marked,
+        // 未判定的数量单独给出：调用方据此知道「这张表核了多少」，
+        // 而不是把 null 一律读懂成「没用上」。
+        unjudged: table.unjudged,
+        anchors: table.anchors,
+      })
     } catch (error) {
       const status = error instanceof BadRequestError ? 400 : 500
       sendJson(res, status, { error: String(error && error.message ? error.message : error) })
