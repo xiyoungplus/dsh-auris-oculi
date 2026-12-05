@@ -2361,6 +2361,30 @@ function readAnalyzeVideoReport(job) {
  * 这里把 manifest 转成 [{ file, range, frames:[{time, frame}] }]，
  * 前端和 agent 都能按 file 拼 /xiyoungtools/sheet 的 URL。
  */
+/**
+ * 读画面活跃度（liveness.json，2026-12-05 起由 video_watch.py 落盘）。
+ * 锐评第 3 条：bitrateKbps/staticRatio/sceneP50 之前只写成报告文本，
+ * agent 拿不到结构化数字。现在单独落盘，这里读出来进回执。
+ */
+function readAnalyzeLiveness(job) {
+  try {
+    const liv = JSON.parse(readFileSync(
+      path.join(job.outDir, 'video', 'liveness.json'), 'utf8'))
+    const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+    const out = {
+      bitrateKbps: num(liv.bitrateKbps),
+      staticRatio: num(liv.staticRatio),
+      sceneP50: num(liv.sceneP50),
+      sceneP90: num(liv.sceneP90),
+      sceneMax: num(liv.sceneMax),
+    }
+    // 全是 null 等于没量到，返回 null
+    return Object.values(out).some((v) => v !== null) ? out : null
+  } catch {
+    return null
+  }
+}
+
 function readAnalyzeSheets(job) {
   try {
     const manifest = JSON.parse(readFileSync(
@@ -2487,6 +2511,9 @@ function analyzeToolResult(job) {
     // 画面覆盖度（2026-12-02）。用户看到「48 帧」不会自己换算成「只看了 20%」，
     // 必须直接说出来。GDELT 实测建议 1fps 或 0.5fps，我们默认每 5 秒一帧。
     videoCoverage: buildVideoCoverage(videoReport, summary ? summary.duration : null),
+    // 画面活跃度（2026-12-05，锐评第 3 条）。之前只在报告文本里，
+    // agent 拿不到结构化数字。现在从 liveness.json 读。
+    videoLiveness: readAnalyzeLiveness(job),
     outDir: job.outDir,
     log: job.log.slice(-20),
     error: job.error || null,
@@ -2719,6 +2746,7 @@ const analyzeTool = {
       // 音视频互相印证：有没有画面佐证、几格有字幕
       crossCheck: { oneOf: [{ type: 'object' }, { type: 'null' }] },
       videoCoverage: { oneOf: [{ type: 'object' }, { type: 'null' }] },
+      videoLiveness: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         // 拼图清单（2026-12-02 恢复）：file 列表 + 每张的逐格文字。
         sheets: { type: 'array' },
         sheetTexts: { type: 'array' },
@@ -2793,6 +2821,26 @@ const analyzeTool = {
         lines.push('')
         lines.push('拼图 ' + value.sheets.length + ' 张已生成（' + value.outDir
           + '\\video\\sheets），逐格文字在 sheetTexts 里。')
+      }
+      // 画面活跃度（2026-12-05，锐评第 3 条）：结构化数字进回执。
+      // 拼图只回答「这一刻有什么」，答不了「这段动没动」。
+      const liv = value.videoLiveness
+      if (liv && (liv.bitrateKbps != null || liv.sceneP50 != null)) {
+        lines.push('')
+        lines.push('【画面活跃度】')
+        if (liv.bitrateKbps != null) {
+          lines.push('  视频流码率：' + liv.bitrateKbps + ' kbps')
+        }
+        if (liv.sceneP50 != null) {
+          lines.push('  帧间差：P50 ' + liv.sceneP50 + ' / P90 ' + (liv.sceneP90 ?? '?')
+            + ' / 最大 ' + (liv.sceneMax ?? '?'))
+        }
+        if (liv.staticRatio != null) {
+          lines.push('  几乎不动的帧占比：' + (liv.staticRatio * 100).toFixed(1) + '%'
+            + (liv.staticRatio > 0.7
+              ? '（⚠ 超过 70%——拼图可能很规整，但这片子本身接近静态）'
+              : ''))
+        }
       }
       lines.push('')
       lines.push('输出：' + value.outDir)

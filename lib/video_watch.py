@@ -1232,7 +1232,7 @@ def probe_liveness(video, ffprobe=None, ffmpeg_bin=None, sample_seconds=None):
     return out
 
 
-def write_report(outdir, video_meta, results, args, interval, range_info=None):
+def write_report(outdir, video_meta, results, args, interval, range_info=None, liveness=None):
     """写报告。range_info 给定时说明只看了某一段——这点必须写在最前面，
 
     否则读者会以为整条视频都看过了。
@@ -1266,11 +1266,9 @@ def write_report(outdir, video_meta, results, args, interval, range_info=None):
     # 画面「活不活」的客观量（2026-12-02）。
     # 拼图看的是「这个时刻有什么」，看不出「这段到底动没动」。
     # 用户反馈过：四格静帧很好看，一量 331kbps、画面几乎不动。
-    # 视频文件在 outdir 下；本地文件路径在 args.url 里。两处都试。
-    _vid = os.path.join(outdir, "video.mp4")
-    if not os.path.exists(_vid):
-        _vid = args.url if is_local_file(getattr(args, "url", "")) else None
-    liv = probe_liveness(_vid, sample_seconds=120) if _vid else {}
+    # 2026-12-05：liveness 改由 main() 统一计算并写 liveness.json，
+    # 这里只消费，不再现算——否则报告和 JSON 可能算两次、数值漂移。
+    liv = liveness or {}
     if liv.get("bitrateKbps") is not None or liv.get("sceneP50") is not None:
         bits = []
         if liv.get("bitrateKbps") is not None:
@@ -1782,12 +1780,27 @@ def main():
     out_json = os.path.join(outdir, "analysis.json")
     results = analyze_sheets(sheets_dir, meta_sheets, out_json, args.host, args.model,
                              force=args.force, concurrency=args.concurrency)
+
+    # 2026-12-05（锐评第 3 条）：画面活跃度结构化落盘。
+    # 之前只在报告里算成一行文本，agent 拿不到数字。
+    # 现在写 liveness.json，报告和工具回执都从这里读。
+    _vid_liv = os.path.join(outdir, "video.mp4")
+    if not os.path.exists(_vid_liv):
+        _vid_liv = url if is_local_file(url) else None
+    liveness = probe_liveness(_vid_liv, sample_seconds=120) if _vid_liv else {}
+    if liveness:
+        try:
+            with open(os.path.join(outdir, "liveness.json"), "w", encoding="utf-8") as f:
+                json.dump(liveness, f, ensure_ascii=False, indent=1)
+        except Exception as exc:
+            log("[liveness] 写 liveness.json 失败（不影响分析）：%s" % exc)
     # 2026-11-27 补丁（社区贡献）：额外落一份扁平清单，工具层直接消费，不必再解析 markdown。
     entries_path = os.path.join(outdir, "entries.json")
     entries = write_entries(entries_path, results)
     report = write_report(outdir, meta, results, args, interval,
                           range_info=({"start": seg_start, "duration": seg_duration}
-                                      if seg_start is not None else None))
+                                      if seg_start is not None else None),
+                          liveness=liveness)
     if args.summary:
         write_summary(outdir, results, args.host, args.model, video_meta=meta)
 
