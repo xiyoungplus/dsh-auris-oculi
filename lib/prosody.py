@@ -419,9 +419,14 @@ def rebuild_sentences(chunks, min_sec=0.8, max_sec=12.0, gap_sec=0.45):
 
         # 停顿超过阈值 → 切（这是「换人说话」的常见信号）
         if prev_t is not None and tm - prev_t > gap_sec:
-            flush(prev_t)
-            # 上一句已 flush，当前字重新开一句
-            buf = [(tm, ch)]
+            # 2026-12-05 修：原来 flush 后写 buf = [(tm, ch)]，
+            # 但 ch 在循环开头已经 append 进 buf 过一次，
+            # 这次赋值等于把 ch 算两遍——实测 10 字输入变成 11 字
+            # （「第一句内容第二句内容」→「第一句内容第第二句内容」）。
+            # 正确做法：flush 前先把当前字从 buf 里摘出来。
+            buf.pop()                 # 把刚 append 的 ch 摘掉
+            flush(prev_t)             # flush 真正的上一句
+            buf = [(tm, ch)]          # 当前字单独开一句
             buf_start = tm
 
         # 超长强制切（在逗号处优先）

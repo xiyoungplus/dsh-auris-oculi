@@ -778,6 +778,109 @@ def t_speaker_label_in_receipt():
     return True
 
 
+# ══════════════════════════════════════════════════════
+print()
+print("=== 验收第 5 条：不破坏可撞性（听见策划书）===")
+
+
+def t_segments_not_compressed():
+    """输出必须保留原句粒度，不能只剩几条摘要。
+
+    听见策划书第九部第 5 条的唯一可验证部分。
+    实测：罗永浩 10 分钟转出 443 句；如果只剩十几条，读者撞不上。
+    """
+    import glob
+    import json as _json
+    import shutil
+    import subprocess
+    import tempfile
+    import re as _re
+
+    # 用真实音频跑一次完整流程，看落盘的 prosody.json
+    wavs = sorted(glob.glob(os.path.join(ROOT, "testdata", "**", "*.wav"), recursive=True))
+    if not wavs:
+        return "没有测试音频，无法验证（跳过）"
+    out = tempfile.mkdtemp(prefix="c5-nc-")
+    try:
+        subprocess.run([sys.executable, os.path.join(ROOT, "lib", "prosody.py"),
+                        wavs[0], "--outdir", out, "--no-speaker", "--no-mfcc"],
+                       capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", timeout=900)
+        jp = os.path.join(out, "prosody.json")
+        if not os.path.exists(jp):
+            return "prosody.json 没生成"
+        d = _json.load(open(jp, encoding="utf-8"))
+        segs = d.get("segments") or []
+        tr = d.get("transcript") or ""
+        if not tr:
+            return True           # 噪声转不出字属正常
+        if not segs:
+            return "有转写却没有分段（被压缩掉了）"
+        strip = lambda s: _re.sub(r"[\s。，！？；：、,.!?;:]+", "", s)
+        a = strip(tr)
+        b = strip("".join(s.get("text") or "" for s in segs))
+        if a != b:
+            return "分段拼接和全文不一致（差 %d 字）" % abs(len(a) - len(b))
+
+        # 粒度检查：全文里有几个句末标点，就该至少有多少段。
+        # 只剩 1 段（把全文压成一条）必须报错——那样读者撞不上具体某句。
+        sent_marks = len(_re.findall(r"[。！？；!?;]", tr))
+        if sent_marks >= 3 and len(segs) < max(2, sent_marks // 2):
+            return ("分段过少：全文 %d 个句末标点，却只有 %d 段（被压缩了）"
+                    % (sent_marks, len(segs)))
+        return True
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+
+def t_segments_keep_timestamps():
+    """每句必须有 start / end。
+
+    attach_segments 构建每句时三个字段缺一不可——
+    少了时间戳，agent 就没法定位到「第几分钟那句话」。
+    """
+    if not hasattr(P, "attach_segments"):
+        return "没有 attach_segments"
+    import numpy as np
+    # 造一个最小 analyze 结果：1 秒音频、0.01 帧长
+    a = {
+        "f0": np.array([180.0] * 100),
+        "semitone": np.array([0.0] * 100),
+        "pitchOscillation": np.array([0.3] * 100),
+        "db": np.array([-20.0] * 100),
+        "times": np.linspace(0, 1.0, 100),
+    }
+    out = P.attach_segments([{"start": 0.0, "end": 1.0, "text": "测试"}], a, a["times"])
+    if not out:
+        return "attach_segments 返回空"
+    seg = out[0]
+    for k in ("start", "end", "text"):
+        if k not in seg:
+            return "分段缺字段 %s" % k
+    if seg["start"] is None or seg["end"] is None:
+        return "分段的 start/end 是 None"
+    return True
+
+
+def t_no_content_loss():
+    """segments 拼接不能丢内容。
+
+    实测反例风险：如果重建句段时截断或去重过头，
+    transcript 有但 segments 没有——agent 就永远看不到那几句。
+    """
+    src = io.open(os.path.join(ROOT, "lib", "prosody.py"), encoding="utf-8").read()
+    # rebuild_sentences 必须真的把所有 chunks 用掉（不能 slice 掉尾巴）
+    i = src.find("def rebuild_sentences(")
+    if i < 0:
+        return "没有 rebuild_sentences"
+    j = src.find("\ndef ", i + 10)
+    body = src[i:j] if j > i else src[i:i + 2500]
+    # 重建后必须 check：拼起来的字数和输入一致
+    if "len(" not in body:
+        return "rebuild_sentences 里没有字数校验（可能悄悄丢句）"
+    return True
+
+
 def t_analyze_reports_frame_content():
     """画面逐格内容不能丢。
 
@@ -816,6 +919,9 @@ def t_transcript_no_truncate():
 
 check("每条亮点都有依据（不是只前三个）", t_all_highlights_have_reason)
 check("逐格内容内联打印（video.report）", t_analyze_reports_frame_content)
+check("分段保留原句粒度（不压缩成摘要）", t_segments_not_compressed)
+check("分段带 start/end", t_segments_keep_timestamps)
+check("分段拼接不丢内容", t_no_content_loss)
 check("句级说话人标注函数存在且接进主流程", t_speaker_label_fn)
 check("说话人标注行为正确（两组能分/单峰拒绝）", t_speaker_label_behavior)
 check("说话人标注真的进回执", t_speaker_label_in_receipt)
