@@ -388,9 +388,7 @@ const BUILTIN_DEFAULTS = {
     "numPredict": 600,
     "timeoutSec": 600,
     "maxConcurrency": 1,
-    "slowModels": ["qwen3-vl:4b"],
-    // 自动扫描：启动和刷新时去后端拉模型列表
-    "autoDiscover": true
+    "slowModels": ["qwen3-vl:4b"]
   },
   // --- 视频分析 ---
   // 清晰度优先：这些值决定模型能不能读出字幕。
@@ -487,8 +485,6 @@ const BUILTIN_DEFAULTS = {
   },
   // --- 界面 ---
   "ui": {
-    "defaultTab": "analyze",
-    "showAdvanced": false,
     "language": "zh"
   }
 }

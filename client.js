@@ -2494,6 +2494,11 @@ window.__ModuleLoader__.load({
             '抽帧时单帧缩放到的宽度'
           ),
 
+          row('场景检测阈值',
+            slider(v.sceneThreshold ?? 0.3, 0.01, 0.9, 0.01, (val) => save({ video: { sceneThreshold: val } }), ''),
+            'smart 抽帧的画面变化阈值，越高越挑（0.3 默认）'
+          ),
+
           row('并发数',
             select(v.concurrency, [
               { value: 1, label: '1 · 串行（最稳）' },
@@ -2506,6 +2511,11 @@ window.__ModuleLoader__.load({
                   ? '显存 ' + health.gpuFit.vramRatio + '%，可开'
                   : '显存仅 ' + health.gpuFit.vramRatio + '%，建议 1')
               : null
+          ),
+
+          row('拼图安全上限',
+            slider(v.maxSheetsHardCap ?? 200, 12, 500, 1, (val) => save({ video: { maxSheetsHardCap: val } }), ' 张'),
+            '超过会被自动夹回，回执里会说明。防止一次抽几百张把机器拖垮'
           )
         ]) : null,
 
@@ -2722,6 +2732,20 @@ window.__ModuleLoader__.load({
               { value: 'ko', label: '韩文' },
               { value: 'auto', label: '自动' }
             ], (val) => save({ audio: { language: val } }))
+          ),
+
+          row('切块重叠',
+            slider(a.overlapSec ?? 0.5, 0, 2, 0.1, (val) => save({ audio: { overlapSec: val } }), ' 秒'),
+            '相邻转写块重叠多少。重叠区会去重，但时间会重叠'
+          ),
+
+          row('韵律帧长',
+            select(a.hop ?? 0.01, [
+              { value: 0.01, label: '10ms · 默认' },
+              { value: 0.02, label: '20ms' },
+              { value: 0.05, label: '50ms' }
+            ], (val) => save({ audio: { hop: Number(val) } })),
+            '韵律分析的帧长。调小更细但更慢、文件更大'
           )
         ) : null,
 
@@ -2753,6 +2777,22 @@ window.__ModuleLoader__.load({
               ),
               row('任务保留',
                 slider(l.maxJobs, 10, 200, 10, (val) => save({ limits: { maxJobs: val } }), ' 个')
+              ),
+              row('模型并发',
+                slider(m.maxConcurrency, 1, 8, 1, (val) => save({ model: { maxConcurrency: val } }), ' 路'),
+                '同时分析几张拼图。模型全部进显存时可调高'
+              ),
+              row('慢模型清单',
+                h('input', {
+                  style: Object.assign({}, S.input, { width: 280, padding: '5px 9px', fontSize: 12 }),
+                  defaultValue: Array.isArray(m.slowModels) ? m.slowModels.join(', ') : '',
+                  disabled: busy,
+                  onBlur: (event) => {
+                    const arr = String(event.target.value).split(',').map((x) => x.trim()).filter(Boolean)
+                    save({ model: { slowModels: arr } })
+                  }
+                }),
+                '逗号分隔。这些模型会提示「慢」，但仍可选用'
               )
         ]) : null,
 

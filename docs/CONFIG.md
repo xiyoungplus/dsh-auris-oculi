@@ -126,11 +126,34 @@ POST /xiyoungtools/config { patch: { video: { maxSheets: 8 } } }
 POST /xiyoungtools/config { reset: true }
 ```
 
-### 完整清单（47 项）
+### 配置项与界面的断点（2026-12-05 清理）
+
+审计发现 9 个配置项「存在但界面改不到」。核实后分两类处理：
+
+**删掉的死配置（3 个）**：`model.autoDiscover`、`ui.defaultTab`、`ui.showAdvanced`——
+只在默认表里出现一次，没有任何代码消费。
+
+**补上 UI 的活配置（6 个）**：
+
+| 配置项 | UI 位置 | 说明 |
+|---|---|---|
+| `model.maxConcurrency` | 配置页 · 高级 | 同时分析几张拼图 |
+| `model.slowModels` | 配置页 · 高级 | 逗号分隔的慢模型清单 |
+| `video.sceneThreshold` | 配置页 · 视频 | smart 抽帧的画面变化阈值 |
+| `video.maxSheetsHardCap` | 配置页 · 视频 | 拼图安全上限（防抽几百张拖垮机器） |
+| `audio.overlapSec` | 配置页 · 音频 | 转写切块重叠 |
+| `audio.hop` | 配置页 · 音频 | 韵律帧长 |
+
+服务端专用（有意不暴露）：`model.provider` / `model.apiKey` / `model.host` /
+`limits.*` / `ui.language`——这些只影响服务端行为，不该由 agent 改。
+
+---
+
+### 完整清单（49 项）
 
 分组顺序与配置页一致。括号里是内置默认值。
 
-**model**（14 项）
+**model**（13 项）
 
 - `model.provider` = `"ollama"`
 - `model.dshProvider` = `""`
@@ -145,7 +168,6 @@ POST /xiyoungtools/config { reset: true }
 - `model.timeoutSec` = `600`
 - `model.maxConcurrency` = `1`
 - `model.slowModels` = `["qwen3-vl:4b"]`
-- `model.autoDiscover` = `true`
 
 **video**（11 项）
 
@@ -161,10 +183,11 @@ POST /xiyoungtools/config { reset: true }
 - `video.perRow` = `2`
 - `video.maxSheetsHardCap` = `200`
 
-**audio**（8 项）
+**audio**（9 项）
 
 - `audio.chunkSec` = `8.0`
 - `audio.overlapSec` = `0.5`
+- `audio.vadBackend` = `"silero"`
 - `audio.transcribeBackend` = `"auto"`
 - `audio.whisperModel` = `"medium"`
 - `audio.f0Min` = `75.0`
@@ -172,8 +195,12 @@ POST /xiyoungtools/config { reset: true }
 - `audio.language` = `"zh"`
 - `audio.hop` = `0.01`
 
-**speaker**（3 项）
+**speaker**（7 项）
 
+- `speaker.diarizeBackend` = `"auto"`
+- `speaker.diarizeSpeakers` = `0`
+- `speaker.diarizeMinSpeakers` = `0`
+- `speaker.diarizeMaxSpeakers` = `0`
 - `speaker.diarizeWindow` = `2.0`
 - `speaker.backend` = `"auto"`
 - `speaker.modelPath` = `""`
@@ -192,8 +219,6 @@ POST /xiyoungtools/config { reset: true }
 - `limits.maxLogLines` = `400`
 - `limits.maxJobs` = `60`
 
-**ui**（3 项）
+**ui**（1 项）
 
-- `ui.defaultTab` = `"analyze"`
-- `ui.showAdvanced` = `false`
 - `ui.language` = `"zh"`

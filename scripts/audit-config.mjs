@@ -74,18 +74,19 @@ const ENV_ALIAS = {
   'audio.whisperModel': 'XIYOUNG_WHISPER_MODEL',
 }
 
-// 配置页是否暴露（client.js 里有没有 save({ group: { key: ... } }），
+// 配置页是否暴露（client.js 里有没有 save({ group: { key: ... } }）。
+// 允许跨行（slowModels 的 save 里 key 和值不在一行）。
 const uiExposed = (group, key) =>
-  new RegExp('save\\(\\{\\s*' + group + ':\\s*\\{[^}]*' + key).test(CLIENT)
+  new RegExp('save\\(\\{\\s*' + group + ':\\s*\\{[\\s\\S]{0,200}' + key).test(CLIENT)
 
 console.log('\n=== 配置覆盖审计 ===')
 console.log('配置项总数: ' + allCfg.length + '，工具参数总数: ' + everyToolParam.size + '\n')
 
 // 已知的例外：这些配置项只影响服务端行为，不该也不需要对 agent 暴露
 const SERVER_ONLY = new Set([
-  'model.provider', 'model.apiKey', 'model.host', 'model.slowModels', 'model.autoDiscover',
+  'model.provider', 'model.apiKey', 'model.host',
   'limits.maxLogLines', 'limits.maxJobs',
-  'ui.defaultTab', 'ui.showAdvanced', 'ui.language',
+  'ui.language',
   'video.maxSheetsHardCap', 'audio.overlapSec',
 ])
 
