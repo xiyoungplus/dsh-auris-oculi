@@ -1171,6 +1171,68 @@ def label_speakers_by_f0(segments, min_speakers=2, max_speakers=4):
     return out
 
 
+def build_anchor_table(segments, source, offset_sec=0.0, max_units=2000):
+    """从分段生成锚点表（2026-12-05，《坚耳方案》3.2）。
+
+    锚点是耳朵对外的唯一接口：每个声音单元带
+      来源、原音频秒区间、原句、单元编号
+    生成前就可得——不是生成完再补的解释。
+
+    参数：
+      segments    转写分段（含 start/end/text，可能还有声学字段）
+      source      原始来源（文件路径 / URL / B站链接）
+      offset_sec  用 --start 截取时的起点偏移。补偿后 t_start 才是
+                  原音频里的绝对秒——不补偿的话锚点指不回原音频。
+
+    返回 [{unit_id, audio_ref, t_start, t_end, text_span,
+           merge_of, used_flag, ...声学字段}]
+    """
+    if not segments:
+        return []
+
+    # audio_ref 用来源的文件名（带上一级目录名便于区分同名文件）。
+    # 太长会把上下文吃光。Windows 路径是反斜杠，先统一成分隔符再切，
+    # 直接 split('/') 对 C:\\... 无效，会导致 80 字符上限形同虚设。
+    ref = str(source or '').strip()
+    if ref:
+        norm = ref.replace('\\\\', '/').replace(os.sep, '/')
+        parts = [x for x in norm.split('/') if x]
+        if len(parts) >= 2:
+            ref = '/'.join(parts[-2:])
+        elif parts:
+            ref = parts[-1]
+        if len(ref) > 80:
+            ref = os.path.basename(ref)
+
+    out = []
+    for i, seg in enumerate(segments[:max_units]):
+        try:
+            lo = float(seg.get("start") or 0.0) + float(offset_sec or 0.0)
+            hi = float(seg.get("end") or 0.0) + float(offset_sec or 0.0)
+        except (TypeError, ValueError):
+            continue
+        item = {
+            "unit_id": "u%d" % (i + 1),
+            "audio_ref": ref,
+            "t_start": round(lo, 2),
+            "t_end": round(hi, 2),
+            "text_span": str(seg.get("text") or "").strip(),
+            # 并帧合并关系：等编码器层做了才有真值。现在留 None 并说明，
+            # 不填假数据——锚点表里留空比填错好。
+            "merge_of": None,
+            # 生成后回填。插件侧只给位置，谁来回填由调用方决定。
+            "used_flag": None,
+        }
+        # 声学字段原样带上——锚点要能当依据用，不能只有文字
+        for k in ("f0Median", "semitoneMedian", "pitchOscillationMedian",
+                  "pitchOscillationMax", "dbMedian", "speaker",
+                  "speakerConfidence"):
+            if k in seg and seg[k] is not None:
+                item[k] = seg[k]
+        out.append(item)
+    return out
+
+
 def find_ffmpeg():
     env = os.environ.get("XIYOUNG_FFMPEG")
     if env and os.path.exists(env):
@@ -4704,6 +4766,29 @@ def main():
             print("[prosody] 没有可用的转写后端（找不到 SenseVoice 模型，"
                   "且 Whisper 未安装）。跳过转写。", flush=True)
     summary["transcriptStatus"] = transcript_status
+
+    # 锚点表（2026-12-05，《坚耳方案》3.2）。
+    # 耳朵对外唯一的接口：每个声音单元带来源、原音频秒区间、原句、单元编号。
+    # 关键是**生成前就可得**——事后再补的只是解释，不是依据。
+    # --start 截取时，segments 里的 start/end 是相对片段起点的，
+    # 必须叠加 args.start 才是原音频的绝对秒，否则锚点指不回原音频。
+    try:
+        anchors = build_anchor_table(segments, args.source,
+                                     offset_sec=(args.start or 0.0))
+        if anchors:
+            summary["anchors"] = anchors
+            # 同时落一份独立文件，供别的进程/工具直接取，不必解析 prosody.json
+            ap = os.path.join(args.outdir, "anchors.json")
+            with open(ap, "w", encoding="utf-8") as f:
+                json.dump(anchors, f, ensure_ascii=False, indent=1)
+            print("[prosody] 锚点表 %d 个单元（首个：%s @%.1fs）" % (
+                len(anchors), anchors[0]["unit_id"], anchors[0]["t_start"]),
+                flush=True)
+        else:
+            print("[prosody] 没有可锚定的声音单元（没转出字）", flush=True)
+    except Exception as exc:
+        print("[prosody] 锚点表生成失败（不影响分析）：%s" % str(exc)[:120], flush=True)
+
 
     # 语速：需要转写的逐句时间。没有转写就没有这一项（不猜）。
     try:

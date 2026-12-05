@@ -881,6 +881,82 @@ def t_no_content_loss():
     return True
 
 
+# ══════════════════════════════════════════════════════
+print()
+print("=== 锚点表（坚耳方案 3.2）===")
+
+
+def t_anchor_fields():
+    """锚点表要带齐 3.2 定义的字段。"""
+    if not hasattr(P, "build_anchor_table"):
+        return "没有 build_anchor_table"
+    segs = [
+        {"start": 1.0, "end": 2.5, "text": "第一句", "f0Median": 180.0},
+        {"start": 3.0, "end": 4.0, "text": "第二句"},
+    ]
+    out = P.build_anchor_table(segs, "some/test.wav")
+    if not out:
+        return "返回空"
+    need = ["unit_id", "audio_ref", "t_start", "t_end", "text_span",
+            "merge_of", "used_flag"]
+    for k in need:
+        if k not in out[0]:
+            return "缺字段 %s" % k
+    if out[0]["text_span"] != "第一句":
+        return "text_span 不对：%r" % out[0]["text_span"]
+    if out[0]["unit_id"] != "u1" or out[1]["unit_id"] != "u2":
+        return "unit_id 编号不对"
+    return True
+
+
+def t_anchor_offset():
+    """t_start/t_end 必须补偿 --start 偏移，否则指不回原音频。
+
+    实测：用 --start 60 截 30 秒，第 1 句的 start 是 0，
+    但它在原音频里是第 60 秒。锚点不补偿就指错地方。
+    """
+    if not hasattr(P, "build_anchor_table"):
+        return "没有 build_anchor_table"
+    segs = [{"start": 0.5, "end": 2.0, "text": "从第 60 秒开始"}]
+    out = P.build_anchor_table(segs, "x.wav", offset_sec=60.0)
+    if not out:
+        return "返回空"
+    if abs(out[0]["t_start"] - 60.5) > 0.01:
+        return "t_start 没补偿偏移：%.2f（应为 60.5）" % out[0]["t_start"]
+    if abs(out[0]["t_end"] - 62.0) > 0.01:
+        return "t_end 没补偿偏移：%.2f（应为 62.0）" % out[0]["t_end"]
+    return True
+
+
+def t_anchor_no_fake_merge():
+    """merge_of / used_flag 必须是 None，不能填假数据。
+
+    merge_of 要等编码器层做了并帧才有真值。
+    锚点表是「依据」，里面出现编出来的值，整张表就不能用了。
+    """
+    if not hasattr(P, "build_anchor_table"):
+        return "没有 build_anchor_table"
+    out = P.build_anchor_table([{"start": 0.0, "end": 1.0, "text": "x"}], "x.wav")
+    if not out:
+        return "返回空"
+    if out[0]["merge_of"] is not None:
+        return "merge_of 有值了（编码器还没做，这是编的）：%r" % out[0]["merge_of"]
+    if out[0]["used_flag"] is not None:
+        return "used_flag 有值了（生成前不该有）：%r" % out[0]["used_flag"]
+    return True
+
+
+def t_anchor_in_receipt():
+    """锚点表要真的进工具回执。"""
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    # 查整条赋值语句，不查子串——变异成 `false &&` 时子串还在（踩过多次）
+    if "anchors: (data && Array.isArray(data.anchors))" not in src:
+        return "execute 没把 anchors 放进回执（或条件被短路了）"
+    if "anchors: { type: 'array' }" not in src:
+        return "schema 没声明 anchors"
+    return True
+
+
 def t_analyze_reports_frame_content():
     """画面逐格内容不能丢。
 
@@ -919,6 +995,10 @@ def t_transcript_no_truncate():
 
 check("每条亮点都有依据（不是只前三个）", t_all_highlights_have_reason)
 check("逐格内容内联打印（video.report）", t_analyze_reports_frame_content)
+check("锚点表带齐字段", t_anchor_fields)
+check("锚点补偿 --start 偏移", t_anchor_offset)
+check("锚点不填假数据（merge_of/used_flag 为 None）", t_anchor_no_fake_merge)
+check("锚点表进回执", t_anchor_in_receipt)
 check("分段保留原句粒度（不压缩成摘要）", t_segments_not_compressed)
 check("分段带 start/end", t_segments_keep_timestamps)
 check("分段拼接不丢内容", t_no_content_loss)

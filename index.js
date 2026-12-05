@@ -4428,6 +4428,16 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
     speakerLabelNote: (data && data.speakerLabelNote)
       ? data.speakerLabelNote
       : ((summary && summary.speakerLabelNote) ? summary.speakerLabelNote : null),
+    // 锚点表（2026-12-05，《坚耳方案》3.2）。
+    // 每个声音单元带：unit_id / audio_ref / t_start / t_end / text_span
+    // 加声学字段。t_start/t_end 是**原音频的绝对秒**（已补偿 --start）。
+    // 这是插件对外的唯一「可回指」接口：agent 引用某个单元时能挂回原音频。
+    //
+    // merge_of 固定 null——它要等编码器层做了并帧才有真值。
+    // 留空比填假数据好：锚点表里出现假值，整张表就不能当依据用了。
+    anchors: (data && Array.isArray(data.anchors))
+      ? data.anchors
+      : ((summary && Array.isArray(summary.anchors)) ? summary.anchors : []),
     // 统一裁决：解决 musicLike / suspectedNonSpeech 指方向相反时谁算数的问题
     contentClass: (data && (data.contentClass || (data.summary && data.summary.contentClass))) || null,
     // 转写状态：区分"模型跑了没出字"和"环境坏了"
@@ -4555,6 +4565,8 @@ const prosodyAnalyzeTool = {
         // 句级说话人标注（2026-12-05）：segments 里每句多了 speaker/speakerConfidence
         speakerLabels: { type: 'array' },
         speakerLabelNote: { oneOf: [{ type: 'string' }, { type: 'null' }] },
+        // 锚点表（2026-12-05）：每个声音单元的 unit_id / 秒区间 / 原句
+        anchors: { type: 'array' },
         contentClass: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         transcriptStatus: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         musicLike: { oneOf: [{ type: 'object' }, { type: 'null' }] },
