@@ -739,6 +739,16 @@ def t_speaker_label_behavior():
     r2 = P.label_speakers_by_f0(segs2)
     if r2["separable"]:
         return "单峰分布却标成了 %d 组（硬分）" % len(r2["speakers"])
+
+    # 用例 3：极不均衡（40 句正常 + 3 句异常高音）要拒绝标注。
+    # 真实反例：罗永浩播客 10 分钟分出 S1 404 句 / S2 3 句，
+    # 那 3 句只是 f0 检测异常（「說什麼」读到 334Hz），不是第二个人。
+    segs3 = [mk(i * 2, 105 + (i % 7) * 3, "s%d" % i) for i in range(40)]
+    segs3 += [mk(100, 330, "x1"), mk(102, 325, "x2"), mk(104, 332, "x3")]
+    r3 = P.label_speakers_by_f0(segs3)
+    if r3["separable"]:
+        return ("离群值被当成第二个说话人：分出 %d 组，最少的一组 %d 句"
+                % (len(r3["speakers"]), min(s["segments"] for s in r3["speakers"])))
     return True
 
 

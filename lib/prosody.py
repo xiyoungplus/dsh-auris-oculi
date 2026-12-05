@@ -1092,8 +1092,21 @@ def label_speakers_by_f0(segments, min_speakers=2, max_speakers=4):
     # 两簇
     cluster_a = [(s, f) for s, f, _ in usable if f < thr]
     cluster_b = [(s, f) for s, f, _ in usable if f >= thr]
+
+    # 2026-12-05：每组必须有实质占比。
+    # 真实反例：罗永浩播客 10 分钟分出 S1 404 句 / S2 3 句——
+    # 那 3 句只是 f0 检测异常（「說什麼」读到 334Hz），不是第二个人。
+    # 两组都至少占 15% 才算真的两个说话人。
+    total_usable = len(cluster_a) + len(cluster_b)
+    minority = min(len(cluster_a), len(cluster_b))
+    if total_usable and minority / float(total_usable) < 0.15:
+        out["note"] = ("基频分布的间隙两侧极不均衡（%d 句 vs %d 句）。"
+                       "少的那侧更像是若干异常读数，不是第二个说话人。"
+                       "这段可能是单人录音，或两个音域接近的说话人。"
+                       % (len(cluster_a), len(cluster_b)))
+        return out
     if len(cluster_a) < 2 or len(cluster_b) < 2:
-        out["note"] = ("最大间隙两侧的句子不够（%d / %d），"
+        out["note"] = ("间隙两侧的句子不够（%d / %d），"
                        "可能是偶然的单句异常而不是真的两个人。"
                        % (len(cluster_a), len(cluster_b)))
         return out
