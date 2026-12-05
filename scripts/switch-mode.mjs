@@ -17,7 +17,7 @@
 import { execSync, spawnSync } from 'node:child_process'
 import {
   copyFileSync, existsSync, lstatSync, readFileSync, realpathSync,
-  readlinkSync, writeFileSync,
+  readlinkSync, rmSync, writeFileSync,
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -150,29 +150,57 @@ if (MODE === 'dev') {
   deps[PKG_NAME] = '^' + localVersion
 }
 
+// 备份统一在这里做一次：备份的是「改动前」的 profile，install 失败就靠它回滚
+let rollbackBak = null
 if (oldDep === deps[PKG_NAME]) {
   console.log('  声明已是 ' + deps[PKG_NAME] + '，不需要改')
 } else {
-  const bak = backupProfile()
+  rollbackBak = backupProfile()
   d.dependencies = deps
   writeJson(PROFILE_PKG, d)
   console.log('  ✓ 声明改为:', deps[PKG_NAME])
+}
 
-  // 安装；失败就回滚
-  const inst = spawnSync('pnpm', ['install'], {
-    cwd: PROFILE, encoding: 'utf8', shell: true, timeout: 900000,
-  })
-  if (inst.status !== 0) {
-    console.error('\n✗ pnpm install 失败，正在回滚 ...')
-    copyFileSync(bak, PROFILE_PKG)
-    const back = spawnSync('pnpm', ['install'], {
+// 2026-12-04 修的 bug：上面只在「声明变了」时安装。
+// 但本次的真实场景是声明已经改成 ^0.28.2、node_modules 里的 junction
+// 还指着开发目录——声明没变，安装被跳过，于是永远不一致。
+// 正确逻辑：声明匹配后，还要比对实际安装是什么；不一致就重装。
+{
+  const inst = installedInfo()
+  const wantLink = MODE === 'dev'
+  const actualLink = inst.kind === 'link'
+  const wantNpm = !wantLink
+  const actualNpm = inst.kind === 'npm'
+
+  if ((wantLink && actualLink) || (wantNpm && actualNpm && inst.version === localVersion)) {
+    console.log('  ✓ 实际安装已是目标状态，跳过 install')
+  } else {
+    // 关键：pnpm 对已存在的 link 目录会保持原样。
+    // 必须先把旧目录删掉，install 才会按新的声明（npm 包）安装。
+    try {
+      rmSync(INSTALLED, { recursive: true, force: true })
+      console.log('  已删除旧安装目录（junction），让 pnpm 按新声明重装')
+    } catch (error) {
+      console.error('\n✗ 删除旧目录失败:', String(error && error.message ? error.message : error))
+      console.error('  可能还有程序占用该目录。确认 DSH 完全退出后重试。')
+      process.exit(1)
+    }
+    const instRun = spawnSync('pnpm', ['install'], {
       cwd: PROFILE, encoding: 'utf8', shell: true, timeout: 900000,
     })
-    console.error('  回滚 install:', back.status === 0 ? '成功' : '也失败了，请手动处理')
-    console.error('  输出:', String(inst.stderr || inst.stdout || '').slice(-400))
-    process.exit(1)
+    if (instRun.status !== 0) {
+      console.error('\n✗ pnpm install 失败，正在回滚 ...')
+      // 回滚的是「改动前」的 profile（声明没变时 rollbackBak 是 null，不用回滚声明）
+      if (rollbackBak) copyFileSync(rollbackBak, PROFILE_PKG)
+      const back = spawnSync('pnpm', ['install'], {
+        cwd: PROFILE, encoding: 'utf8', shell: true, timeout: 900000,
+      })
+      console.error('  回滚 install:', back.status === 0 ? '成功' : '也失败了，请手动处理')
+      console.error('  输出:', String(instRun.stderr || instRun.stdout || '').slice(-400))
+      process.exit(1)
+    }
+    console.log('  ✓ pnpm install 完成')
   }
-  console.log('  ✓ pnpm install 完成')
 }
 
 console.log()
