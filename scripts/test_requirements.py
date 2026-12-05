@@ -692,6 +692,82 @@ def t_caveat_reaches_result():
     return True
 
 
+# ══════════════════════════════════════════════════════
+print()
+print("=== 句级说话人标注（2026-12-05）===")
+
+
+def t_speaker_label_fn():
+    """要有 label_speakers_by_f0 实现，且接进主流程。"""
+    p = os.path.join(ROOT, "lib", "prosody.py")
+    src = io.open(p, encoding="utf-8").read()
+    if "def label_speakers_by_f0(" not in src:
+        return "没有 label_speakers_by_f0"
+    # 必须真的在 main 里调用
+    i = src.find("def main():")
+    seg = src[i:i + 22000] if i >= 0 else ""
+    if "label_speakers_by_f0(" not in seg:
+        return "main 里没调用（加了函数但没用上）"
+    return True
+
+
+def t_speaker_label_behavior():
+    """真跑函数：两簇明显分开的句子要标成两组；单峰要拒绝标注。"""
+    if not hasattr(P, "label_speakers_by_f0"):
+        return "没有 label_speakers_by_f0"
+
+    def mk(start, f0, text):
+        return {"start": start, "end": start + 1.0, "text": text,
+                "f0Median": f0}
+
+    # 用例 1：明显两组（低频 100Hz / 高频 220Hz）
+    segs = [mk(0, 105, "a"), mk(2, 112, "b"), mk(4, 98, "c"),
+            mk(6, 220, "d"), mk(8, 235, "e"), mk(10, 212, "f")]
+    r = P.label_speakers_by_f0(segs)
+    if not r["separable"]:
+        return "两组明显不同的说话人却判成不可分：%s" % r["note"][:60]
+    if len(r["speakers"]) != 2:
+        return "期望 2 组，得到 %d 组" % len(r["speakers"])
+    # 低频那组应该都是同一个 speaker id
+    lows = [s["speaker"] for s in r["labeled"] if s["f0Median"] < 170]
+    if len(set(lows)) != 1:
+        return "低频句子被分到多个 id：%r" % lows
+
+    # 用例 2：单峰（都在 200Hz 附近）要拒绝标注
+    segs2 = [mk(0, 198, "a"), mk(2, 205, "b"), mk(4, 202, "c"),
+             mk(6, 210, "d"), mk(8, 199, "e"), mk(10, 207, "f")]
+    r2 = P.label_speakers_by_f0(segs2)
+    if r2["separable"]:
+        return "单峰分布却标成了 %d 组（硬分）" % len(r2["speakers"])
+    return True
+
+
+def t_speaker_label_in_receipt():
+    """说话人标注要真的进回执正文（不只是算了）。
+
+    查具体语句，不查词——注释里也有 speakerLabels，查词会骗过断言。
+    """
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    # 1) execute 里必须把 speakerLabels 放进 result
+    if "speakerLabels: (data && Array.isArray(data.speakerLabels)" not in src:
+        return "execute 没把 speakerLabels 放进回执"
+    # 2) render 里必须真的读 value.speakerLabels，且这个判断不是被短路掉的。
+    #    变异把它改成 if (false) 时，Array.isArray 还在——所以要定位到
+    #    渲染段，检查「读 speakerLabels」和「逐句输出」两行都在段内且相邻。
+    i = src.find("const spkLabels = Array.isArray(value.speakerLabels)")
+    if i < 0:
+        return "render 没读 value.speakerLabels"
+    # 渲染段 = 从这行往后 1800 字符（整段说话人输出）
+    seg = src[i:i + 1800]
+    # 必须真的用它做判断，不是 if (false)
+    if "if (spkLabels.length && segsWithSpk.some((s) => s.speaker))" not in seg:
+        return "render 的判断被改了（可能是 if (false)）"
+    # 3) render 里必须真的按行输出
+    if "lines.push('  ' + who + flag + '  ' + s.text)" not in src:
+        return "render 没真的逐句输出说话人"
+    return True
+
+
 def t_analyze_reports_frame_content():
     """画面逐格内容不能丢。
 
@@ -730,6 +806,9 @@ def t_transcript_no_truncate():
 
 check("每条亮点都有依据（不是只前三个）", t_all_highlights_have_reason)
 check("逐格内容内联打印（video.report）", t_analyze_reports_frame_content)
+check("句级说话人标注函数存在且接进主流程", t_speaker_label_fn)
+check("说话人标注行为正确（两组能分/单峰拒绝）", t_speaker_label_behavior)
+check("说话人标注真的进回执", t_speaker_label_in_receipt)
 check("没标点的转写会补分隔符", t_punct_added)
 check("补标点不改字（有字数校验）", t_punct_keeps_words)
 check("没用 initial_prompt 改字", t_no_initial_prompt)

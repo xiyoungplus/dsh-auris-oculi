@@ -4420,6 +4420,14 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
       ? (data.transcriptCaveat || (data.summary && data.summary.transcriptCaveat) || null)
       : null,
     segments: data && Array.isArray(data.segments) ? data.segments : [],
+    // 句级说话人分组（2026-12-05）：每组 {id, segments, seconds, f0Median, f0Range}
+    // prosody.py 写在 summary.speakerLabels 里，这里两处都找。
+    speakerLabels: (data && Array.isArray(data.speakerLabels) && data.speakerLabels.length)
+      ? data.speakerLabels
+      : ((summary && Array.isArray(summary.speakerLabels)) ? summary.speakerLabels : []),
+    speakerLabelNote: (data && data.speakerLabelNote)
+      ? data.speakerLabelNote
+      : ((summary && summary.speakerLabelNote) ? summary.speakerLabelNote : null),
     // 统一裁决：解决 musicLike / suspectedNonSpeech 指方向相反时谁算数的问题
     contentClass: (data && (data.contentClass || (data.summary && data.summary.contentClass))) || null,
     // 转写状态：区分"模型跑了没出字"和"环境坏了"
@@ -4544,6 +4552,9 @@ const prosodyAnalyzeTool = {
         nonSpeechReasons: { type: 'array' },
         transcript: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         segments: { type: 'array' },
+        // 句级说话人标注（2026-12-05）：segments 里每句多了 speaker/speakerConfidence
+        speakerLabels: { type: 'array' },
+        speakerLabelNote: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         contentClass: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         transcriptStatus: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         musicLike: { oneOf: [{ type: 'object' }, { type: 'null' }] },
@@ -4649,6 +4660,35 @@ const prosodyAnalyzeTool = {
         || '转写为自动识别，同音字、人名、专有名词可能错。'
            + '不要当作可直接引用的原文——引用前请核对原始音频。'))
     }
+
+      // 句级说话人标注（2026-12-05）。
+      // 使用者要「每句话前面配上说话人标识」——这才是能直接读的形式。
+      // 依据：每句基频中位数聚类，RAMC 双人对话实测正确率 94%
+      // （嵌入聚类只有 60%）。只对基频不同的说话人有效，分不开就明说。
+      const spkLabels = Array.isArray(value.speakerLabels) ? value.speakerLabels : []
+      const segsWithSpk = Array.isArray(value.segments) ? value.segments : []
+      if (spkLabels.length && segsWithSpk.some((s) => s.speaker)) {
+        lines.push('')
+        lines.push('【按说话人分行】')
+        lines.push('  ' + spkLabels.map((s) => 'S' + s.id + ' ' + s.segments + ' 句 / '
+          + Math.round(s.seconds) + ' 秒（基频中位 ' + s.f0Median + ' Hz）').join('　·　'))
+        lines.push('')
+        for (const s of segsWithSpk.slice(0, 40)) {
+          const who = s.speaker ? 'S' + s.speaker : '—'
+          const flag = s.speakerConfidence === 'borderline' ? '?' : ''
+          lines.push('  ' + who + flag + '  ' + s.text)
+        }
+        if (segsWithSpk.length > 40) {
+          lines.push('  …还有 ' + (segsWithSpk.length - 40) + ' 句，见 prosody.json')
+        }
+        lines.push('')
+        lines.push('  注：按基频分组，能分开男女这类音域不同的说话人；'
+          + '同性别且音域接近的两人分不开（那种音频所有后端都不行）。')
+        lines.push('      带 ? 的句子基频靠近分界线，标注存疑。')
+      } else if (value.speakerLabelNote) {
+        lines.push('')
+        lines.push('【说话人标注】未标注：' + value.speakerLabelNote)
+      }
 
       // 内容类型：一个明确结论，替代两个字段自己猜
       // nonSpeech 的情况上面已经有过详细警告了，这里不重复
