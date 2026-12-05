@@ -1171,7 +1171,30 @@ def label_speakers_by_f0(segments, min_speakers=2, max_speakers=4):
     return out
 
 
-def build_anchor_table(segments, source, offset_sec=0.0, max_units=2000):
+def _anchor_kind(lo, hi, kinds):
+    """判断一个锚点单元落在哪种声音里（speech / background / mixed）。
+
+    kinds 是 segment_speech_background 的结果。按「时间重叠最长」认：
+    一个单元可能跨两段（比如说话结尾接背景），取重叠最多的那个。
+    拿不到 kinds 时返回 None——不知道就说不知道，不默认成 speech。
+    """
+    if not kinds:
+        return None
+    best = None
+    best_overlap = 0.0
+    for k in kinds:
+        try:
+            ks, ke = float(k.get("start") or 0), float(k.get("end") or 0)
+        except (TypeError, ValueError):
+            continue
+        overlap = min(hi, ke) - max(lo, ks)
+        if overlap > best_overlap:
+            best_overlap = overlap
+            best = k.get("kind")
+    return best
+
+
+def build_anchor_table(segments, source, offset_sec=0.0, max_units=2000, kinds=None):
     """从分段生成锚点表（2026-12-05，《坚耳方案》3.2）。
 
     锚点是耳朵对外的唯一接口：每个声音单元带
@@ -1184,7 +1207,12 @@ def build_anchor_table(segments, source, offset_sec=0.0, max_units=2000):
       offset_sec  用 --start 截取时的起点偏移。补偿后 t_start 才是
                   原音频里的绝对秒——不补偿的话锚点指不回原音频。
 
-    返回 [{unit_id, audio_ref, t_start, t_end, text_span,
+    参数 kinds: segment_speech_background() 的结果 [{start, end, kind}]。
+                给了就按时间重叠给每个单元标 kind（speech / background / mixed）。
+                为什么需要：片头 BGM 也会被转成字，锚点表里和正常说话长得一样，
+                调用方没法分辨「这段是人在说话」还是「这段是背景声被误转」。
+
+    返回 [{unit_id, audio_ref, t_start, t_end, text_span, kind,
            merge_of, used_flag, ...声学字段}]
     """
     if not segments:
@@ -1217,6 +1245,7 @@ def build_anchor_table(segments, source, offset_sec=0.0, max_units=2000):
             "t_start": round(lo, 2),
             "t_end": round(hi, 2),
             "text_span": str(seg.get("text") or "").strip(),
+            "kind": _anchor_kind(lo, hi, kinds),
             # 并帧合并关系：等编码器层做了才有真值。现在留 None 并说明，
             # 不填假数据——锚点表里留空比填错好。
             "merge_of": None,
@@ -4772,9 +4801,23 @@ def main():
     # 关键是**生成前就可得**——事后再补的只是解释，不是依据。
     # --start 截取时，segments 里的 start/end 是相对片段起点的，
     # 必须叠加 args.start 才是原音频的绝对秒，否则锚点指不回原音频。
+    #
+    # 2026-12-05 加 kind：实测片头 BGM 也会被转成字（「短的發布會」两句），
+    # 在锚点表里和正常说话长得一样；观众集体喊「是」的 23 个单位也一样。
+    # 为给每个单元标声音类型，这里先算一次 speech/background 分段。
+    # （后面 segment_speech_background 还会再算一次，但那是同一份数据，
+    #   先保证锚点表是对的；等确认有用再合并两处计算。）
+    _anchor_kinds = None
+    try:
+        _anchor_kinds = segment_speech_background(a, summary, segments,
+                                                  hop=a.get("hop"), y=y, sr=sr)
+    except Exception as exc:
+        print("[prosody] 锚点的声音类型算不出来（不影响锚点本身）：%s" % str(exc)[:100], flush=True)
+
     try:
         anchors = build_anchor_table(segments, args.source,
-                                     offset_sec=(args.start or 0.0))
+                                     offset_sec=(args.start or 0.0),
+                                     kinds=_anchor_kinds)
         if anchors:
             summary["anchors"] = anchors
             # 同时落一份独立文件，供别的进程/工具直接取，不必解析 prosody.json

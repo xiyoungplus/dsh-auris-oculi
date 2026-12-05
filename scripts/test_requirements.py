@@ -957,6 +957,49 @@ def t_anchor_in_receipt():
     return True
 
 
+def t_anchor_kind():
+    """锚点单元要带 kind（声音类型）。
+
+    为什么：实测「短的发布会」175 个锚点里，片头 BGM「短的發布會」被转成两句，
+    在锚点表里和正常说话长得一样；观众集体喊「是」的 23 个单位也一样。
+    调用方拿到 text_span 却不知道那段是不是人在说话。
+
+    kind 的值来自 segment_speech_background（speech / background / mixed），
+    拿不到时必须是 None —— 不知道就说不知道，不默认成 speech。
+    """
+    if not hasattr(P, "build_anchor_table"):
+        return "没有 build_anchor_table"
+
+    segs = [{"start": 0.0, "end": 2.0, "text": "测试"},
+            {"start": 2.0, "end": 5.0, "text": "第二句"}]
+
+    # 1) 不给 kinds -> kind 必须是 None（不瞎猜成 speech）
+    out = P.build_anchor_table(segs, "x.wav")
+    if not out:
+        return "返回空"
+    if "kind" not in out[0]:
+        return "锚点没有 kind 字段"
+    if out[0]["kind"] is not None:
+        return "没给 kinds 却填了 kind=%r（不该瞎猜）" % out[0]["kind"]
+
+    # 2) 给了 kinds -> 按时间重叠标上
+    kinds = [{"start": 0.0, "end": 2.5, "kind": "speech"},
+             {"start": 2.5, "end": 5.0, "kind": "background"}]
+    out2 = P.build_anchor_table(segs, "x.wav", kinds=kinds)
+    if out2[0].get("kind") != "speech":
+        return "第一个单元应判 speech，实际 %r" % out2[0].get("kind")
+    if out2[1].get("kind") != "background":
+        return "第二个单元应判 background，实际 %r" % out2[1].get("kind")
+
+    # 3) 单元跨两段时取重叠更长的那个。
+    #    用不等长的：2.0-3.5 与 speech(到 2.5) 重叠 0.5，与 background(2.5 起) 重叠 1.0。
+    segs3 = [{"start": 2.0, "end": 3.5, "text": "跨段"}]
+    out3 = P.build_anchor_table(segs3, "x.wav", kinds=kinds)
+    if out3[0].get("kind") != "background":
+        return "跨段单元应取重叠更长的 background（0.5s speech vs 1.0s background），实际 %r" % out3[0].get("kind")
+    return True
+
+
 def t_analyze_reports_frame_content():
     """画面逐格内容不能丢。
 
@@ -998,6 +1041,7 @@ check("逐格内容内联打印（video.report）", t_analyze_reports_frame_cont
 check("锚点表带齐字段", t_anchor_fields)
 check("锚点补偿 --start 偏移", t_anchor_offset)
 check("锚点不填假数据（merge_of/used_flag 为 None）", t_anchor_no_fake_merge)
+check("锚点单元带 kind（不瞎猜成 speech）", t_anchor_kind)
 check("锚点表进回执", t_anchor_in_receipt)
 check("分段保留原句粒度（不压缩成摘要）", t_segments_not_compressed)
 check("分段带 start/end", t_segments_keep_timestamps)
