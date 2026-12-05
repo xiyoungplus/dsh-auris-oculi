@@ -45,3 +45,7 @@ venv/
 config.local.json
 .env
 .env.*
+
+# 验证数据（只做验证不保留，不提交）
+ramc-sample/
+

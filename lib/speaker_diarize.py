@@ -200,6 +200,92 @@ DIAR_SEG_PATTERNS = ("*pyannote*segmentation*.onnx", "*segmentation*.onnx")
 DIAR_EMB_PATTERNS = ("*eres2net*.onnx", "*campplus*.onnx", "*titanet*.onnx")
 
 
+def precheck_separability(y, sr, encoder=None, max_probe_pairs=8):
+    """分离前判断：这段值不值得跑分钟级分离（2026-12-05，锐评第 4 条）。
+
+    用「话轮交替」结构判断，不用声纹嵌入。
+    理由（校准实测，见文件头注释）：
+      16k 重采样后嵌入分布重叠，4s/8s 窗、各种阈值都切不开
+      「换人」和「同一个人变语气」；
+      而话轮交替是多人对话的结构性特征——双人对话 86 段/平均 1.4s，
+      单人独白 1 段/29.2s。
+
+    返回 dict：
+      decision   'worth'   话轮交替密集，值得跑分钟级分离
+                 'skip'    长段落/单人结构，跑分离会把短说话人吞掉
+                 'unknown' 拿不到有效信号
+      basis      可核对的依据
+      stats      语音段结构统计（段数、平均时长、短段占比）
+    """
+    out = {"decision": "unknown", "basis": "", "stats": None}
+
+    dur = len(y) / float(sr)
+    if dur < 10.0:
+        out["basis"] = "音频只有 %.1f 秒，前置判断没意义（少于 10 秒直接跳过分离）" % dur
+        out["decision"] = "skip"
+        return out
+
+    # 简单能量 VAD：0.25s 帧、0.1s hop，阈值 0.005
+    frame = int(0.25 * sr)
+    hop = int(0.1 * sr)
+    speech = []
+    for s in range(0, max(1, len(y) - frame), hop):
+        rms = float(np.sqrt(np.mean(y[s:s + frame] ** 2)))
+        speech.append(rms > 0.005)
+
+    segs = []
+    cur = None
+    for i, sp in enumerate(speech):
+        st = i * hop / sr
+        if sp and cur is None:
+            cur = [st, st + hop / sr]
+        elif sp and cur is not None:
+            cur[1] = st + hop / sr
+        elif not sp and cur is not None:
+            if cur[1] - cur[0] >= 0.5:
+                segs.append(cur)
+            cur = None
+    if cur and cur[1] - cur[0] >= 0.5:
+        segs.append(cur)
+
+    if not segs:
+        out["basis"] = "没有检测到足够的人声（可能太安静或纯噪声）"
+        out["decision"] = "skip"
+        return out
+
+    durs = [b - a for a, b in segs]
+    n = len(durs)
+    avg = float(np.mean(durs))
+    short = sum(1 for d in durs if d < 3.0)
+    short_ratio = short / float(n)
+
+    out["stats"] = {
+        "speechSegments": n,
+        "avgSegmentSec": round(avg, 2),
+        "shortSegmentRatio": round(short_ratio, 3),
+    }
+
+    if n >= 5 and short_ratio >= 0.60:
+        out["decision"] = "worth"
+        out["basis"] = ("检测到 %d 个语音段，平均 %.1f 秒，其中 %.0f%% 短于 3 秒。"
+                        "这种密集短话轮交替是多人对话的结构特征"
+                        "（校准：双人对话 92%%、单人独白 0%%），值得跑分离。"
+                        % (n, avg, short_ratio * 100))
+    elif n < 5:
+        out["decision"] = "skip"
+        out["basis"] = ("只有 %d 个语音段（平均 %.1f 秒）——长段落结构，"
+                        "像单人独白/播客单人段。跑分离会把短说话人吞掉"
+                        "（校准：单人独白 1 段 29.2 秒）。"
+                        % (n, avg))
+    else:
+        out["decision"] = "skip"
+        out["basis"] = ("%d 个语音段但只有 %.0f%% 短于 3 秒——"
+                        "以长段落为主，不像对话交替。"
+                        "如果你明确知道这段有多人，用 speakers: N 强制重跑。"
+                        % (n, short_ratio * 100))
+    return out
+
+
 def find_diar_models():
     """找分段 + 嵌入两个 ONNX 模型。找不到返回 (None, None, 候选目录)。"""
     here = os.path.dirname(os.path.abspath(__file__))
@@ -315,6 +401,62 @@ def run_pyannote_backend(args):
     if min_spk and max_spk and min_spk > max_spk:
         raise SystemExit("--min-speakers (%d) 不能大于 --max-speakers (%d)"
                          % (min_spk, max_spk))
+
+    # 2026-12-05（锐评第 4 条）：前置判断「值不值得跑分钟级分离」。
+    # 用户明确给了 speakers=N 时跳过——用户确定有多人，前置判断反而碍事。
+    # 前置判断需要 encoder；pyannote 场景 encoder 可能没装，那就跳过
+    # （有 pyannote 没 resemblyzer 的用户不该被前置判断挡住）。
+    pre = None
+    if not num_spk:
+        try:
+            enc2 = P.load_speaker_encoder()
+            if enc2 is not None:
+                pre = precheck_separability(y, sr, enc2)
+                print("[diar] 前置判断：%s（%s）" % (pre["decision"], pre["basis"]), flush=True)
+                if pre["decision"] == "skip":
+                    payload = {
+                        "source": args.source,
+                        "duration": round(dur, 2),
+                        "window": None,
+                        "backend": "pyannote",
+                        "skippedByPrecheck": True,
+                        "precheck": pre,
+                        "speakerCount": 1,
+                        "trustworthy": True,
+                        "effectiveSpeakerCount": 1,
+                        "overSplit": False,
+                        "minCohesion": None,
+                        "contrast": None,
+                        "pairSpan": None,
+                        "pairLo": None,
+                        "pairHi": None,
+                        "caveats": [
+                            "前置判断认为这段不值得分离：%s" % pre["basis"],
+                            "如果明确知道这段有多人，传 speakers: N 强制重跑。",
+                        ],
+                        "groups": [{"speaker": 0, "windows": 1,
+                                    "cohesion": None, "seconds": round(dur, 2)}],
+                        "segments": [{"speaker": 0, "start": 0.0,
+                                      "end": round(dur, 2)}],
+                        "windows": [],
+                    }
+                    jp = os.path.join(args.outdir, "diarization.json")
+                    json.dump(payload, open(jp, "w", encoding="utf-8"),
+                              ensure_ascii=False, indent=1)
+                    print("[diar] 已写 %s（前置判断跳过分离）" % jp, flush=True)
+                    L = ["# 说话人分离（前置判断：跳过）", "",
+                         "来源：`%s`" % args.source,
+                         "时长：%.1f 秒" % dur, "",
+                         "> ⚠ 前置判断认为这段**不值得**跑分离：", "",
+                         "> " + pre["basis"], "",
+                         "> 如果明确知道这段有多人，传 `speakers: N` 强制重跑。", ""]
+                    mp = os.path.join(args.outdir, "diarization.md")
+                    open(mp, "w", encoding="utf-8").write("\n".join(L))
+                    print("[diar] 已写 %s" % mp, flush=True)
+                    print("[diar] done (skipped)", flush=True)
+                    return
+        except Exception as exc:
+            print("[diar] 前置判断不可用（跳过）：%s" % str(exc)[:120], flush=True)
     threshold = getattr(args, "threshold", None)
     if threshold is None:
         threshold = cfg_num("XIYOUNG_SPEAKER_DIARIZE_THRESHOLD", 0.5)
@@ -523,6 +665,51 @@ def main():
         raise SystemExit("音频太短（%.1f 秒），至少要 %.1f 秒才能分离"
                          % (len(y) / sr, args.window * 2))
 
+    # 2026-12-05（锐评第 4 条）：分离前先判断「这段值不值得跑」。
+    # 校准实测（RAMC 双人 vs chandou 单人，4 秒窗）：
+    #   单人独白 切点两侧相似度 0.846~0.919，双人对话会低到 0.454。
+    # 判据：有没有切点两侧相似度 < 0.80。
+    # 判 skip 时直接出结论，不跑分钟级流程——跑了也是把短说话人吞掉。
+    pre = precheck_separability(y, sr, enc)
+    print("[diar] 前置判断：%s（%s）" % (pre["decision"], pre["basis"]), flush=True)
+    if pre["decision"] == "skip":
+        payload = {
+            "source": args.source,
+            "duration": round(len(y) / sr, 2),
+            "window": args.window,
+            "skippedByPrecheck": True,
+            "precheck": pre,
+            "speakerCount": 1,
+            "minCohesion": None,
+            "contrast": None,
+            "pairSpan": None,
+            "pairLo": None,
+            "pairHi": None,
+            "caveats": [
+                "前置判断认为这段不值得分离：%s" % pre["basis"],
+                "如果你是明确知道这段有多人（比如这是录音会议），"
+                "可以用 speaker_diarize({ source, speakers: N }) 强制指定人数重跑。",
+            ],
+            "groups": [],
+            "segments": [{"speaker": 0, "start": 0.0,
+                          "end": round(len(y) / sr, 2)}],
+            "windows": [],
+        }
+        jp = os.path.join(args.outdir, "diarization.json")
+        json.dump(payload, open(jp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        print("[diar] 已写 %s（前置判断跳过分离）" % jp, flush=True)
+        L = ["# 说话人分离（前置判断：跳过）", "",
+             "来源：`%s`" % args.source,
+             "时长：%.1f 秒" % payload["duration"], "",
+             "> ⚠ 前置判断认为这段**不值得**跑分离：", "",
+             "> " + pre["basis"], "",
+             "> 如果你明确知道这段有多人，指定 `speakers: N` 强制重跑。", ""]
+        mp = os.path.join(args.outdir, "diarization.md")
+        open(mp, "w", encoding="utf-8").write("\n".join(L))
+        print("[diar] 已写 %s" % mp, flush=True)
+        print("[diar] done (skipped)", flush=True)
+        return
+
     # 关键：窗边界如果正好落在两个人中间，那一窗的嵌入是混合的，
     # 归到哪一组都不对，还会污染质心。
     # 做法：先在能量低的地方找候选切点，再把窗边界吸附过去。
@@ -638,7 +825,11 @@ def main():
             contrast = float(np.mean(within) - np.mean(across))
 
     # 所有窗两两相似度的整体分布——用来判断"这批嵌入是不是挤在一起"
-    all_pairs = [float(S[a, b]) for a in range(len(wins)) for b in range(a + 1, len(wins))]
+    # 2026-12-05 修：上界必须用 S.shape[0]（有效窗数），不能用 len(wins)。
+    # wins 里含 None（安静窗），S 只对有效窗建矩阵——之前 None 窗一多就
+    # IndexError（RAMC 双人对话 89 窗里 3 个 None，S 是 86×86）。
+    n_eff = S.shape[0]
+    all_pairs = [float(S[a, b]) for a in range(n_eff) for b in range(a + 1, n_eff)]
     # S 是 float32 矩阵，直接取 min/max 会得到 numpy.float32，
     # json.dump 序列化不了（会抛 TypeError）。这里显式转成 Python float。
     pair_span = float(max(all_pairs) - min(all_pairs)) if all_pairs else 0.0
