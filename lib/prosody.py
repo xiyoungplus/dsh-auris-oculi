@@ -341,6 +341,52 @@ def transcript_caveat():
     return head + "不要当作可直接引用的原文——引用前请核对原始音频。"
 
 
+# 一个字最多能"撑"多少秒（2026-12-06 加）。
+#
+# 实测（BV1t5kYzcEmC 新闻联播 305.77 秒）：
+#   144.31 秒起 VAD 判为背景（silence=1.0，voices=0.0），末尾 161 秒是片尾音乐。
+#   8 秒块里 12 块转出空串，只有 2 块各吐出 1 个字（"吧"、"啦"）。
+#   重建句子时，这个"啦"继承了整块 8.00 秒 → 两个单字段拼成
+#   「点。啦」并且 start=148.21 / end=247.50，**99.29 秒**。
+#   锚点表里它成了 t_start=148.21 的单元，指向的是音乐起点，不是这句话。
+#
+# 语速再慢也不会低于约 1.4 字/秒（本项目实测慢速口播约 2 字/秒），
+# 所以一个字给 1.5 秒已经很宽。超过这个长度的时间不是这个字发出的，
+# 不能算进它的区间——宁可让区间变短、留白，也不给一个假的长区间。
+MAX_SEC_PER_CHAR = cfg_num("XIYOUNG_SEG_MAX_SEC_PER_CHAR", 1.5)
+
+# 两个短句间隔超过这么多秒就**不合并**（2026-12-06 加）。
+# 短句合并本来是为了不让「嗯。」「好的。」各自独立成一个 0.3 秒的单元，
+# 但这个合并会跨过大段静音/音乐：实测「点」在 148.21 秒、「啦」在 247.50 秒，
+# 合成一个 99.29 秒的单元。间隔超过这个值说明中间根本没在说这句话，
+# 合一就是在造一个指向空白的区间。默认 3 秒（比正常句间停顿 0.45 秒宽很多，
+# 不会影响正常连说的短句合并）。
+MERGE_MAX_GAP_SEC = cfg_num("XIYOUNG_SEG_MERGE_MAX_GAP_SEC", 3.0)
+
+
+def _shrink_to_chars(seg):
+    """把一段的时长收回到它的字数撑得起的长度（超出部分不归它）。
+
+    end 保留（话在窗口开头说出、后面是静音/音乐），
+    缩短的是 start —— 起点往后挪到「end 往前数 N 个字该用的时间」。
+    返回新的 seg（不改原对象）。
+    """
+    try:
+        st = float(seg.get("start") or 0.0)
+        en = float(seg.get("end") or st)
+    except (TypeError, ValueError):
+        return seg
+    n = len("".join(ch for ch in str(seg.get("text") or "") if ch not in PUNCT_ONLY))
+    if n <= 0:
+        return seg
+    cap = n * MAX_SEC_PER_CHAR
+    if en - st <= cap:
+        return seg
+    out = dict(seg)
+    out["start"] = round(max(st, en - cap), 2)
+    return out
+
+
 def rebuild_sentences(chunks, min_sec=0.8, max_sec=12.0, gap_sec=0.45):
     """把「按时间块切出来的」转写，重建成「按句子边界」的。
 
@@ -375,7 +421,14 @@ def rebuild_sentences(chunks, min_sec=0.8, max_sec=12.0, gap_sec=0.45):
         if not txt:
             continue
         n = len(txt)
-        dur = max(0.01, en - st)
+        # 2026-12-06：别让几个字摊满一整块。
+        # 实测（BV1t5kYzcEmC 片尾音乐）：8 秒块里只有 1 个字时，
+        # 原来这里 dur=8.00，这个字就被登记成"占满 8 秒"，
+        # 后面跨 100 秒音乐的两个单字合并成「点。啦」99.29 秒。
+        # 一个字最多占 MAX_SEC_PER_CHAR 秒，多出来的时间是静音/音乐，
+        # 不是这个字发出的——时间轴要按"字"而不是按"块"走，
+        # 否则字的位置会被推到块开头，和真实发音点差得离谱。
+        dur = max(0.01, min(en - st, n * MAX_SEC_PER_CHAR))
         for i, ch in enumerate(txt):
             # 按字数均匀分配时间（没有逐字对齐，这是估算）
             pieces.append((st + dur * i / n, ch))
@@ -489,11 +542,20 @@ def rebuild_sentences(chunks, min_sec=0.8, max_sec=12.0, gap_sec=0.45):
             last_short = (last["end"] - last["start"]) < min_sec
             # 相邻两句都很短，或本句太短 → 合并
             if too_short or last_short:
+                # 2026-12-06：两句之间隔着一大段空白（静音/音乐）时，合并出的
+                # 区间不能把这段空白算进去——否则「点」在 148 秒、「啦」在 247 秒
+                # 会拼成一个 99 秒的单元，t_start 指向的是音乐，不是这句话。
+                # 间隔太大就**不合并**：宁可多留一个短单元，也不造一个假区间。
+                if (s["start"] - last["end"]) > MERGE_MAX_GAP_SEC:
+                    merged.append(dict(s))
+                    continue
                 last["text"] += s["text"]
                 last["end"] = s["end"]
                 continue
         merged.append(dict(s))
-    return merged
+    # 2026-12-06：合并会再一次把时长累加回来（两个单字跨 100 秒音乐凑成
+    # 「点。啦」99.29 秒就是这样来的），所以收紧必须放在合并**之后**。
+    return [_shrink_to_chars(s) for s in merged]
 
 
 # ---------------------------------------------------------------------------
@@ -973,7 +1035,8 @@ def transcribe_sensevoice(wav_path, model, tokens, language="zh"):
         cleaned = block_segments
     # status 用上面基于 raw_text 的判断，不要在这里重算——
     # 重算会因为 cleaned 已过滤而退化。
-    return final_text, cleaned, status
+    # 2026-12-06：token 细分同样会给出「一个字占满整块」的区间，一并收紧。
+    return final_text, [_shrink_to_chars(s) for s in cleaned], status
 
 
 def attach_segments(segments, a, times):

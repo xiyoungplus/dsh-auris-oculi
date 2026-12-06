@@ -1000,6 +1000,50 @@ def t_anchor_kind():
     return True
 
 
+def t_segment_duration_fits_chars():
+    """一个字的段不能被分配成长时间窗。
+
+    实测反例（BV1t5kYzcEmC）：片尾音乐里 8 秒块只转了 1 个字，
+    这个字继承了整块时长，跨两个单字合并成「点。啦」99.29 秒——
+    锚点 t_start 指向音乐开头，不是这句话。
+
+    判据：段长 <= 字数 x MAX_SEC_PER_CHAR（1.5 秒/字，很宽）。
+    语速再慢也不会低于 1.4 字/秒，1.5 秒/字已经够宽容。
+    """
+    if not hasattr(P, "rebuild_sentences"):
+        return "没有 rebuild_sentences"
+
+    # 造一个「8 秒块里只有 1 个字」的场景——正是实测里片尾音乐的样子
+    chunks = [
+        {"start": 0.0, "end": 8.0, "text": "啦"},
+        {"start": 100.0, "end": 108.0, "text": "吧"},
+    ]
+    out = P.rebuild_sentences(chunks)
+    if not out:
+        return "返回空"
+    for s in out:
+        dur = s["end"] - s["start"]
+        n = len("".join(ch for ch in s["text"] if ch not in "。，！？；：、,.!?;: "))
+        cap = max(n, 1) * 1.5
+        if dur > cap + 0.01:
+            return ("段 %r 长 %.1fs，但只有 %d 字（上限 %.1fs）——"
+                    "单字继承了整块时长" % (s["text"], dur, n, cap))
+    return True
+
+
+def t_shrink_keeps_end():
+    """收紧时长要保住 end（话在窗口开头说出，缩短的是 start）。"""
+    if not hasattr(P, "_shrink_to_chars"):
+        return "没有 _shrink_to_chars"
+    seg = {"start": 100.0, "end": 200.0, "text": "啦"}
+    out = P._shrink_to_chars(seg)
+    if abs(out["end"] - 200.0) > 0.01:
+        return "end 被改了：%.1f（应保持 200.0）" % out["end"]
+    if out["start"] < 198.0 or out["start"] > 199.0:
+        return "start 应收紧到约 198.5（1 字 x 1.5s），实际 %.1f" % out["start"]
+    return True
+
+
 def t_analyze_reports_frame_content():
     """画面逐格内容不能丢。
 
@@ -1042,6 +1086,8 @@ check("锚点表带齐字段", t_anchor_fields)
 check("锚点补偿 --start 偏移", t_anchor_offset)
 check("锚点不填假数据（merge_of/used_flag 为 None）", t_anchor_no_fake_merge)
 check("锚点单元带 kind（不瞎猜成 speech）", t_anchor_kind)
+check("段长不超过字数撑得起的长度", t_segment_duration_fits_chars)
+check("收紧时长保住 end", t_shrink_keeps_end)
 check("锚点表进回执", t_anchor_in_receipt)
 check("分段保留原句粒度（不压缩成摘要）", t_segments_not_compressed)
 check("分段带 start/end", t_segments_keep_timestamps)
