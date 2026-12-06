@@ -152,10 +152,31 @@ def _require_deps():
 _require_deps()
 
 import numpy as np
-try:
-    import scipy.signal as _sp_signal
-except Exception:  # scipy 缺失时振荡测量降级为不可用
-    _sp_signal = None  # noqa: E402
+
+# scipy 惰性导入（2026-12-06 性能）。
+#
+# 实测：`import scipy.signal` 在冷启动里占 1455ms，
+# 是整个 prosody.py 启动开销（1725ms）的 84%。
+# 但它只被「音高振荡」和「共振峰（实验性，默认不接入）」用到。
+# 一个只做转写+锚点的调用（--no-speaker --no-mfcc，且不需要振荡）
+# 根本用不上它，白付 1.5 秒。
+#
+# 所以改成第一次真正用到时才导入。用法不变：调用 _scipy_signal() 而不是直接引用。
+_sp_signal = None
+_sp_signal_tried = False
+
+
+def _scipy_signal():
+    """第一次调用时导入 scipy.signal；缺失返回 None（振荡测量降级）。"""
+    global _sp_signal, _sp_signal_tried
+    if not _sp_signal_tried:
+        _sp_signal_tried = True
+        try:
+            import scipy.signal as _m
+            _sp_signal = _m
+        except Exception:
+            _sp_signal = None
+    return _sp_signal
 
 
 
@@ -2190,10 +2211,15 @@ def analyze(y, sr, hop_s=0.01, fmin=75.0, fmax=400.0):
         if fs < OSC_HI * 2.5:
             return np.nan, 0.0, 0.0
         try:
-            sos = _sp_signal.butter(
+            # 2026-12-06：scipy 改成惰性导入（见文件头 _scipy_signal）。
+            # 只有真的算振荡时才付这个 1.5 秒的启动开销。
+            _sp = _scipy_signal()
+            if _sp is None:
+                return np.nan, 0.0, 0.0
+            sos = _sp.butter(
                 2, [OSC_LO / (fs / 2), min(OSC_HI, fs / 2 * 0.95) / (fs / 2)],
                 btype="band", output="sos")
-            f = _sp_signal.sosfiltfilt(sos, y)
+            f = _sp.sosfiltfilt(sos, y)
         except Exception:
             return np.nan, 0.0, 0.0
         rms = float(np.sqrt(np.mean(f ** 2)))
