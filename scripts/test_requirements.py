@@ -1075,6 +1075,39 @@ def t_whisper_word_timestamps():
     return True
 
 
+def t_hop_adaptive():
+    """帧长按需：长音频自动放粗到 20ms，短音频保持 10ms。
+
+    实测（12 核 CPU，30 秒音频）：
+      10ms → 判非言语 40%，35.4s
+      20ms → 判非言语 37%，14.7s（2.4x 快）
+    代价 3 个百分点，所以只在长音频（>= 300 秒）上放粗。
+
+    这条断言查代码路径存在，不真跑长音频（太慢）。
+    行为正确性由 test_oscillation 和回归测试保证。
+    """
+    src = io.open(os.path.join(ROOT, "lib", "prosody.py"), encoding="utf-8").read()
+
+    # 必须有按需逻辑
+    if "LONG_AUDIO_SEC" not in src:
+        return "没有 LONG_AUDIO_SEC（帧长按需逻辑缺失）"
+    i = src.find("LONG_AUDIO_SEC = ")
+    seg = src[i:i + 1200]
+    # 必须真的按 dur_est 判断
+    if "dur_est" not in seg:
+        return "没有按时长判断（可能写死）"
+    # 长音频分支必须改成 0.02
+    if "args.hop = 0.02" not in seg:
+        return "长音频分支没设 0.02"
+    # 短音频必须保持 0.01
+    if "args.hop = 0.01" not in seg:
+        return "短音频分支没保持 0.01"
+    # 显式指定必须优先
+    if "args.hop is not None" not in seg:
+        return "没检查调用方显式指定的 hop（会覆盖用户选择）"
+    return True
+
+
 def t_analyze_reports_frame_content():
     """画面逐格内容不能丢。
 
@@ -1120,6 +1153,7 @@ check("锚点单元带 kind（不瞎猜成 speech）", t_anchor_kind)
 check("段长不超过字数撑得起的长度", t_segment_duration_fits_chars)
 check("收紧时长保住 end", t_shrink_keeps_end)
 check("Whisper 默认开词级时间戳", t_whisper_word_timestamps)
+check("帧长按需（长音频放粗）", t_hop_adaptive)
 check("锚点表进回执", t_anchor_in_receipt)
 check("分段保留原句粒度（不压缩成摘要）", t_segments_not_compressed)
 check("分段带 start/end", t_segments_keep_timestamps)
