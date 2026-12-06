@@ -49,3 +49,8 @@ config.local.json
 # 验证数据（只做验证不保留，不提交）
 ramc-sample/
 
+
+# 调试脚本（一次性诊断用，不入库）
+_diag*
+_dbg*
+
