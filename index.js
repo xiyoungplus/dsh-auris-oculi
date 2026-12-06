@@ -443,6 +443,10 @@ const BUILTIN_DEFAULTS = {
     // 最长段 21s → 7.96s。代价 +64% 耗时。设 "0" 关掉。
     // 不暴露到配置页——草稿级参数，只在极端性能场景需要关。
     "whisperWordTimestamps": "1",
+    // VAD 判定全程无人声时跳过转写（2026-12-06 性能）。
+    // 实测菜市场 110 秒纯环境音：VAD 判 speech=0%，Whisper 仍花 310 秒
+    // 转出 70 字幻觉。跳过省 98% 时间。默认 "1"（开）。
+    "skipTranscribeOnSilence": "1",
     "f0Min": 75.0,
     "f0Max": 400.0,
     "language": "zh",
@@ -1678,6 +1682,7 @@ function pythonEnv(extra = {}) {
     // （27/27 段整秒 → 1/28），最长段 21s → 7.96s。代价是 +64% 耗时。
     // 不暴露到配置页：这是草稿级参数，关掉只为极端性能场景。
     XIYOUNG_WHISPER_WORD_TIMESTAMPS: String(c.audio.whisperWordTimestamps ?? '1'),
+    XIYOUNG_SKIP_TRANSCRIBE_ON_SILENCE: String(c.audio.skipTranscribeOnSilence ?? '1'),
     XIYOUNG_AUDIO_OVERLAP_SEC: String(c.audio.overlapSec || 0.5),
     XIYOUNG_AUDIO_F0_MIN: String(c.audio.f0Min || 75),
     XIYOUNG_AUDIO_F0_MAX: String(c.audio.f0Max || 400),

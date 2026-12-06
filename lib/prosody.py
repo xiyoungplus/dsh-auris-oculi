@@ -4885,7 +4885,35 @@ def main():
         # model_info 可能为 None——Whisper 后端不需要它。
         model_info = find_sensevoice_model()
         backend_cfg = str(cfg_str("XIYOUNG_AUDIO_TRANSCRIBE_BACKEND", "auto") or "auto")
-        if model_info or backend_cfg.lower() == "whisper":
+
+        # 2026-12-06 性能：VAD 判定「全程无人声」时跳过转写。
+        #
+        # 实测（BV1g54y1Q7JJ 菜市场 110 秒，纯环境音）：
+        #   VAD：speech 时长 0.0s / 110.1s = 0%，backgroundType「人声嘈杂」
+        #   Whisper 仍花 310 秒转出 70 字「周畿 我聽起來沒有位置 旁邊不是玩嗎」
+        #   —— 菜市场里没人在说这些，全是幻觉。
+        #
+        # 验证不误伤（已知有人声的样本）：
+        #   演讲 92.2% / 唱歌 41.6% / 段子有内容 → 都远大于 0，不会被跳过
+        # 只有纯环境音是 0%。
+        #
+        # 关掉的方式：XIYOUNG_SKIP_TRANSCRIBE_ON_SILENCE=0
+        _skip_on_silence = str(cfg_str("XIYOUNG_SKIP_TRANSCRIBE_ON_SILENCE", "1")).strip() not in ("0", "false", "no")
+        if _skip_on_silence:
+            try:
+                _pre_segs = segment_speech_background(a, summary, None, hop=a.get("hop"), y=y, sr=sr)
+                _dur = len(y) / float(sr) if sr else 0.0
+                _sp = sum(x["end"] - x["start"] for x in _pre_segs if x.get("kind") == "speech")
+                # 阈值 1%：留一点余量，避免边界样本（几乎全是背景但有 0.5 秒人声）被误跳
+                if _dur > 10.0 and _sp / _dur < 0.01:
+                    transcript_status = "no_speech_detected"
+                    print("[prosody] VAD 判定全程无人声（speech %.1f/%.0f 秒），"
+                          "跳过转写：这段转出来也只会是幻觉" % (_sp, _dur), flush=True)
+                    model_info = None
+            except Exception as exc:
+                print("[prosody] 预判人声失败，照常转写：%s" % str(exc)[:80], flush=True)
+
+        if transcript_status != "no_speech_detected" and (model_info or backend_cfg.lower() == "whisper"):
             print("[prosody] 语音转文字（后端=%s，实际=%s）"
                   % (backend_cfg, "sensevoice" if (model_info and backend_cfg.lower() != "whisper") else "whisper"),
                   flush=True)
@@ -4925,7 +4953,10 @@ def main():
                       "装 SenseVoice 模型或 pip install openai-whisper 都能解决。", flush=True)
             elif transcript_status == "decode_fail":
                 print("[prosody] 音频解码失败", flush=True)
-        else:
+        elif transcript_status != "no_speech_detected":
+            # 2026-12-06：跳过转写时不要走到这里——
+            # 那种情况的原因是「没人声」，不是「没装模型」。
+            # 之前无条件改成 no_model，回执会给出错误的诊断方向。
             transcript_status = "no_model"
             print("[prosody] 没有可用的转写后端（找不到 SenseVoice 模型，"
                   "且 Whisper 未安装）。跳过转写。", flush=True)

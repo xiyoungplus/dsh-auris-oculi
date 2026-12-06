@@ -1108,6 +1108,35 @@ def t_hop_adaptive():
     return True
 
 
+def t_skip_transcribe_on_silence():
+    """VAD 判定全程无人声时跳过转写。
+
+    实测（BV1g54y1Q7JJ 菜市场 110 秒，纯环境音）：
+      VAD 判 speech 0.0/110 秒 = 0%，backgroundType「人声嘈杂」
+      Whisper 仍花 310 秒转出 70 字幻觉（「周畿 我聽起來沒有位置」）
+      跳过之后 316 秒 → 28 秒。
+
+    不误伤：已知有人声的样本 speech 占比都远大于 0
+    （演讲 92.2%、唱歌 41.6%）。
+    """
+    src = io.open(os.path.join(ROOT, "lib", "prosody.py"), encoding="utf-8").read()
+
+    if "no_speech_detected" not in src:
+        return "没有 no_speech_detected 状态（跳过逻辑缺失）"
+    if "XIYOUNG_SKIP_TRANSCRIBE_ON_SILENCE" not in src:
+        return "没有配置开关"
+
+    # 跳过后不能走进「没有可用的转写后端」分支——
+    # 那个错误的诊断方向会让人以为环境坏了
+    i = src.find("no_speech_detected")
+    j = src.find("没有可用的转写后端", i)
+    k = src.rfind("elif transcript_status != \"no_speech_detected\"",
+                  0, j if j > 0 else len(src))
+    if j > 0 and k < 0:
+        return "跳过时会误报「没有可用的转写后端」（诊断方向错）"
+    return True
+
+
 def t_analyze_reports_frame_content():
     """画面逐格内容不能丢。
 
@@ -1154,6 +1183,7 @@ check("段长不超过字数撑得起的长度", t_segment_duration_fits_chars)
 check("收紧时长保住 end", t_shrink_keeps_end)
 check("Whisper 默认开词级时间戳", t_whisper_word_timestamps)
 check("帧长按需（长音频放粗）", t_hop_adaptive)
+check("静音跳过转写", t_skip_transcribe_on_silence)
 check("锚点表进回执", t_anchor_in_receipt)
 check("分段保留原句粒度（不压缩成摘要）", t_segments_not_compressed)
 check("分段带 start/end", t_segments_keep_timestamps)

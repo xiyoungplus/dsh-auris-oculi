@@ -2702,6 +2702,14 @@ window.__ModuleLoader__.load({
             '开：段边界按真实词边界算，修「13 个字铺在 20 秒上」。关：省时间但可能有假长段'
           ),
 
+          row('静音跳过转写',
+            select(a.skipTranscribeOnSilence ?? '1', [
+              { value: '1', label: '开 · 全程没人声就不转（省很多时间）' },
+              { value: '0', label: '关 · 一律转（纯环境音会转出幻觉）' }
+            ], (val) => save({ audio: { skipTranscribeOnSilence: val } })),
+            'VAD 判定这段全程没人说话时，直接跳过转写。实测菜市场 110 秒能省 310 秒'
+          ),
+
           row('转写块长',
             select(a.chunkSec, [
               { value: 5, label: '5 秒 · 最细' },
