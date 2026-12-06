@@ -650,6 +650,38 @@ def transcribe_whisper(wav_path, model_name="medium", language="zh", device=None
             return None, [], "no_model"
         _WHISPER_CACHE[key] = model
 
+    # 2026-12-06 修：配置 language="zh" 会把英文音频**强行翻译成中文**。
+    #
+    # 实测（BV1UT4y187Ez 英文演讲，稳定复现 3 次）：
+    #   language="zh"   → 「很简单,你学习越来越容易...」中文 166 字
+    #   language=None   → 「It's really very simple...」英文原文（正确）
+    # 这是 Whisper 的翻译行为，不是转写。对「听见原文」这个目标来说是灾难。
+    #
+    # 语言检测本身可靠（实测）：英文演讲 en 99%，中文对话 zh 100%。
+    # 所以这里看一眼：配置指定了某种语言，但检测明显不是它 → 退成自动。
+    # 默认仍是 zh（面向中文用户），只是不再硬套。
+    if language and str(language) != "auto":
+        try:
+            import torch  # noqa: F401
+            import numpy as _np
+            _audio = whisper.load_audio(wav_path)
+            # 只用前 30 秒判语言，够用且快
+            _seg = _audio[:int(30 * whisper.audio.SAMPLE_RATE)]
+            _mel = whisper.log_mel_spectrogram(
+                _seg, n_mels=model.dims.n_mels, device=device)
+            _, _probs = model.detect_language(_mel)
+            _want = str(language)
+            _conf = float(_probs.get(_want, 0.0))
+            if _conf < 0.5:
+                _best = max(_probs.items(), key=lambda x: x[1])
+                print("[prosody] 语言检测：%s %.0f%%（配置是 %s）——"
+                      "按检测结果转写，避免把内容翻译掉"
+                      % (_best[0], _best[1] * 100, _want), flush=True)
+                language = "auto"
+        except Exception as _exc:
+            print("[prosody] 语言检测失败，按配置 %s 转：%s"
+                  % (language, str(_exc)[:60]), flush=True)
+
     try:
         # 2026-12-06：开 word_timestamps。
         #

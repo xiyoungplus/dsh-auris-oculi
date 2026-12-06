@@ -1137,6 +1137,34 @@ def t_skip_transcribe_on_silence():
     return True
 
 
+def t_language_adaptive():
+    """配置 language='zh' 不能把英文音频翻译成中文。
+
+    实测（BV1UT4y187Ez 英文演讲，稳定复现 3 次）：
+      language='zh'  → 「很简单,你学习越来越容易...」中文 166 字
+      language=None  → 「It's really very simple...」英文原文
+    这是 Whisper 的**翻译**行为，不是转写。对「听见原文」是灾难。
+
+    语言检测本身可靠：英文演讲 en 99%，中文对话 zh 100%。
+    所以改成：配置指定语言但检测明显不是它 → 退成自动。
+
+    这条断言查代码里真的有检测 + 退让逻辑，不真跑（太慢）。
+    """
+    src = io.open(os.path.join(ROOT, "lib", "prosody.py"), encoding="utf-8").read()
+
+    if "detect_language" not in src:
+        return "没有调用 detect_language（英文会被翻译掉）"
+    # 必须真的在 transcribe_whisper 里
+    i = src.find("def transcribe_whisper")
+    j = src.find("def transcribe(wav_path", i)
+    body = src[i:j] if j > i else src[i:]
+    if "detect_language" not in body:
+        return "transcribe_whisper 里没有语言检测"
+    if 'language = "auto"' not in body:
+        return "检测到不符时没有退成 auto（会继续按错误语言转）"
+    return True
+
+
 def t_analyze_reports_frame_content():
     """画面逐格内容不能丢。
 
@@ -1184,6 +1212,7 @@ check("收紧时长保住 end", t_shrink_keeps_end)
 check("Whisper 默认开词级时间戳", t_whisper_word_timestamps)
 check("帧长按需（长音频放粗）", t_hop_adaptive)
 check("静音跳过转写", t_skip_transcribe_on_silence)
+check("语言自适应（不把英文翻成中文）", t_language_adaptive)
 check("锚点表进回执", t_anchor_in_receipt)
 check("分段保留原句粒度（不压缩成摘要）", t_segments_not_compressed)
 check("分段带 start/end", t_segments_keep_timestamps)
