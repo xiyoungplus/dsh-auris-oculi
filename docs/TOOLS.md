@@ -111,6 +111,50 @@ Whisper 模型名由 `audio.whisperModel` 配（small/medium/large-v3，默认 m
 「吃上天的早餐」「走路现在外面在下雨」），Whisper 全部修正。
 60 秒含人名的中英混说，SenseVoice 输出大量乱码，Whisper 干净。
 
+#### 锚点表（`anchors`）
+
+回执里每个声音单元都带「第几秒 + 原句」，可回指导航：
+
+```json
+{
+  "unit_id": "u1",
+  "audio_ref": "testdata/dialog30s.wav",
+  "t_start": 0.0, "t_end": 3.84,
+  "text_span": "現在我覺得大家還在堅持說我手作做的比AI做的好",
+  "kind": "speech",
+  "merge_of": null, "used_flag": null,
+  "f0Median": 158.0
+}
+```
+
+`t_start`/`t_end` 是**原音频的绝对秒**（用 `start` 截取时会补偿偏移）。
+完整表另存 `anchors.json`。
+
+**标记用过的单元**
+
+```
+POST /xiyoungtools/anchors-use
+  { prosodyId: "2026...", unit_ids: ["u1", "u3"] }
+
+GET /xiyoungtools/anchors?id=2026...
+  -> { anchors: [...], marked: 2, unjudged: 16 }
+```
+
+`used_flag` 三种状态：`null` 未判定 / `true` 用上 / `false` 明确没用上。
+**未判定不写成 false**——那会把「没核过」误判成「错配」。
+
+也支持 `prosodyPath`（直接给 prosody.json 路径）：
+任务从内存淘汰后（DSH 重启），仍能按路径查到锚点。
+
+**kind 的值**
+
+| 值 | 含义 |
+|---|---|
+| `speech` | 语音段 |
+| `background` | 背景段（静音 / 音乐 / 稳态噪声）|
+| `mixed` | 证据不足，介于两者之间 |
+| `null` | 算不出来（不默认成 speech）|
+
 #### 语义语言特征（`semantic: true`）
 
 用文字模型给每句标**可核对的语言特征**，**每条都带原文依据**，情绪留给读者判断。
