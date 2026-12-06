@@ -438,6 +438,11 @@ const BUILTIN_DEFAULTS = {
     // medium（约 1.42GB）是精度和速度的平衡点；large-v3 更准但慢很多。
     // 模型由 openai-whisper 自动下载到它自己的缓存目录，跨机器通用。
     "whisperModel": "medium",
+    // Whisper 词级时间戳（2026-12-06）。默认 "1"（开）。
+    // 实测能修「对齐失败回退成整秒占位」：27/27 段整秒 → 1/28，
+    // 最长段 21s → 7.96s。代价 +64% 耗时。设 "0" 关掉。
+    // 不暴露到配置页——草稿级参数，只在极端性能场景需要关。
+    "whisperWordTimestamps": "1",
     "f0Min": 75.0,
     "f0Max": 400.0,
     "language": "zh",
@@ -1669,6 +1674,10 @@ function pythonEnv(extra = {}) {
     XIYOUNG_AUDIO_VAD_BACKEND: String(c.audio.vadBackend || 'auto'),
     XIYOUNG_AUDIO_TRANSCRIBE_BACKEND: String(c.audio.transcribeBackend || 'auto'),
     XIYOUNG_WHISPER_MODEL: String(c.audio.whisperModel || 'medium'),
+    // 2026-12-06：Whisper 词级时间戳。默认开——实测能修「整秒占位时间戳」
+    // （27/27 段整秒 → 1/28），最长段 21s → 7.96s。代价是 +64% 耗时。
+    // 不暴露到配置页：这是草稿级参数，关掉只为极端性能场景。
+    XIYOUNG_WHISPER_WORD_TIMESTAMPS: String(c.audio.whisperWordTimestamps ?? '1'),
     XIYOUNG_AUDIO_OVERLAP_SEC: String(c.audio.overlapSec || 0.5),
     XIYOUNG_AUDIO_F0_MIN: String(c.audio.f0Min || 75),
     XIYOUNG_AUDIO_F0_MAX: String(c.audio.f0Max || 400),

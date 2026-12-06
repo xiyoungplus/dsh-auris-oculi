@@ -630,10 +630,29 @@ def transcribe_whisper(wav_path, model_name="medium", language="zh", device=None
         _WHISPER_CACHE[key] = model
 
     try:
+        # 2026-12-06：开 word_timestamps。
+        #
+        # 实测（BV1DL4y1B7p7 翻唱 174 秒，Whisper medium，CPU）：
+        #   默认      27 段，最长 21.00 秒，**27/27 段的时间戳是整秒**
+        #   words=True 28 段，最长  7.96 秒，整秒戳只剩 1/28
+        # 代价：106 秒 → 174 秒（+64%）。
+        #
+        # 为什么整秒戳是问题：Whisper 在唱歌/连续人声上会「对齐失败后回退成
+        # 整数占位」，于是 13 个字铺在 20 秒上，中间 7 秒伴奏被算进这句的区间。
+        # 开了 words 之后段边界按真实词边界重算（20.00→20.12、90.00→98.00），
+        # 幻想的 21 秒段被拆开。
+        #
+        # 边界（不许过度宣传）：它只修**段边界**，不修**段内切句**——
+        # 词级时间本身也是均匀铺开的猜测（实测 4 个字的起点完全相同）。
+        # 想按词隙切句反而更糟（16 段/最长 27 秒），因为歌词是连唱的。
+        #
+        # 关掉的方式：XIYOUNG_WHISPER_WORD_TIMESTAMPS=0
+        _word_ts = str(cfg_str("XIYOUNG_WHISPER_WORD_TIMESTAMPS", "1")).strip() not in ("0", "false", "no")
         result = model.transcribe(
             wav_path,
             language=None if str(language) == "auto" else str(language),
             verbose=False,
+            word_timestamps=_word_ts,
         )
     except Exception as e:
         print("[prosody] Whisper 转写失败：%s" % str(e)[:200], flush=True)

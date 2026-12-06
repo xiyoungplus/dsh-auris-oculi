@@ -2694,6 +2694,14 @@ window.__ModuleLoader__.load({
             'Whisper 模型，首次用会自动下载。small 快但错字多，medium 均衡'
           ),
 
+          row('词级时间戳',
+            select(a.whisperWordTimestamps ?? '1', [
+              { value: '1', label: '开 · 时间戳更准（慢约 60%）' },
+              { value: '0', label: '关 · 快，但可能出现整秒占位' }
+            ], (val) => save({ audio: { whisperWordTimestamps: val } })),
+            '开：段边界按真实词边界算，修「13 个字铺在 20 秒上」。关：省时间但可能有假长段'
+          ),
+
           row('转写块长',
             select(a.chunkSec, [
               { value: 5, label: '5 秒 · 最细' },

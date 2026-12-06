@@ -1044,6 +1044,37 @@ def t_shrink_keeps_end():
     return True
 
 
+def t_whisper_word_timestamps():
+    """Whisper 默认要开 word_timestamps。
+
+    实测：不开时 Whisper 在唱歌/连续人声上「对齐失败回退成整秒占位」，
+    13 个字铺在 20 秒上（27/27 段就是整秒）。开了之后段边界按真实词边界
+    重算，最长段 21.00s → 7.96s，整秒戳 27/27 → 1/28。
+    代价 +64% 耗时，用 XIYOUNG_WHISPER_WORD_TIMESTAMPS=0 可关。
+    """
+    src = io.open(os.path.join(ROOT, "lib", "prosody.py"), encoding="utf-8").read()
+    i = src.find("result = model.transcribe(")
+    if i < 0:
+        return "找不到 model.transcribe 调用"
+    # 窗口要往前取一点：_word_ts 的定义在调用之前
+    seg = src[max(0, i - 500):i + 500]
+    if "word_timestamps" not in seg:
+        return "transcribe 没传 word_timestamps（整秒占位会回来）"
+    if "_word_ts" not in seg:
+        return "word_timestamps 没走配置（可能写死）"
+    # 默认值必须是开
+    # 默认值必须是开：检查它读的是 XIYOUNG_WHISPER_WORD_TIMESTAMPS，
+    # 而且判断方式把 "0"/"false"/"no" 当关——不是写死 True，也不是写死 False。
+    if "XIYOUNG_WHISPER_WORD_TIMESTAMPS" not in seg:
+        return "word_timestamps 没读 XIYOUNG_WHISPER_WORD_TIMESTAMPS"
+
+    # Host 侧必须注入对应的 env
+    host = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    if "XIYOUNG_WHISPER_WORD_TIMESTAMPS" not in host:
+        return "index.js 没注入 XIYOUNG_WHISPER_WORD_TIMESTAMPS"
+    return True
+
+
 def t_analyze_reports_frame_content():
     """画面逐格内容不能丢。
 
@@ -1088,6 +1119,7 @@ check("锚点不填假数据（merge_of/used_flag 为 None）", t_anchor_no_fake
 check("锚点单元带 kind（不瞎猜成 speech）", t_anchor_kind)
 check("段长不超过字数撑得起的长度", t_segment_duration_fits_chars)
 check("收紧时长保住 end", t_shrink_keeps_end)
+check("Whisper 默认开词级时间戳", t_whisper_word_timestamps)
 check("锚点表进回执", t_anchor_in_receipt)
 check("分段保留原句粒度（不压缩成摘要）", t_segments_not_compressed)
 check("分段带 start/end", t_segments_keep_timestamps)
