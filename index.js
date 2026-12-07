@@ -22,6 +22,9 @@ export const name = 'xiyoungtools'
 export const inject = ['webServer', 'tools']
 
 const SCRIPT = fileURLToPath(new URL('./lib/video_watch.py', import.meta.url))
+// 2026-12-07 识图入口：图片走自己的脚本，不复用 video_watch.py
+//（它的入口假定输入是视频，喂图片会被 ffmpeg 当成视频流报错）。
+const IMAGE_SCRIPT = fileURLToPath(new URL('./lib/image_watch.py', import.meta.url))
 // 模型名一律在运行时用 resolveModel() 解析：工具参数 > config.json model.name > 内置默认。
 // 这里只保留一个兜底常量，绝不参与判断——之前的 `=== DEFAULT_MODEL` 守卫就是因为
 // 它是 null、而模型名是 'qwen3.5:4b'，永远不相等，把 video_summary 整个拦死了。
@@ -2124,6 +2127,8 @@ async function startAnalyze(source, options = {}) {
     finalized: false,
     videoSkipped: options.video === false,
     audioSkipped: options.audio === false,
+    // 2026-12-07：图片走单独的识图流水线，两条原有流水线都不跑
+    isImage: options.isImage === true,
   }
   analyzeJobs.set(id, job)
   pruneMap(analyzeJobs)
@@ -2238,6 +2243,65 @@ async function startAnalyze(source, options = {}) {
   // 两条流水线共用的输入：B 站链接用下载好的本地文件，其他直接用
   const actualSource = job.downloadedPath || source
 
+  // ---- 图片：走识图流水线，不跑音频/视频（2026-12-07）----
+  //
+  // 为什么单开一条分支而不是塞进视频流水线：
+  //   图片没有帧、没有时间戳、不需要解码成视频流。
+  //   实测直接喂给 video_watch.py / prosody.py 都会被 ffmpeg 判成"没有视频流"而失败。
+  //   所以图片用 IIMAGE_SCRIPT 直接原图交给视觉模型。
+  if (job.isImage) {
+    const imageDir = path.join(outDir, 'image')
+    mkdirSync(imageDir, { recursive: true })
+    const imageArgs = [IMAGE_SCRIPT, actualSource, '--outdir', imageDir]
+    if (options.model) imageArgs.push('--model', String(resolveModel(options.model)))
+    if (options.prompt) imageArgs.push('--prompt', String(options.prompt))
+    if (options.timeoutSec) imageArgs.push('--timeout', String(options.timeoutSec))
+    const child = spawn(PYTHON, imageArgs, {
+      cwd: ANALYZE_ROOT,
+      env: pythonEnv(modelEnvOverrides(options)),
+      windowsHide: true,
+    })
+    job.children.push(child)
+    child.stdout.setEncoding('utf8')
+    child.stderr.setEncoding('utf8')
+    child.stdout.on('data', (chunk) => appendAnalyzeLog(job, chunk))
+    child.stderr.on('data', (chunk) => appendAnalyzeLog(job, chunk))
+    child.on('error', (error) => {
+      job.videoError = String(error && error.message ? error.message : error)
+      appendAnalyzeLog(job, '[analyze] 识图启动失败：' + job.videoError)
+    })
+    child.on('close', (code) => {
+      // 2026-12-07：不能只靠 image.json 是否存在判断成败。
+      // 子进程写完文件就退出，但文件刷盘和 close 事件之间可能有毫秒级竞态，
+      // 实测第一次跑就踩到：日志写着「[image] done」，job 却判成 error。
+      // 加一档重试，同时把退出码记下来当兜底判据。
+      job.imageExitCode = code
+      const imageJsonPath = path.join(outDir, 'image', 'image.json')
+      const finish = () => {
+        job.videoDone = true
+        checkAnalyzeDone(job)
+      }
+      if (existsSync(imageJsonPath)) {
+        finish()
+      } else {
+        // 给刷盘一点时间（最多等 1.5 秒），仍没有就照常结束，
+        // 由 checkAnalyzeDone 用退出码判断。
+        let waited = 0
+        const timer = setInterval(() => {
+          waited += 150
+          if (existsSync(imageJsonPath) || waited >= 1500) {
+            clearInterval(timer)
+            finish()
+          }
+        }, 150)
+        if (timer.unref) timer.unref()
+      }
+    })
+    // 图片不走音频流水线
+    job.audioDone = true
+    return job
+  }
+
   // ---- 音频流水线 ----
   if (!job.audioSkipped) {
     const audioArgs = [PROSODY_SCRIPT, actualSource, '--outdir', audioDir]
@@ -2330,9 +2394,16 @@ function checkAnalyzeDone(job) {
   // 合并报告：两个子流程各自有报告，这里只判断有没有产出
   const audioJson = path.join(job.outDir, 'audio', 'prosody.json')
   const videoReport = path.join(job.outDir, 'video', 'report.md')
+  // 2026-12-07：图片的产物是 image/image.json（识图流水线）。
+  // 不加这一条，跑完的图片任务会被判成「两条流水线都没有产出结果」。
+  const imageJson = path.join(job.outDir, 'image', 'image.json')
   const hasAudio = existsSync(audioJson)
   const hasVideo = existsSync(videoReport)
-  if (hasAudio || hasVideo) {
+  const hasImage = existsSync(imageJson)
+  // 2026-12-07：图片任务用退出码兜底。
+  // 文件可能因刷盘时机读不到，但「子进程退出码 0」是确定的事实。
+  const imageOkByExit = job.isImage && job.imageExitCode === 0
+  if (hasAudio || hasVideo || hasImage || imageOkByExit) {
     job.status = 'done'
     job.stage = '已完成'
   } else {
@@ -2362,6 +2433,18 @@ function readAnalyzeAudio(job) {
 function readAnalyzeVideoReport(job) {
   try {
     return readFileSync(path.join(job.outDir, 'video', 'report.md'), 'utf8')
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 读识图结果（2026-12-07）。
+ * 图片任务只产出 image/image.json，没有音频/视频报告。
+ */
+function readAnalyzeImage(job) {
+  try {
+    return JSON.parse(readFileSync(path.join(job.outDir, 'image', 'image.json'), 'utf8'))
   } catch {
     return null
   }
@@ -2460,6 +2543,7 @@ async function waitForAnalyze(job, timeoutMs) {
 function analyzeToolResult(job) {
   const audio = readAnalyzeAudio(job)
   const videoReport = readAnalyzeVideoReport(job)
+  const image = readAnalyzeImage(job)
   const summary = (audio && audio.summary) || null
 
   // 2026-11-28：从视频报告里提标题和 UP 主。
@@ -2511,6 +2595,16 @@ function analyzeToolResult(job) {
       report: videoReport.slice(0, 12000),
       reportTruncated: videoReport.length > 12000,
       reportPath: path.join(job.outDir, 'video', 'report.md'),
+    } : null,
+    // 图片侧（2026-12-07 识图入口）：图片没有音频/视频，只有这一段
+    image: image ? {
+      ok: image.ok === true,
+      description: image.description || null,
+      model: image.model || null,
+      attempts: image.attempts || null,
+      elapsed: image.elapsed || null,
+      error: image.error || null,
+      jsonPath: path.join(job.outDir, 'image', 'image.json'),
     } : null,
     // 拼图清单（2026-12-02 恢复）。
     // 之前拼图只在目录里，结果不返回、前端不渲染——图等于丢了。
@@ -2688,23 +2782,30 @@ function buildCrossCheck(videoReport, transcript) {
 const analyzeTool = {
   name: 'toolbox_analyze',
   description:
-    '一站式分析一个视频或音频文件：同时做画面（逐帧观看 + 摘要）和声音（转写 + 韵律 + 变化点 + 说话人），最后给一份合并结果。'
-    + '适合「这个视频讲了什么、什么语气、哪里变了」这类一次问全的需求，不用分别调视频和音频工具。'
-    + 'source 支持本地路径、file://、直链，以及 B 站链接（会先自动下载，不需要你先用 video_summary 下）。'
+    '一站式分析一个视频、音频或图片：视频做画面（逐帧观看 + 摘要）+ 声音（转写 + 韵律 + 变化点 + 说话人）；'
+    + '图片直接交给视觉模型识别并返回描述。'
+    + '适合「这个视频讲了什么、什么语气、哪里变了」「这张图里有什么」这类一次问全的需求。'
+    + 'source 支持本地路径、file://、直链，以及 B 站链接（会先自动下载）。'
+    + '图片按扩展名识别（png/jpg/webp/bmp/gif/tif 等），走单独的识图流水线，不抽帧、不跑音频。'
     + '两条流水线并行跑，声音通常更快出结果。'
-    + '可以用 only 指定只做画面或只做声音。',
+    + '可以用 only 指定只做画面或只做声音；传图片时 only 无意义。',
   parameters: {
     type: 'object',
     properties: {
       source: {
     type: 'string',
-    description: '本地文件路径、file://、直链，或 B 站链接/BV 号。'
+    description: '本地文件路径、file://、直链，或 B 站链接/BV 号；也接受图片路径（png/jpg/webp/bmp/gif/tif）。'
       + 'B 站链接会先自动下载（约几秒到几分钟，看视频长度），然后两条流水线并行。'
   },
+      prompt: {
+        type: 'string',
+        description: '图片识别的提示词（仅图片有效）。默认让模型描述画面内容与关键细节；'
+          + '想问特定问题（比如「图里的表格第三行是什么」）就写在这里。',
+      },
       only: {
         type: 'string',
         enum: ['both', 'video', 'audio'],
-        description: '只做哪一路，默认 both。',
+        description: '只做哪一路，默认 both。传图片时此项无意义。',
       },
       // 2026-12-02：去掉写死的 enum ['qwen3.5:4b']。
       // 之前 agent 没法选别的已装视觉模型（用户本机装了 Qwen3-vl:8b-instruct，
@@ -2783,6 +2884,29 @@ const analyzeTool = {
         || value.analyzeId
       const lines = ['分析完成：' + shownTitle]
       if (value.uploader) lines.push('UP 主：' + value.uploader)
+
+      // 图片侧（2026-12-07 识图入口）。
+      // 图片任务没有音频/视频，只有这一段——必须独立渲染，
+      // 否则回执会走到下面的 a / v 判断里，什么都不显示。
+      if (value.image) {
+        const im = value.image
+        lines.push('')
+        lines.push('【图片】')
+        if (im.model) lines.push('  模型 ' + im.model
+          + (im.elapsed ? ' · ' + im.elapsed + ' 秒' : '')
+          + (im.attempts > 1 ? ' · 第 ' + im.attempts + ' 档' : ''))
+        if (im.ok && im.description) {
+          lines.push('')
+          for (const l of String(im.description).split(/\r?\n/)) lines.push('  ' + l)
+        } else if (im.error) {
+          lines.push('  识别失败：' + im.error)
+        }
+        lines.push('')
+        lines.push('  注：这是本机视觉模型看到的画面描述，不是原文考证；')
+        lines.push('      图里的文字、数字如需准确引用，请对照原图。')
+        return [{ type: 'text', text: lines.join('\n') }]
+      }
+
       const a = value.audio
       if (a) {
         lines.push('')
@@ -2883,6 +3007,8 @@ const analyzeTool = {
     const job = await startAnalyze(parsed.kind === 'local' ? parsed.path : parsed.url, {
       // B 站链接需要预下载（prosody 读不了 http，video_watch 能下）
       biliSource: isBili ? parsed.url : null,
+      // 2026-12-07：图片不走音频/视频流水线，走识图流水线
+      isImage: parsed.isImage === true,
       video: only !== 'audio',
       audio: only !== 'video',
       model: args && args.model,
@@ -3350,19 +3476,37 @@ const clips = new Map()
 
 const FFPROBE = findCommand('ffprobe', [path.join(process.env.ProgramData || 'C:\\ProgramData', 'chocolatey', 'bin')])
 
+/**
+ * 图片后缀（2026-12-07 识图入口）。
+ * 只认扩展名——图片和音频/视频靠扩展名区分，这是唯一可靠的判据。
+ */
+const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif', '.tif', '.tiff'])
+
+/** 路径是不是图片文件（按扩展名判断）。 */
+function isImagePath(p) {
+  if (!p) return false
+  return IMAGE_EXTS.has(path.extname(String(p)).toLowerCase())
+}
+
 function normalizeSource(raw) {
   const text = String(raw || '').trim().replace(/^"(.*)"$/, '$1').trim()
   if (!text) return null
   if (/^file:\/\//i.test(text)) {
     try {
-      return { kind: 'local', path: fileURLToPath(text) }
+      const p = fileURLToPath(text)
+      // 2026-12-07：图片在 kind 上仍算 local（调用方都按 local 取 path），
+      // 但加 isImage 标记，让识图流水线知道该走哪条路。
+      return { kind: 'local', path: p, isImage: isImagePath(p) }
     } catch {
       return null
     }
   }
-  if (text.startsWith('~')) return { kind: 'local', path: path.join(homedir(), text.slice(1)) }
+  if (text.startsWith('~')) {
+    const p = path.join(homedir(), text.slice(1))
+    return { kind: 'local', path: p, isImage: isImagePath(p) }
+  }
   if (/^[a-zA-Z]:[\\/]/.test(text) || text.startsWith('\\\\') || text.startsWith('/')) {
-    return { kind: 'local', path: text }
+    return { kind: 'local', path: text, isImage: isImagePath(text) }
   }
   if (/^BV[0-9A-Za-z]+$/.test(text)) return { kind: 'url', url: 'https://www.bilibili.com/video/' + text }
   try {
@@ -3373,7 +3517,7 @@ function normalizeSource(raw) {
   }
   try {
     const resolved = path.resolve(text)
-    if (existsSync(resolved)) return { kind: 'local', path: resolved }
+    if (existsSync(resolved)) return { kind: 'local', path: resolved, isImage: isImagePath(resolved) }
   } catch {
     /* unresolvable */
   }

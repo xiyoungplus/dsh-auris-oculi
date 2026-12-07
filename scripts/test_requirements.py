@@ -1165,6 +1165,63 @@ def t_language_adaptive():
     return True
 
 
+def t_image_entry():
+    """toolbox_analyze 要能吃图片。
+
+    实测（2026-12-07）：
+      喂 png 给 prosody.py → ffmpeg「Output file does not contain any stream」
+      喂 png 给 video_watch.py → ff_frame_thread_encoder_init failed
+      两条路都把图片当音频/视频解码，直接失败。
+
+    所以图片走单独的 image_watch.py，原图直接交给视觉模型。
+    """
+    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+
+    # 1) 要有图片后缀识别
+    if "IMAGE_EXTS" not in src:
+        return "没有 IMAGE_EXTS（图片不会被识别）"
+    i = src.find("const IMAGE_EXTS")
+    seg = src[i:i + 400]
+    for ext in (".png", ".jpg", ".webp"):
+        if ext not in seg:
+            return "IMAGE_EXTS 里缺 " + ext
+
+    # 2) normalizeSource 要给图片打标记
+    j = src.find("function normalizeSource")
+    body = src[j:j + 1800]
+    if "isImage" not in body:
+        return "normalizeSource 没给图片加 isImage 标记"
+
+    # 3) startAnalyze 要走图片分支
+    k = src.find("async function startAnalyze")
+    sb = src[k:k + 14000]
+    if "IMAGE_SCRIPT" not in sb:
+        return "startAnalyze 里没调用识图脚本"
+    if "job.isImage" not in sb:
+        return "startAnalyze 里没判断 isImage"
+
+    # 4) 判完成要看图片产物
+    m = src.find("function checkAnalyzeDone")
+    cb = src[m:m + 2200]
+    if "imageJson" not in cb:
+        return "checkAnalyzeDone 不看 image.json（图片任务会被判失败）"
+
+    # 5) 回执要带 image 字段，且 render 认得它
+    if "readAnalyzeImage" not in src:
+        return "没有 readAnalyzeImage"
+    if "image: image ?" not in src:
+        return "回执里没有 image 字段"
+    r = src.find("render: (_args, value)")
+    rb = src[r:r + 1200]
+    if "value.image" not in rb:
+        return "render 不认 image（图片结果不会显示）"
+
+    # 6) 识图脚本本身要存在
+    if not os.path.exists(os.path.join(ROOT, "lib", "image_watch.py")):
+        return "lib/image_watch.py 不存在"
+    return True
+
+
 def t_analyze_reports_frame_content():
     """画面逐格内容不能丢。
 
@@ -1213,6 +1270,7 @@ check("Whisper 默认开词级时间戳", t_whisper_word_timestamps)
 check("帧长按需（长音频放粗）", t_hop_adaptive)
 check("静音跳过转写", t_skip_transcribe_on_silence)
 check("语言自适应（不把英文翻成中文）", t_language_adaptive)
+check("toolbox_analyze 能吃图片", t_image_entry)
 check("锚点表进回执", t_anchor_in_receipt)
 check("分段保留原句粒度（不压缩成摘要）", t_segments_not_compressed)
 check("分段带 start/end", t_segments_keep_timestamps)

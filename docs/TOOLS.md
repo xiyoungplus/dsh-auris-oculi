@@ -51,10 +51,30 @@
 toolbox_analyze({ source: "video.mp4" })
 toolbox_analyze({ source: "BV1xx411c7mD", only: "audio" })
 toolbox_analyze({ source: "a.wav", start: 30, duration: 60 })
+toolbox_analyze({ source: "screen.png" })                        // 识图
+toolbox_analyze({ source: "table.png", prompt: "第三行是什么" })  // 带问题识图
 ```
 
 视频走「抽帧拼图 + 视觉模型」，音频走「韵律 + 转写」，两条流水线并行。
 `only` 可以只要其中一路。**B 站链接直接吃，不需要先单独下载。**
+
+**图片**（png/jpg/jpeg/webp/bmp/gif/tif/tiff）走单独的识图流水线：
+原图直接交给视觉模型，不抽帧、不加时间戳、不跑音频。实测 800×500 的图约 17 秒出描述。
+
+```json
+{
+  "ok": true,
+  "image": {
+    "ok": true,
+    "model": "qwen3.5:4b",
+    "elapsed": 17.2,
+    "description": "{ \"image_description\": \"...\", \"key_details\": [...] }"
+  }
+}
+```
+
+> 视觉模型会看错字，尤其是小字、艺术字、表格数字。
+> 它的产物是「可核对的观察」，不是原文——要引用图里的文字请对照原图。
 
 **画面质量取决于 `video.*` 配置**（分辨率、拼图宽、每格帧数）。想看清屏幕上的字，
 把 `video.sheetWidth` 和 `frameWidth` 调大——代价是慢。
