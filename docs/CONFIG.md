@@ -149,7 +149,7 @@ POST /xiyoungtools/config { reset: true }
 
 ---
 
-### 完整清单（49 项）
+### 完整清单（51 项）
 
 分组顺序与配置页一致。括号里是内置默认值。
 
@@ -183,13 +183,15 @@ POST /xiyoungtools/config { reset: true }
 - `video.perRow` = `2`
 - `video.maxSheetsHardCap` = `200`
 
-**audio**（9 项）
+**audio**（11 项）
 
 - `audio.chunkSec` = `8.0`
 - `audio.overlapSec` = `0.5`
-- `audio.vadBackend` = `"silero"`
+- `audio.vadBackend` = `"auto"`
 - `audio.transcribeBackend` = `"auto"`
 - `audio.whisperModel` = `"medium"`
+- `audio.whisperWordTimestamps` = `"1"`
+- `audio.skipTranscribeOnSilence` = `"1"`
 - `audio.f0Min` = `75.0`
 - `audio.f0Max` = `400.0`
 - `audio.language` = `"zh"`
@@ -197,13 +199,20 @@ POST /xiyoungtools/config { reset: true }
 
 **speaker**（7 项）
 
-- `speaker.diarizeBackend` = `"auto"`
+- `speaker.diarizeBackend` = `"resemblyzer"`
 - `speaker.diarizeSpeakers` = `0`
 - `speaker.diarizeMinSpeakers` = `0`
 - `speaker.diarizeMaxSpeakers` = `0`
 - `speaker.diarizeWindow` = `2.0`
 - `speaker.backend` = `"auto"`
 - `speaker.modelPath` = `""`
+
+> `speaker.diarizeBackend` 和 `speaker.backend` 不是一项，两者都叫“后端”但方向相反：
+> 前者决定**怎么切分说话人**，可选只有 `resemblyzer` / `pyannote`，**不接受 `"auto"`**
+> （[lib/speaker_diarize.py](../lib/speaker_diarize.py) 收到非法值会 `SystemExit`）；
+> 后者决定**声纹嵌入用哪个模型**，可选 `auto` / `resemblyzer` / `campplus`。
+> 曾经的坑：`diarizeBackend` 被误写或误填成 `"auto"`，运行直接报
+> `未知后端 'auto'（可选 resemblyzer / pyannote）`。
 
 **changes**（6 项）
 

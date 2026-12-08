@@ -104,7 +104,7 @@ prosody_analyze({ source: "a.wav", semantic: true })   // 加语言特征
 
 | 组 | 字段 | 测什么 |
 |---|---|---|
-| 韵律 | `f0Median` `semitoneRange` `trendSemitone` `jitterMedian` `jitterP90` `voicedRatio` `unvoicedRatio` `silenceRatio` `dbMedian` `dbMax` | 音高、音域、微颤、清浊、响度 |
+| 韵律 | `f0Median` `semitoneRange` `trendSemitone` `pitchOscillationMedian` `pitchOscillationP90` `voicedRatio` `unvoicedRatio` `silenceRatio` `dbMedian` `dbMax` | 音高、音域、微颤、清浊、响度 |
 | 频谱 | `spectralCentroid` `spectralRolloff` `spectralFlatness` `hnrMedian` `hnrP10` | 音色亮度、高频边界、噪声性、嗓音沙哑度 |
 | 音强包络 | `dbRange` `dbStd` `dbSwing` `dbJitter` | 音量动态范围、起伏快慢 |
 | 语速 | `charsPerSec` `speechDensity` `segmentCount` `avgSegmentSec` | 每秒字速、说话占比 |

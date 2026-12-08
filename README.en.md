@@ -16,7 +16,7 @@ This plugin turns them into checkable output. **Six blocks, each measuring only 
 |---|---|---|
 | **Semantics** | speech → text, two backends available | text + per-sentence timings |
 | **Anchors** | each sentence → which second of the original audio | `unit_id` + `t_start`/`t_end` + span |
-| **Acoustics** | speech → objective numbers; also flags "this is not speech" | 36 summary metrics + per-frame curves |
+| **Acoustics** | speech → objective numbers; also flags "this is not speech" | a set of objective metrics + per-frame curves |
 | **Visuals** | video → contact sheets + model description + subtitles | visual report |
 | **Image** | image → model description | description (`prompt` asks a specific question) |
 | **Cross-check** | transcription and visuals side by side, **annotated, not adjudicated** | crossCheck block |
