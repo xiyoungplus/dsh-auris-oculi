@@ -1,6 +1,6 @@
 # Auris Oculi 感知工具箱
 
-给 agent 装上**耳朵和眼睛**：把一段视频或音频变成**能核对的字**、**能复现的数**、**能对照的画面**。
+给 agent 装上**耳朵和眼睛**：把一段视频、音频或图片变成**能核对的字**、**能复现的数**、**能对照的画面**。
 
 > auris（耳）+ oculi（眼），拉丁语。
 
@@ -14,16 +14,40 @@
 人听一段声音能说出很多：**说了什么**、怎么说的、声音抖不抖、有没有背景声。
 但这些**感觉**没法量化，也就没法比较、没法复核。
 
-插件负责四件事，**每一件都只做测量，不做判断**：
+插件负责六件事，**每一件都只做测量，不做判断**：
 
 | 块 | 做什么 | 产物 |
 |---|---|---|
 | **转写** | 声音 → 字，两个后端可选 | 文本 + 逐句时间点 |
+| **锚点** | 每句话 → 原音频第几秒 | `unit_id` + `t_start`/`t_end` + 原句 |
 | **声学** | 声音 → 客观数字；顺带认出「这不是说话」 | 36 个汇总指标 + 逐帧曲线 |
-| **画面** | 视频 → 拼图 + 模型描述 + 字幕 | 画面报告（含 `字幕：` 行） |
+| **画面** | 视频 → 拼图 + 模型描述 + 字幕 | 画面报告（含 `字幕：` 行）|
+| **识图** | 图片 → 模型描述 | 画面描述（`prompt` 可问指定问题）|
 | **印证** | 把转写和画面摆在一起，**只标注，不裁决** | crossCheck 段 |
 
-### 两块边界，写清楚
+### 锚点：每句话能指回原音频
+
+转写给的是「说了什么」，锚点补的是「**这句话在第几秒**」——两者是「可核对」的前提。
+
+```json
+{
+  "unit_id": "u1",
+  "audio_ref": "testdata/dialog30s.wav",
+  "t_start": 0.0, "t_end": 3.84,
+  "text_span": "現在我覺得大家還在堅持說我手作做的比AI做的好",
+  "kind": "speech",
+  "merge_of": null, "used_flag": null,
+  "f0Median": 158.0, "dbMedian": -9.1
+}
+```
+
+`t_start`/`t_end` 是**原音频的绝对秒**（用 `start` 截取时会补偿偏移）。
+
+- `merge_of` / `used_flag` 编不出来的值就留 `null`——**锚点表是依据，里面出现假值整张表就不能用**
+- `used_flag` 由生成侧回填（`POST /xiyoungtools/anchors-use`），三种状态分明：
+  `null` 未判定 / `true` 用上 / `false` 明确没用上。**未判定不写成 false**
+
+### 三块边界，写清楚
 
 **一、不判断情绪。**
 真实说话上，纯声学 7 类情绪分类实测 **34.3%**（随机 14.3%）——这条路走过一轮，是方向错了，不是没调好。
@@ -34,6 +58,10 @@
 「一致」没有信息量。crossCheck 只做客观标注：列出画面里的字幕行、统计有/无字幕，
 两路都没有时明说「既没有画面佐证，也没有转写」。**判定留给读者。**
 实测无字幕是常态——48 格里 23 格没字幕，45 格里 14 格没字幕。
+
+**三、识图给的是「模型看到的」，不是原文。**
+视觉模型会看错字，尤其是小字、艺术字、表格数字。图片识别的产物和转写一样，
+是**可核对的观察**，不是可以直接引用的原文。
 
 ---
 
@@ -65,8 +93,8 @@ npm install -g dsh-auris-oculi
 
 | 后端 | 速度 | 准确 | 装什么 |
 |---|---|---|---|
-| SenseVoice | 快 | 中文同音字偶尔错（「一块真的」→ 实为「真的」） | `sherpa-onnx` + 模型 |
-| **Whisper** | CPU 约 0.7 倍实时 | **明显更准**：人名、中英混说 | `openai-whisper` + 模型文件 |
+| SenseVoice | 快（约 10 倍实时）| 中文同音字偶尔错（「一块真的」→ 实为「真的」）| `sherpa-onnx` + 模型 |
+| **Whisper** | CPU 约 0.7–1.5 倍实时 | **明显更准**：人名、中英混说 | `openai-whisper` + 模型文件 |
 
 `audio.transcribeBackend` 取值 `auto`（默认，有 SenseVoice 就用）/ `sensevoice` / `whisper`。
 想要最准就填 `whisper`。
@@ -78,6 +106,20 @@ npm install -g dsh-auris-oculi
 **Whisper 首次运行会从网上下载模型（medium 约 1.4 GB）**，下到 `~/.cache/whisper/`。
 这之后所有识别都在本机完成。只想完全离线，就先用 SenseVoice，或提前把模型文件放好。
 CUDA 不可用时自动走 CPU，只是慢。
+
+#### Whisper 的一些内建行为（2026-12 实测）
+
+- **默认开词级时间戳**（`XIYOUNG_WHISPER_WORD_TIMESTAMPS=1`）。
+  不开时 Whisper 在唱歌/连续人声上会「对齐失败回退成整秒占位」——
+  实测 27/27 段的时间戳都是整数，13 个字铺在 20 秒上。
+  开了之后最长段 21.00s → 7.96s，整秒戳 27/27 → 1/28。**代价约 +64% 耗时**，可在配置页关。
+- **语言自适应**：配置 `audio.language=zh` 时，先做一次语言检测；
+  检测明显不是中文（置信度 < 50%）就按检测结果转写。
+  不这样的话，**英文音频会被 Whisper 强行翻译成中文**——实测英文演讲 3 次都出中文译文。
+- **静音跳过转写**：VAD 判定全程无人声（speech 占比 < 1%）时跳过转写。
+  实测菜市场 110 秒纯环境音，Whisper 花 310 秒转出 70 字幻觉；跳过之后 28 秒。
+- **帧长按需**：音频 ≥ 300 秒时分析帧长自动从 10ms 放粗到 20ms（基频计算快 2.4 倍）。
+  短音频不受影响。
 
 ### 模型
 
@@ -122,9 +164,9 @@ CUDA 不可用时自动走 CPU，只是慢。
 
 | 工具 | 做什么 | 可靠性 |
 |---|---|---|
-| `toolbox_analyze` | 一条视频/音频，画面+声音同时看（直接吃 B 站链接），回执带 crossCheck | 好 |
+| `toolbox_analyze` | 一条视频/音频/图片：视频画面+声音同时看（直接吃 B 站链接），回执带 crossCheck 和锚点；**图片直接识别** | 好 |
 | `media_clip` | 从视频/音频截一段 | 好 |
-| `prosody_analyze` | 客观数字 + 转写 + 变化点（+ 可选：语言特征、说话人） | 好（数字本身） |
+| `prosody_analyze` | 客观数字 + 转写 + 锚点 + 变化点（+ 可选：语言特征、说话人） | 好（数字本身） |
 | `speaker_compare` | 两条音频像不像同一个人 | **好**（4 秒以上） |
 | `speaker_diarize` | 一段录音谁在第几秒说 | ⛔ **真实录音上分不开人**，见下 |
 | `toolbox_job` | 查任务进度（一个入口查所有任务） | 好 |
@@ -142,7 +184,7 @@ CUDA 不可用时自动走 CPU，只是慢。
 ```
 分析         ← B 站链接 / 本地文件，自动分流
 截取与韵律    ← 子标签：截取 | 韵律与转写 | 声纹
-配置         ← 预设 + 47 个配置项 + 缓存清理
+配置         ← 预设 + 51 个配置项 + 缓存清理
 ```
 
 各页面的功能和操作 → [界面说明](docs/UI.md)
@@ -155,7 +197,7 @@ CUDA 不可用时自动走 CPU，只是慢。
 工具参数 > 环境变量 > config.json > 预设 > 内置默认
 ```
 
-7 个分组、47 个配置项：`model` `video` `audio` `speaker` `changes` `limits` `ui`
+7 个分组、51 个配置项：`model` `video` `audio` `speaker` `changes` `limits` `ui`
 
 最常用的几个（**★ 的只能在 `config.json` / 环境变量里改，配置页没有**）：
 
@@ -173,7 +215,7 @@ CUDA 不可用时自动走 CPU，只是慢。
 | ★ `video.sceneThreshold` | `smart` 模式的画面变化阈值 | 0.3 |
 | `speaker.backend` | 声纹后端 | `auto` |
 
-完整列表（47 项）→ [配置参考](docs/CONFIG.md)
+完整列表（51 项）→ [配置参考](docs/CONFIG.md)
 
 ---
 
@@ -185,7 +227,7 @@ CUDA 不可用时自动走 CPU，只是慢。
 | [安装指南](docs/INSTALL.md) | 依赖清单、每个坑的解法、换机器 |
 | [工具手册](docs/TOOLS.md) | 8 个工具的参数和限制 |
 | [界面说明](docs/UI.md) | 三个标签页怎么用 |
-| [配置参考](docs/CONFIG.md) | 47 个配置项 |
+| [配置参考](docs/CONFIG.md) | 51 个配置项 |
 | [实现细节](docs/DETAIL.md) | 算法怎么做的、阈值怎么定的 |
 | [声纹可靠性实测](docs/speaker-reliability.md) | 24 说话人的完整数据 |
 | [情绪可行性实测](docs/emotion-findings.md) | 六套语料的测试结论 |
@@ -221,6 +263,40 @@ CUDA 不可用时自动走 CPU，只是慢。
   只在同一条音频内部可比；**跨录音比音量请用 `lufsIntegrated` / `lufsRange`**（LUFS）。
   详见 [指标使用指南](docs/metrics-guide.md)。
 - **跨设备未验证**：换麦克风、换嘈杂环境还没测。
+
+---
+
+## 版本与安装方式
+
+当前版本 **0.30.0**。完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+
+### 三种装法
+
+| 方式 | 命令 | 说明 |
+|---|---|---|
+| **npm（推荐）** | `dsh plugin add dsh-auris-oculi` | 从 npm 装已发布版本 |
+| **GitHub** | `dsh plugin add https://github.com/xiyoungplus/dsh-auris-oculi` | 从仓库装，跟着 main 走 |
+| **本地开发** | 见 [switch-mode.md](docs/switch-mode.md) | profile 里 link 到源码目录 |
+
+装完在 DSH 的 Plugins 面板启用，左侧栏会出现入口。
+
+> **npm 与 GitHub 的关系**：两者版本号一致，但 npm 发布依赖于本机 token，
+> 偶尔会落后一两个提交。想要最新代码请用 GitHub 方式。
+
+### 发布前检查
+
+发布新版本前必须全绿：
+
+```bash
+node scripts/test-host.mjs        # Host 单元测试
+node scripts/audit-config.mjs     # 配置项三处齐（每个配置项都要有通路）
+node scripts/smoke.mjs
+python scripts/test_requirements.py
+python scripts/test_oscillation.py
+```
+
+`audit-config.mjs` 是硬门槛——**新增配置项如果只在 Python 里读、没注入环境变量、没上配置页，
+这个检查会红**。加配置项时三处要一起改。
 
 ---
 

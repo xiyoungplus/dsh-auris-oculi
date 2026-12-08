@@ -11,7 +11,7 @@
 
 **这是一个「测量声音 + 标注语言」的工具，不是「判断情绪」的工具。**
 
-核心的 27 个数字（基频、音域、微颤、频谱、包络、语速）都是可验证、可复现的。
+核心的客观数字（基频、音域、微颤、频谱、包络、语速）都是可验证、可复现的。
 `prosody_analyze({ semantic: true })` 还会给每句标**带原文依据的语言特征**。
 但「这段是什么情绪」做不到——真实说话的 7 类情绪分类只有 34.3%，随机是 14.3%。
 
@@ -78,7 +78,7 @@
 ```bash
 node scripts/test-host.mjs                      # 路由/配置/清理/labels 保护/编码/多后端
 node scripts/smoke.mjs                          # client.js 真渲染
-node scripts/audit-config.mjs                   # 47 个配置项都有通路
+node scripts/audit-config.mjs                   # 配置项三处齐检查
 python scripts/test_requirements.py             # 需求回归（语义/非言语/探测等）
 python scripts/regression_content_class.py      # nonverbal 分类未退化
 python scripts/test_oscillation.py              # 音高振荡 / 滑移
@@ -156,7 +156,7 @@ node scripts/test-envcard.mjs                   # 安装卡片
 | `cordis.patch.yml` | DSH 插件挂载声明 |
 | `scripts/test-host.mjs` | Host 半单测（隔离目录，不碰真实数据） |
 | `scripts/smoke.mjs` | client.js 真渲染冒烟 |
-| `scripts/audit-config.mjs` | 47 个配置项 × 工具参数 × 环境变量交叉检查 |
+| `scripts/audit-config.mjs` | 配置项 × 工具参数 × 环境变量交叉检查 |
 | `scripts/regression_content_class.py` | nonverbal 分类回归（需 testdata/） |
 | `scripts/check_after_restart.py` | 重启后自检（编码修复是否生效） |
 
@@ -220,7 +220,7 @@ sys.path.insert(0, HERE)   # import prosody
 |---|---|---|
 | `toolbox_analyze` | **一站式**：视频/音频，画面+声音同时（直接吃 B 站链接）| 好 |
 | `media_clip` | 片段截取 | 好 |
-| `prosody_analyze` | 27 个客观数字 + 转写 + 变化点 + 语义语言特征 + 非言语 | 好（数字） |
+| `prosody_analyze` | 客观数字 + 转写 + 锚点 + 变化点 + 语义语言特征 + 非言语 | 好（数字） |
 | `speaker_compare` | 两条音频像不像同一个人 | **好**（4 秒以上） |
 | `speaker_diarize` | 说话人分离 | ⚠️ **不可当结论用**，必看 caveats / contrast / pairSpan |
 | `toolbox_job` | **统一查任务** | 好 |
@@ -265,7 +265,7 @@ sys.path.insert(0, HERE)   # import prosody
 三层优先级：`工具参数 > 环境变量 > config.json > 预设 > 内置默认`
 
 7 个分组：`model` `video` `audio` `speaker` `changes` `limits` `ui`
-**47 个配置项**，每个都有明确通路（`scripts/audit-config.mjs` 会检查）
+**51 个配置项**，每个都有明确通路（`scripts/audit-config.mjs` 会检查）
 4 个预设：`low` `balanced` `high` `cpu`
 
 ### 说话人嵌入后端（0.20.0 新增）

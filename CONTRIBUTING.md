@@ -79,7 +79,7 @@ New-Item -ItemType Junction -Path "$prof\node_modules\dsh-auris-oculi" `
 ```powershell
 node scripts/test-host.mjs                      # 路由/配置/清理/编码/多后端
 node scripts/smoke.mjs                          # client.js 真渲染
-node scripts/audit-config.mjs                   # 47 个配置项都有通路
+node scripts/audit-config.mjs                   # 配置项三处齐检查
 python scripts/test_requirements.py             # 需求回归（语义/非言语/探测等）
 python scripts/regression_content_class.py      # nonverbal 分类（需要 testdata/）
 python scripts/test_oscillation.py              # 音高振荡 / 滑移（六条合成音频，自包含）

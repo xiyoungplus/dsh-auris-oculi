@@ -1,7 +1,7 @@
 # Auris Oculi
 
-A DSH plugin that puts a set of **fully local** audio/video tools behind one sidebar entry.
-The analysis itself (prosody, OCR, transcription) runs on this machine and is not uploaded.
+A DSH plugin that puts a set of **fully local** audio/video/image tools behind one sidebar entry.
+The analysis itself (prosody, OCR, transcription, image recognition) runs on this machine and is not uploaded.
 The only network traffic is downloading a model file once, if you choose Whisper.
 
 ## What it does
@@ -10,23 +10,58 @@ A person hearing a clip can say a lot: **what was said**, the tone, whether the 
 whether there is background noise. But those *feelings* cannot be quantified, so they cannot be
 compared or checked.
 
-This plugin turns both into checkable output:
+This plugin turns them into checkable output. **Six blocks, each measuring only — never judging:**
 
-- **Semantics**: what each sentence says and the language features it carries (fillers,
-  postposed adverbials, emphasis words, mis-starts…), **each backed by the original text** —
-  the emotion is left to the reader;
-- **Acoustics**: objective numbers (pitch, range, jitter, loudness, speech rate), each
-  reproducible and comparable.
-
-| Median F0 152 Hz | Range 11.3 semitones | Jitter 0.38 |
+| Block | What it does | Output |
 |---|---|---|
-| Loudness swing 3.2 dB | 3.3 chars/sec | HNR 4.9 |
+| **Semantics** | speech → text, two backends available | text + per-sentence timings |
+| **Anchors** | each sentence → which second of the original audio | `unit_id` + `t_start`/`t_end` + span |
+| **Acoustics** | speech → objective numbers; also flags "this is not speech" | 36 summary metrics + per-frame curves |
+| **Visuals** | video → contact sheets + model description + subtitles | visual report |
+| **Image** | image → model description | description (`prompt` asks a specific question) |
+| **Cross-check** | transcription and visuals side by side, **annotated, not adjudicated** | crossCheck block |
 
-27 acoustic numbers, every one reproducible, comparable, and verifiable by others.
+### Anchors: every sentence points back to its second
 
-**It does not judge emotion**: 7-class classification on real speech reaches only **34.3%**
-against a 14.3% chance baseline. That road has already been walked. The plugin reports "what was
-said" and "how the voice is produced"; the judgement is left to you.
+Transcription answers "what was said"; anchors add "**which second was it**" —
+together they make the result checkable.
+
+```json
+{
+  "unit_id": "u1",
+  "audio_ref": "testdata/dialog30s.wav",
+  "t_start": 0.0, "t_end": 3.84,
+  "text_span": "現在我覺得大家還在堅持說我手作做的比AI做的好",
+  "kind": "speech",
+  "merge_of": null, "used_flag": null,
+  "f0Median": 158.0, "dbMedian": -9.1
+}
+```
+
+`t_start`/`t_end` are **absolute seconds in the original audio** (offset compensated when `start` is used).
+
+- `merge_of` / `used_flag` stay `null` when there is no real value to put there —
+  **an anchor table is evidence; one fabricated value makes the whole table unusable**
+- `used_flag` is filled in by the generation side (`POST /xiyoungtools/anchors-use`), three distinct states:
+  `null` unjudged / `true` used / `false` explicitly not used. **Unjudged is never written as false**
+
+## Three boundaries, stated plainly
+
+**1. It does not judge emotion.**
+7-class acoustic classification on real speech reaches only **34.3%** against a 14.3% chance baseline.
+That road has already been walked — it was wrong, not undertuned. The plugin reports "what was said"
+and "how the voice is produced"; the judgement is left to you.
+
+**2. It does not decide whether visuals and transcription agree.**
+Visuals come from OCR (misreads characters), transcription from ASR (mishears sounds).
+Two fallible sources cross-confirming each other yield no information. crossCheck only annotates
+objectively: lists subtitle lines from the visuals, counts with/without subtitles, and says plainly
+"neither visual evidence nor transcription" when both are missing. **The verdict is left to the reader.**
+Missing subtitles are the norm in practice — 23 of 48 cells, 14 of 45 cells.
+
+**3. Image recognition reports what the model saw, not the source text.**
+Vision models misread characters, especially small text, stylised fonts, and table digits.
+Like transcription, its output is a **checkable observation**, not text you can quote directly.
 
 ## Three things to know up front
 
@@ -223,9 +258,9 @@ Plus at the system level: `ffmpeg` (required), `Ollama + qwen3.5:4b` (video only
 
 | Tool | Required | Notes |
 |---|---|---|
-| `toolbox_analyze` | `source` | Frames + sound together (takes Bilibili links directly) |
+| `toolbox_analyze` | `source` | Frames + sound together (takes Bilibili links directly), returns crossCheck and anchors; **images are recognized directly** (`prompt` asks a specific question) |
 | `media_clip` | `source` `start` | Cut a segment |
-| `prosody_analyze` | `source` | 27 numbers + transcript + change points + semantic features |
+| `prosody_analyze` | `source` | 36 numbers + transcript + anchors + change points + semantic features |
 | `speaker_compare` | `a` `b` | **Synchronous**; two clips, same person? |
 | `speaker_diarize` | `source` | **Unreliable** — read caveats |
 | `toolbox_job` | `id` | **Unified job lookup** (one entry for every job kind) |
@@ -285,6 +320,38 @@ Verified against pure tones at 16 kHz:
 - **Jitter needs multiple samples**: a single clip's jitter figure may just be noise
 - **Speaker tools need long clips**: below 4 seconds, "not the same person" is unreliable; 8 seconds is where it stabilises
 - **Not verified across devices**: a different microphone or a noisier environment has not been tested
+
+---
+
+## Versions and install paths
+
+Current version **0.30.0**. Full history in [CHANGELOG.md](CHANGELOG.md).
+
+| Path | Command | Notes |
+|---|---|---|
+| **npm (recommended)** | `dsh plugin add dsh-auris-oculi` | Installs a published npm version |
+| **GitHub** | `dsh plugin add https://github.com/xiyoungplus/dsh-auris-oculi` | Follows `main` |
+| **Local dev** | see [switch-mode.md](docs/switch-mode.md) | Profile links to the source checkout |
+
+After installing, enable it in DSH's Plugins panel; a sidebar entry appears.
+
+> **npm vs GitHub**: version numbers match, but npm publishing depends on a local token and can
+> lag a commit or two. For the latest code use the GitHub path.
+
+### Pre-release checks
+
+All of these must pass before publishing:
+
+```bash
+node scripts/test-host.mjs        # Host unit tests
+node scripts/audit-config.mjs     # every config key must have a path
+node scripts/smoke.mjs
+python scripts/test_requirements.py
+python scripts/test_oscillation.py
+```
+
+`audit-config.mjs` is a hard gate — **a config key that is only read in Python, never injected into
+the environment, and absent from the settings page turns this check red**. Add all three together.
 
 ## License
 
