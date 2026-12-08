@@ -752,6 +752,49 @@ def t_speaker_label_behavior():
     return True
 
 
+def t_speaker_label_threshold():
+    """audit-code #9：threshold 必须是返回结构的顶层键，日志才取得到。
+
+    2026-12-08 之前的 bug：main 里打 spk.get("threshold") or 0，
+    值取不到就被抹成「阈值 0 Hz」，日志恒为 0，看不出是真 0 还是没取到。
+    """
+    if not hasattr(P, "label_speakers_by_f0"):
+        return "没有 label_speakers_by_f0"
+
+    def mk(start, f0):
+        return {"start": start, "end": start + 1.0, "text": "x", "f0Median": f0}
+
+    # 可分：顶层要有真实阈值，且落在两簇之间（100 段 / 220 段 → 160 附近）
+    segs = [mk(0, 105), mk(2, 112), mk(4, 98),
+            mk(6, 220), mk(8, 235), mk(10, 212)]
+    r = P.label_speakers_by_f0(segs)
+    if not r["separable"]:
+        return "两组明显不同的说话人却判成不可分"
+    thr = r.get("threshold")
+    if thr is None:
+        return "可分时顶层没有 threshold（日志会退化成没读数）"
+    if not (110 < thr < 215):
+        return "threshold=%r 不在两簇之间（100 段 / 220 段）" % (thr,)
+
+    # 不可分：顶层要有 threshold 键，值为 None —— 不能是 0，不能缺键
+    single = [mk(i * 2, 198 + (i % 4)) for i in range(6)]
+    r2 = P.label_speakers_by_f0(single)
+    if r2["separable"]:
+        return "单峰分布却标成了两组"
+    if "threshold" not in r2:
+        return "不可分时返回结构缺 threshold 键"
+    if r2["threshold"] is not None:
+        return "不可分时 threshold 应为 None，得到 %r（0 会印成「阈值 0 Hz」）" % (r2["threshold"],)
+
+    # 打印处不能再拿 0 兜底冒充读数。
+    # 查代码，不查注释——注释里引用了旧写法（说明修了什麼），查原文会误报。
+    src = io.open(os.path.join(ROOT, "lib", "prosody.py"), encoding="utf-8").read()
+    code = "\n".join(line.split("#", 1)[0] for line in src.splitlines())
+    if 'spk.get("threshold") or 0' in code:
+        return "打印处还在用 spk.get(\"threshold\") or 0 把缺失抹成 0"
+    return True
+
+
 def t_speaker_label_in_receipt():
     """说话人标注要真的进回执正文（不只是算了）。
 
@@ -1277,6 +1320,7 @@ check("分段带 start/end", t_segments_keep_timestamps)
 check("分段拼接不丢内容", t_no_content_loss)
 check("句级说话人标注函数存在且接进主流程", t_speaker_label_fn)
 check("说话人标注行为正确（两组能分/单峰拒绝）", t_speaker_label_behavior)
+check("说话人标注阈值在返回结构顶层（日志不恒为 0 Hz）", t_speaker_label_threshold)
 check("说话人标注真的进回执", t_speaker_label_in_receipt)
 check("没标点的转写会补分隔符", t_punct_added)
 check("补标点不改字（有字数校验）", t_punct_keeps_words)

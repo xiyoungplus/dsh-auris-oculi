@@ -776,6 +776,96 @@ console.log('\n=== 配置包装函数：不许裸引用（同类错误全量扫�
     offenders.length === 0 ? true : '发现 ' + offenders.length + ' 处：\n      ' + offenders.join('\n      ')))
 }
 
+// ---------------------------------------------------------------------
+// labels.json 损坏时必须拒绝写入（2026-12-08，readLabels 吞错回归）
+//
+// 事故：readLabels 是个 catch-all 返回 []。
+//   文件损坏 → 读成空列表 → addLabel 往里 push 一条 → 覆盖写回。
+//   结果：整个历史被一条新笔记替换掉（现场实测 1212 条）。
+//   全程没有报错，用户以为「存上了」。
+//
+// 为什么必须单独测：
+//   这类 bug 的可怕之处是**没有症状**——接口回 200，文件也写成功了，
+//   只是旧数据没了。所以断言不能只看状态码，必须比对文件内容一个字节没变。
+// ---------------------------------------------------------------------
+console.log('\n=== labels.json：损坏时拒绝写入，不吞错 ===')
+{
+  const archived = labelsBefore
+
+  // ---- A：文件损坏（截断的 JSON）→ 不写入 + 明确报错 ----
+  // 用真实截图场景里的形态：写到一半断电，JSON 只有前半截
+  const broken = '[{"id":"a","note":"断在半截'
+  writeFileSync(LABELS, broken, 'utf8')
+
+  const post = await call('POST', '/xiyoungtools/labels', { body: { note: '新笔记' } })
+  check('损坏时 POST 不返回 200', () => (
+    post.status !== 200 ? true : '接口假装成功了（200）—— 这正是丢数据的那条路'))
+  check('损坏时返回 400 而不是 500', () => (
+    post.status === 400 ? true : 'status=' + post.status))
+  check('错误信息指名 labels.json（用户知道该修哪个文件）', () => (
+    String((post.json || {}).error || '').includes('labels.json')
+      ? true
+      : 'error=' + JSON.stringify((post.json || {}).error).slice(0, 120)))
+  check('错误信息说明没有写入', () => {
+    const err = String((post.json || {}).error || '')
+    return err.includes('不做任何写入') ? true : 'error 没说清数据没动：' + err.slice(0, 120)
+  })
+  check('损坏文件的字节一个没变', () => (
+    readFileSync(LABELS, 'utf8') === broken ? true : '文件被覆盖了！内容=' + readFileSync(LABELS, 'utf8').slice(0, 80)))
+
+  // 这是核心断言：绝对不能变成「一条新记录」
+  check('损坏时没有把历史替换成 1 条', () => {
+    let parsed = null
+    try { parsed = JSON.parse(readFileSync(LABELS, 'utf8')) } catch { /* 仍是坏的就对 */ }
+    return parsed === null ? true : '文件成了合法 JSON 且只有 ' + JSON.stringify(parsed).length + ' 字节'
+  })
+
+  // ---- B：cacheStats 不能被拖垮，但错误要看得见 ----
+  const cache = await call('GET', '/xiyoungtools/cache')
+  check('损坏时 /cache 仍返回 200（页面要能打开去修）', () => (
+    cache.status === 200 ? true : 'status=' + cache.status))
+  check('损坏时 /cache 的 labels.count 是 null 而不是 0', () => {
+    const c = (cache.json.stats || {}).labels || {}
+    return c.count === null ? true : 'count=' + JSON.stringify(c.count) + '（0 会被当成"没有笔记"）'
+  })
+  check('损坏时 /cache 的 labels.error 带出原因', () => {
+    const c = (cache.json.stats || {}).labels || {}
+    return String(c.error || '').includes('labels.json') ? true : 'error=' + JSON.stringify(c.error)
+  })
+
+  // ---- C：顶层不是数组 → 也算损坏 ----
+  writeFileSync(LABELS, '{"labels":[]}', 'utf8')
+  const objPost = await call('POST', '/xiyoungtools/labels', { body: { note: '新笔记' } })
+  check('顶层是对象时也拒绝写入', () => (
+    objPost.status === 400 ? true : 'status=' + objPost.status))
+  check('顶层是对象时文件没被改写', () => (
+    readFileSync(LABELS, 'utf8') === '{"labels":[]}' ? true : '被改写了'))
+
+  // ---- D：文件不存在 = 空列表，不是错误 ----
+  // 首次使用就是这个状态，必须照常能存下第一条
+  rmSync(LABELS, { force: true })
+  // 先量一次「文件不存在」时的统计：必须是 0 条 + 无 error，而不是报错
+  const cacheMissing = await call('GET', '/xiyoungtools/cache')
+
+  const first = await call('POST', '/xiyoungtools/labels', { body: { note: '第一条笔记' } })
+  check('文件不存在时 POST 返回 200', () => (
+    first.status === 200 ? true : 'status=' + first.status + ' ' + JSON.stringify(first.json || {}).slice(0, 100)))
+  check('文件不存在时读成空列表并写下 1 条', () => {
+    const list = JSON.parse(readFileSync(LABELS, 'utf8'))
+    return Array.isArray(list) && list.length === 1 ? true : '内容=' + JSON.stringify(list).slice(0, 80)
+  })
+  check('文件不存在（还没有笔记）时 /cache 的 count 是 0 且没 error', () => {
+    const c = (cacheMissing.json.stats || {}).labels || {}
+    return c.count === 0 && c.error === null
+      ? true : 'count=' + JSON.stringify(c.count) + ' error=' + JSON.stringify(c.error)
+  })
+
+  // 恢复成原样本，后面的用例（如果有）仍看到干净状态
+  writeFileSync(LABELS, archived, 'utf8')
+  check('样本恢复，内容与最初一致', () => (
+    readFileSync(LABELS, 'utf8') === archived ? true : '恢复失败'))
+}
+
 // 收拾临时目录
 try { rmSync(SANDBOX, { recursive: true, force: true }) } catch { /* 忽略 */ }
 

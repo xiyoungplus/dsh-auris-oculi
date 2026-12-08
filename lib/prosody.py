@@ -1156,10 +1156,16 @@ def label_speakers_by_f0(segments, min_speakers=2, max_speakers=4):
       speakers: [{id, f0Median, seconds, segments}],
       labeled: [{...seg, speaker}],
       separable: bool,
+      threshold: float | None,  # 分界频率（Hz），只在 separable 时有值
       note: str,
     }
     """
-    out = {"speakers": [], "labeled": [], "separable": False, "note": ""}
+    # 2026-12-08 修：threshold 原先只在 separable 分支里赋给 out["threshold"]，
+    # 不可分时这个键根本不存在，调用方 spk.get("threshold") 拿到 None；
+    # 现在顶层先声明成 None（「没有阈值」和「阈值 0 Hz」区分得开），
+    # 可分时再覆盖。
+    out = {"speakers": [], "labeled": [], "separable": False,
+           "threshold": None, "note": ""}
     if not segments:
         out["note"] = "没有转写句子，无法标注说话人"
         return out
@@ -4964,8 +4970,17 @@ def main():
                     if spk.get("separable"):
                         segments = spk["labeled"]
                         summary["speakerLabels"] = spk["speakers"]
-                        print("[prosody] 说话人标注：%d 组（阈值 %.0f Hz）"
-                              % (len(spk["speakers"]), spk.get("threshold") or 0), flush=True)
+                        summary["speakerThreshold"] = spk.get("threshold")
+                        # 2026-12-08 修 audit-code #9：threshold 是 spk 的顶层键
+                        # （label_speakers_by_f0 里已经给了）。以前这里写
+                        # spk.get("threshold") or 0 —— 理论上能取到，但一旦取不到
+                        # 就被 %d 抹成 0 Hz，日志「阈值 0 Hz」看不出是真 0 还是没取到。
+                        # 现在缺阈值就明说，不拿 0 冒充读数。
+                        _thr = spk.get("threshold")
+                        print("[prosody] 说话人标注：%d 组（阈值 %s）"
+                              % (len(spk["speakers"]),
+                                 ("%.0f Hz" % _thr) if _thr else "未给出"),
+                              flush=True)
                     else:
                         summary["speakerLabelNote"] = spk.get("note")
                         print("[prosody] 说话人未标注：%s" % (spk.get("note") or "")[:80], flush=True)

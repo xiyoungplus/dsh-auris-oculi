@@ -4670,26 +4670,73 @@ const LABELS_FILE = path.join(LABEL_ROOT, 'labels.json')
  *   - 旧记录的每个字段原样保留，读取时不做任何迁移或改写
  */
 function readLabels() {
+  // 只有「文件不存在」才等于「还没有笔记」。
+  //
+  // 这里原来是个 catch-all 返回 []，代价是一次损坏就会静默抹掉全部历史：
+  // addLabel 拿到 [] → push 一条 → 覆盖写回，1212 条笔记没了，而且没有任何报错。
+  // 所以现在只把 ENOENT 当作空列表，解析失败 / 读不动 / 顶层不是数组一律抛出。
+  let raw
+  let data
   try {
-    const data = JSON.parse(readFileSync(LABELS_FILE, 'utf8'))
-    return Array.isArray(data) ? data : []
-  } catch {
-    return []
+    raw = readFileSync(LABELS_FILE, 'utf8')
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return []
+    throw labelsUnreadable('读不出 labels.json：' + (error && error.message ? error.message : error))
   }
+  try {
+    data = JSON.parse(raw)
+  } catch (error) {
+    throw labelsUnreadable(
+      'labels.json 不是合法 JSON，可能已经损坏：' + (error && error.message ? error.message : error)
+    )
+  }
+  if (!Array.isArray(data)) {
+    throw labelsUnreadable('labels.json 的顶层不是数组（读到 ' + (data === null ? 'null' : typeof data) + '）')
+  }
+  return data
+}
+
+/**
+ * labels.json 不可用时抛的错误。
+ *
+ * 用 BadRequestError（→ 400）而不是裸 Error（→ 500）：两者的 message 路由都会回给用户，
+ * 但 400 说的是「请求没能处理，你的数据没动」，500 说的是「服务内部崩了」。
+ * 这里是前者——没有任何内部状态被写坏，只是拒绝对一个读不动的文件做写操作。
+ * 区分开来，页面和调用方才能据此提示「先修文件」而不是「重启插件」。
+ */
+function labelsUnreadable(detail) {
+  return new BadRequestError(
+    detail + '。文件：' + LABELS_FILE +
+    '。为免覆盖丢失历史，本次不做任何写入；请先备份并手工修好该文件（或挪走它），再重试。'
+  )
 }
 
 function writeLabels(list) {
   mkdirSync(LABEL_ROOT, { recursive: true })
-  // 写之前先留一份，笔记是不可再生数据
-  try {
-    if (existsSync(LABELS_FILE)) {
-      const bak = LABELS_FILE.replace(/\.json$/, '') + '.bak.json'
-      writeFileSync(bak, readFileSync(LABELS_FILE))
+  // 写之前先留一份，笔记是不可再生数据。
+  // 以前这里 catch 后注释「备份失败不该阻止写入」——但读不出原文件正是最该阻止写入的时候：
+  // 那种情况下的「备份」是空的，紧接着的覆盖写就把原件抹了。所以现在读不出就抛，不写。
+  if (existsSync(LABELS_FILE)) {
+    let previous
+    try {
+      previous = readFileSync(LABELS_FILE)
+    } catch (error) {
+      throw labelsUnreadable(
+        '读不出将要覆盖的 labels.json，拒绝写入：' + (error && error.message ? error.message : error)
+      )
     }
-  } catch {
-    /* 备份失败不该阻止写入 */
+    try {
+      writeFileSync(labelsBackupPath(), previous)
+    } catch {
+      /* 备份写不进去不该阻止写入——原文件这时是读得动的，至少还在 */
+    }
   }
   writeFileSync(LABELS_FILE, JSON.stringify(list, null, 2), 'utf8')
+}
+
+/** 备份文件的路径。读不动它的时候也照样能算出来，用来指路。 */
+function labelsBackupPath() {
+  return LABELS_FILE.replace(/\.json$/, '') + '.bak.json'
 }
 
 function addLabel(entry) {
@@ -5693,8 +5740,17 @@ function cacheStats() {
     const dir = rootOf()
     out[kind] = { dir, bytes: dirSize(dir), count: safeCount(dir) }
   }
-  // 标注永远不清理，只统计
-  out.labels = { dir: LABEL_ROOT, bytes: dirSize(LABEL_ROOT), count: readLabels().length }
+  // 标注永远不清理，只统计。
+  // 这里是唯一一处「读失败也不该拖垮页面」的调用：缓存页的全部意义是让人看到磁盘现状
+  // 好去修，而 labels.json 损坏恰恰最需要这个页面还能打开。所以不抛出，而是把错误
+  // 原文挂到 labels.error 上随响应返回——看得见，但其它统计照常出。
+  const labelStats = { dir: LABEL_ROOT, bytes: dirSize(LABEL_ROOT), count: null, error: null }
+  try {
+    labelStats.count = readLabels().length
+  } catch (error) {
+    labelStats.error = String(error && error.message ? error.message : error)
+  }
+  out.labels = labelStats
   return out
 }
 
