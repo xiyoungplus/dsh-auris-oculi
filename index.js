@@ -1439,7 +1439,7 @@ function publicJob(job) {
 
 /** 把某个任务表压到 MAX_JOBS() 以内：先删最老的已结束任务。 */
 function pruneMap(map) {
-  while (map.size > MAX_JOBS) {
+  while (map.size > MAX_JOBS()) {
     const finished = [...map.values()]
       .filter((job) => job.status !== 'running' && job.status !== 'queued')
       .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))

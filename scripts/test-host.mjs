@@ -630,6 +630,152 @@ console.log('\n=== anchors-use / anchors：used_flag 回填 ===')
     badPath.status === 404 ? true : 'status=' + badPath.status))
 }
 
+// ---------------------------------------------------------------------
+// pruneMap：任务表必须真的被压回上限（audit-code #3 回归）
+//
+// 事故：pruneMap 里写的是 `while (map.size > MAX_JOBS)`，
+//   MAX_JOBS 是函数、没调用。函数对象和数字比较走 ToPrimitive → NaN，
+//   `size > NaN` 恒为 false，while 一次都不进。
+//   后果：jobs/clips/prosodies/analyzeJobs/diarizeJobs 五个 Map 无界增长，
+//   连同每个任务挂着的 .log 文件流一起泄漏——跑几天后内存和句柄都在涨。
+//
+// 为什么这里要单独测：
+//   `pruneJobs()` 只被 `startJob()` 和 `loadHistory()` 调用，两条路都要真的
+//   启动 python / 造出成百上千个任务目录，测试里跑不动。所以这里用 vm 把
+//   **源码里的** MAX_JOBS 和 pruneMap 原样取出来跑——不是复制一份逻辑，
+//   改坏了 index.js 这里就会红。
+//
+// 变异保护：如果把 `MAX_JOBS()` 改回 `MAX_JOBS`，下面 size 断言会读到 20
+//   而不是 5，直接失败。
+// ---------------------------------------------------------------------
+console.log('\n=== pruneMap：任务表必须被压到 MAX_JOBS() 以内 ===')
+{
+  const src = readFileSync(path.join(ROOT, 'index.js'), 'utf8')
+
+  // 原样从源码里抠出这两个函数定义
+  const maxJobsSrc = src.match(/^function MAX_JOBS\(\) \{[^\n]*\}$/m)
+  const pruneSrc = src.match(/^function pruneMap\(map\) \{[\s\S]*?^\}$/m)
+
+  check('找得到源码里的 MAX_JOBS', () => (maxJobsSrc ? true : '没找到 function MAX_JOBS()'))
+  check('找得到源码里的 pruneMap', () => (pruneSrc ? true : '没找到 function pruneMap(map)'))
+
+  if (maxJobsSrc && pruneSrc) {
+    // 断言 1：pruneMap 里必须是 MAX_JOBS() 的**调用**，不能是裸函数名。
+    // 这条直接盯着出事的那个 token，报错信息也说得清。
+    check('pruneMap 调用 MAX_JOBS()（不是裸函数名）', () => {
+      const body = pruneSrc[0]
+      if (!/\bMAX_JOBS\(\)/.test(body)) return '在 pruneMap 里没找到 MAX_JOBS() —— 又写成 MAX_JOBS 这个函数对象了'
+      if (/>\s*MAX_JOBS\b(?!\s*\()/.test(body)) return '出现了 `> MAX_JOBS`（未调用），与数字比较恒为 NaN'
+      return true
+    })
+
+    // 断言 2：拿真源码跑真逻辑。
+    // 上下界都测：上限 5、上限 20，证明确实是读 MAX_JOBS() 而不是写死的数。
+    for (const cap of [5, 20, 1]) {
+      const box = {
+        cfg: () => cap,
+        map: null,
+      }
+      vm.createContext(box)
+      vm.runInContext(maxJobsSrc[0] + '\n' + pruneSrc[0], box)
+
+      const m = new Map()
+      // 造 3 倍于上限的已结束任务，createdAt 递增（0 最老，最后最新）
+      const total = cap * 3
+      for (let i = 0; i < total; i++) {
+        m.set('job-' + i, { id: 'job-' + i, status: 'done', createdAt: i })
+      }
+      box.map = m
+      vm.runInContext('pruneMap(map)', box)
+
+      check(`上限 ${cap}：${total} 个任务压到 ${cap} 个`, () => (
+        m.size === cap ? true : `pruneMap 后 size=${m.size}，期望 ${cap}（no-op 说明 while 没进去）`))
+
+      // 删的必须是最老的：留下的应是 createdAt 最大的 cap 个
+      check(`上限 ${cap}：留下的是最新的 ${cap} 个`, () => {
+        const kept = [...m.values()].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
+        const expectedFrom = total - cap
+        const bad = kept.filter((job) => job.createdAt < expectedFrom)
+        if (bad.length) return `删错了：留下了 createdAt=${bad[0].createdAt} 的旧任务`
+        return kept.length === cap ? true : `留了 ${kept.length} 个`
+      })
+    }
+
+    // 断言 3：正在跑的任务不能被删——上限之上即使只多一个 running 也不能把它踢掉
+    const box = { cfg: () => 2, map: null }
+    vm.createContext(box)
+    vm.runInContext(maxJobsSrc[0] + '\n' + pruneSrc[0], box)
+    const m = new Map([
+      ['running-1', { id: 'running-1', status: 'running', createdAt: 999 }],
+      ['old-done', { id: 'old-done', status: 'done', createdAt: 1 }],
+      ['new-done', { id: 'new-done', status: 'done', createdAt: 2 }],
+      ['queued-1', { id: 'queued-1', status: 'queued', createdAt: 1000 }],
+    ])
+    box.map = m
+    vm.runInContext('pruneMap(map)', box)
+    check('清理只删已结束任务，不碰 running/queued', () => (
+      m.has('running-1') && m.has('queued-1') && m.size === 2
+        ? true
+        : `剩 ${[...m.keys()].join(',')}（running/queued 必须保留）`))
+
+    // 断言 4：全部在跑时不许死循环，直接返回
+    const box2 = { cfg: () => 1, map: null }
+    vm.createContext(box2)
+    vm.runInContext(maxJobsSrc[0] + '\n' + pruneSrc[0], box2)
+    const m2 = new Map([
+      ['r1', { id: 'r1', status: 'running', createdAt: 1 }],
+      ['r2', { id: 'r2', status: 'running', createdAt: 2 }],
+    ])
+    box2.map = m2
+    check('全是 running 时直接返回，不死循环', () => {
+      vm.runInContext('pruneMap(map)', box2)
+      return m2.size === 2 ? true : '不该删任何 running 任务'
+    })
+  }
+}
+
+// ---------------------------------------------------------------------
+// 同类错误全量扫：配置包装函数被当成值用（没加括号）
+//
+// 这一类 bug 的共同点：语法合法、`node --check` 通过、跑起来不报错，
+// 只是行为静默失效。所以只能靠"出现处必须紧跟 ("这种结构性断言抓。
+// ---------------------------------------------------------------------
+console.log('\n=== 配置包装函数：不许裸引用（同类错误全量扫）===')
+{
+  const src = readFileSync(path.join(ROOT, 'index.js'), 'utf8')
+  const WRAPPERS = ['MAX_LOG', 'MAX_JOBS', 'MAX_BODY', 'OLLAMA', 'SLOW_MODELS', 'resolveModel']
+  // 只把「真的是函数」的包装器算进来。
+  // 第一版没做这个检查，把 MAX_BODY 报了假阳性——它在 793 行是
+  // `const MAX_BODY = 1024 * 1024`，真数字，不是函数。
+  // 断言本身必须可信，否则以后大家都学会忽略这条红的。
+  const isFunction = (fn) => new RegExp('^function\\s+' + fn + '\\s*\\(', 'm').test(src)
+  const offenders = []
+  const checked = []
+  src.split(/\r?\n/).forEach((line, i) => {
+    const code = line.replace(/\/\/.*$/, '')  // 去掉行尾注释
+    if (/^\s*\*/.test(code)) return             // 块注释行
+    for (const fn of WRAPPERS) {
+      if (!isFunction(fn)) continue
+      if (checked.length < WRAPPERS.length && !checked.includes(fn)) checked.push(fn)
+      const re = new RegExp('\\b' + fn + '\\b', 'g')
+      let m
+      while ((m = re.exec(code)) !== null) {
+        const rest = code.slice(m.index + fn.length)
+        const head = code.slice(0, m.index)
+        // 允许：函数声明本身（function MAX_JOBS( ...））
+        if (new RegExp('\\bfunction\\s+$').test(head)) continue
+        // 允许：调用（紧跟括号，中间只有空白）
+        if (/^\s*\(/.test(rest)) continue
+        offenders.push(`${i + 1}: [${fn}] ${code.trim()}`)
+      }
+    }
+  })
+  check('识别出配置包装函数（>0 个）', () => (
+    checked.length > 0 ? true : '一个包装函数都没识别出来，断言等于没测'))
+  check('没有把配置包装函数当值比较/传参', () => (
+    offenders.length === 0 ? true : '发现 ' + offenders.length + ' 处：\n      ' + offenders.join('\n      ')))
+}
+
 // 收拾临时目录
 try { rmSync(SANDBOX, { recursive: true, force: true }) } catch { /* 忽略 */ }
 
