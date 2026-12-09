@@ -1,11 +1,16 @@
 // Auris Oculi 感知工具箱 — browser half.
 //
-// Plain hand-written client bundle, no build step and no JSX. It registers:
-//   - one rail entry in the left sidebar (sidebar.panellist), and
-//   - the full main page behind it (main, keyed by the same id).
+// Plain hand-written client bundle, no build step and no JSX.
+//
+// 2026-12-09 起它注册的是「设置 → 感知工具箱」那一节（settings.section），
+// 不再占用左侧快捷位。原先这里还注册 sidebar.panellist（侧栏一格）和 main
+// （整页独立面板），两者已随聚合改造撤掉：
+//   - 日常没人会在设置页里手填路径发起分析，需要时对话里跑 toolbox_analyze；
+//   - 侧栏位应该留给每天要看的东西，这个插件是「按需 → 去设置里取」。
+//
+// 页面只有三块：分析报告（只读）、运行日志、配置。
 // Job state lives on the Host; this page restores the latest job when it is
-// re-entered, including the log, so switching to the conversation and back
-// does not lose the running task.
+// re-entered, including the log.
 
 window.__ModuleLoader__.load({
   id: 'dsh-auris-oculi',
@@ -15,9 +20,11 @@ window.__ModuleLoader__.load({
     const { useState, useEffect, useRef } = React
 
     const PANEL_ID = 'dsh-auris-oculi'
-    // localStorage 的键**故意保留旧前缀**：用户已经存了 URL、模型名、
-    // clip 参数，改键名等于把他们的配置清空。这些键不出现在任何对外接口里。
-    const URL_KEY = 'xiyoungtools:url'
+    // localStorage 的键**故意保留旧前缀**：用户已经存了模型名、clip 参数，
+    // 改键名等于把他们的配置清空。这些键不出现在任何对外接口里。
+    //
+    // 2026-12-09：「发起分析」撤掉后 URL_KEY（xiyoungtools:url）没有任何引用了，
+    // 已删。旧用户 localStorage 里那个键留着不用，不影响任何东西。
     const MODEL_KEY = 'xiyoungtools:model'
 
     const C = {
@@ -38,13 +45,14 @@ window.__ModuleLoader__.load({
     }
 
     const S = {
+      // 2026-12-09：页面从「整页独立面板」改成「设置页里的一节」。
+      // 原来那套 height:100% + 48px 顶部避让是给 main 槽用的（要躲开窗口标题栏），
+      // 嵌进设置页会把内容顶下去一大截、还多出一块自己的背景色。
+      // 现在只留正常的块级留白——设置页自己负责滚动和外边距。
       page: {
-        height: '100%',
-        overflowY: 'auto',
-        background: C.bg,
         color: C.text,
         boxSizing: 'border-box',
-        padding: 'calc(var(--dsh-frame-top-clearance, 48px) + 20px) 28px 48px'
+        padding: '2px 0 16px'
       },
       inner: { maxWidth: 980, margin: '0 auto' },
       header: { display: 'flex', alignItems: 'center', gap: 14 },
@@ -1148,9 +1156,21 @@ window.__ModuleLoader__.load({
     //   BV 号 / bilibili.com / b23.tv  → video_summary（有下载和视频元信息）
     //   本地路径 / file://            → toolbox_analyze（本地文件，画面+声音一起）
     // ---------------------------------------------------------------------
-    function AnalyzeCard({ health, onDone }) {
-      const [source, setSource] = useState(() => readStorage(URL_KEY, ''))
-      const [only, setOnly] = useState('both')
+    // ---------------------------------------------------------------------
+    // 分析报告（只读）
+    //
+    // 2026-12-09 聚合改造：原来的 AnalyzeCard 同时承担三件事——
+    //   ① 发起分析（输入框 + 「开始」按钮）
+    //   ② 轮询任务、展示进度
+    //   ③ 看历史、看结果
+    // 用户决定把「发起分析」整个撤掉：一般人不会在设置页里手填路径发起任务，
+    // 需要分析时在对话里调 toolbox_analyze 就够了。
+    //
+    // 所以这里只剩 ②③ 的「看」的部分：历史列表 + 点开看报告。
+    // 原来的 start()/only/source 等发起相关状态全部移除，
+    // 但 attach()/poll() 原样保留——它们是「看已经跑过的任务」，还要用。
+    // ---------------------------------------------------------------------
+    function ReportCard() {
       const [busy, setBusy] = useState(false)
       const [job, setJob] = useState(null)
       const [result, setResult] = useState(null)
@@ -1160,35 +1180,19 @@ window.__ModuleLoader__.load({
       const timer = useRef(null)
       const activeId = useRef(null)
 
-      // 判断输入类型。既给用户看"会走哪条路"，也决定调哪个接口。
-      const detectKind = (text) => {
-        const t = String(text || '').trim()
-        if (!t) return null
-        if (/^BV[0-9A-Za-z]+$/.test(t)) return 'bili'
-        if (/bilibili\.com|b23\.tv/i.test(t)) return 'bili'
-        if (/^file:\/\//i.test(t)) return 'local'
-        if (/^[a-zA-Z]:[\\/]/.test(t)) return 'local'
-        if (t.startsWith('\\\\') || t.startsWith('/')) return 'local'
-        if (/\.(mp4|mkv|mov|avi|flv|webm|ts|m4v|wmv|mp3|m4a|wav|flac|aac|ogg)$/i.test(t)) return 'local'
-        return null
-      }
-      const kind = detectKind(source)
-
       const refreshHistory = async () => {
         try {
           const [a, b] = await Promise.all([
             api('/xiyoungtools/analyzes').catch(() => ({ analyzes: [] })),
             api('/xiyoungtools/jobs').catch(() => ({ jobs: [] }))
           ])
-          // 2026-12-02：B站任务现在也走 /analyze（旧的独立路由已删），
-          // 任务存在 analyzeJobs 里。历史记录里来自 /analyzes 的条目——
-          // 不管来源是 B站还是本地——查询必须走 analyze 路径；
+          // 新建的 analyze 任务都在 /analyzes 里，查询走 analyze 路径；
           // 只有旧 jobs 表里的遗留条目才走 bili 的 /report 路径。
           const rows = []
           for (const x of (a.analyzes || [])) {
             rows.push({
               kind: /^BV[0-9A-Za-z]+$/.test(String(x.source || '')) || /bilibili\.com|b23\.tv/i.test(String(x.source || '')) ? 'bili' : 'local',
-              q: 'local',   // 查询路径固定走 analyze
+              q: 'local',
               id: x.id, status: x.status, label: x.source, createdAt: x.createdAt
             })
           }
@@ -1242,112 +1246,28 @@ window.__ModuleLoader__.load({
         }
       }, [])
 
-      const start = async () => {
-        const text = String(source || '').trim()
-        if (!text) { setError('请填写 B 站链接、BV 号或本地文件路径'); return }
-        const k = detectKind(text)
-        if (!k) {
-          setError('认不出这是链接还是文件路径。B 站填 BV 号或完整链接；本地填 D:\\video.mp4 这样的路径')
-          return
-        }
-        writeStorage(URL_KEY, text)
-        setError(''); setBusy(true); setResult(null); setJob(null)
-        try {
-          // 2026-12-02 修复：原来的独立视频路由在 dd379fa
-          // （砍 5 工具 12 路由）被删了，前端没跟着改，B 站点「开始」必 405。
-          // 现在的 /analyze 直接吃 B 站链接（内部预下载），B 站和本地
-          // 走同一条路。B 站保持「只看画面」的旧语义（only=video）。
-          {
-            const res = await api('/xiyoungtools/analyze', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({
-                source: text,
-                only: k === 'bili' ? 'video' : only,
-                model: health && Array.isArray(health.models) && health.models.length ? health.models[0] : undefined,
-                summary: true
-              })
-            })
-            activeId.current = res.analyzeId
-            // 任务在 analyzeJobs 表里，poll 必须走 local 路径
-            // （/analyze + /analyze-result），bili 路径查的是已废弃的 jobs 表。
-            await poll(res.analyzeId, 'local')
-          }
-        } catch (err) {
-          setBusy(false)
-          setError(String(err && err.message ? err.message : err))
-        }
-      }
-
       const attach = async (id, k) => {
         activeId.current = id
         setBusy(true); setError(''); setResult(null)
-        // k 来自历史条目的 q 字段（不是展示用的 kind）：
-        //   新 analyze 任务 → q:'local' → /analyze?id + /analyze-result?id
-        //   旧 jobs 表遗留 → q:'bili'  → /job?id + /report?id（仅读旧数据）
-        // 所以这里必须照 k 走，不能硬编码 'local'——否则旧条目会 404。
+        setJob(null)
         await poll(id, k === 'bili' ? 'bili' : 'local')
       }
 
       const audio = result && result.__kind === 'local' ? result.audio : null
       const video = result && result.__kind === 'local' ? result.video : null
-      // 拼图清单与逐格文字（2026-12-02 恢复）：之前结果里不返回，图等于丢了。
       const sheets = result && Array.isArray(result.sheets) ? result.sheets : []
       const sheetTexts = result && Array.isArray(result.sheetTexts) ? result.sheetTexts : []
-  const coverage = result ? result.videoCoverage : null
+      const coverage = result ? result.videoCoverage : null
       const biliReport = result && result.__kind === 'bili' ? result : null
 
       return h('section', { style: S.card },
         h('div', { style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 } },
           h('div', {},
-            h('h2', { style: S.h2 }, '分析'),
-            h('p', { style: S.cardDesc }, 'B 站链接或本地文件，看画面也听声音')
+            h('h2', { style: S.h2 }, '分析报告'),
+            h('p', { style: S.cardDesc }, '历史任务与结果。发起分析请在对话里让 agent 跑 toolbox_analyze')
           ),
-          h('span', { style: S.tag }, kind === 'bili' ? 'B 站' : kind === 'local' ? '本地文件' : '待输入')
+          h('button', { style: S.secondarySmall, onClick: refreshHistory }, '刷新')
         ),
-
-        h('div', { style: S.row },
-          h('input', {
-            style: S.input,
-            value: source,
-            placeholder: 'BV1xx… 或 https://bilibili.com/… 或 D:\\video.mp4',
-            onChange: (event) => setSource(event.target.value),
-            onKeyDown: (event) => { if (event.key === 'Enter' && !busy) start() }
-          }),
-          h('button', {
-            style: busy ? Object.assign({}, S.button, S.buttonDisabled) : S.button,
-            disabled: busy,
-            onClick: start
-          }, busy ? '分析中…' : '开始')
-        ),
-
-        source.trim() ? h('div', {
-          style: { marginTop: 8, fontSize: 11.5, color: kind ? C.faint : C.warn, lineHeight: 1.6 }
-        },
-          kind === 'bili'
-            // 2026-12-02：B 站链接现在也走 /analyze，画面和声音一起做。
-            // 之前这句写「不含声音分析」是旧 video_summary 的行为，已过时。
-            ? '会下载视频，同时分析画面和声音。'
-            : kind === 'local'
-              ? '会同时做画面和声音（本地文件不需要下载）。'
-              : '认不出输入。B 站填 BV 号或完整链接；本地填完整路径。'
-        ) : null,
-
-        kind === 'local' ? h('div', { style: S.options },
-          h('label', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
-            '做哪部分',
-            h('select', {
-              style: S.select,
-              value: only,
-              onChange: (event) => setOnly(event.target.value)
-            },
-              h('option', { value: 'both' }, '画面 + 声音'),
-              h('option', { value: 'video' }, '只看画面'),
-              h('option', { value: 'audio' }, '只听声音')
-            )
-          ),
-          h('span', { style: { color: C.faint, fontSize: 11.5 } }, '声音快、画面慢，两路并行')
-        ) : null,
 
         error ? h('div', { style: S.error }, error) : null,
 
@@ -1373,8 +1293,7 @@ window.__ModuleLoader__.load({
             : null
         ) : null,
 
-        // 画面覆盖度（2026-12-02）：用户看到「48 帧」不会自己换算成「只看了 20%」。
-        // 偏稀时用警告色，因为那意味着画面文字很可能漏看。
+        // 画面覆盖度：用户看到「48 帧」不会自己换算成「只看了 20%」。
         coverage ? h('div', {
           style: {
             marginTop: 12, padding: '8px 10px', borderRadius: 8,
@@ -1398,10 +1317,7 @@ window.__ModuleLoader__.load({
           }, coverage.note)
         ) : null,
 
-        // 拼图网格（2026-12-02 恢复）。
-        // 用户反馈「拼图细节展示挺好，修着修着修没了」——数据一直都在
-        // （video/sheets/ 下的 jpg + manifest），是前端从没渲染过。
-        // 现在恢复：缩略图网格 + 每张的逐格文字对照。
+        // 拼图网格
         sheets.length ? h('div', { style: { marginTop: 16 } },
           h('div', { style: { fontSize: 12, color: C.accent, fontWeight: 600, marginBottom: 8 } },
             '拼图（' + sheets.length + ' 张）'),
@@ -1478,7 +1394,7 @@ window.__ModuleLoader__.load({
         history.length ? h('div', { style: { marginTop: 18, paddingTop: 14, borderTop: '1px solid ' + C.border } },
           h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between' } },
             h('span', { style: { fontSize: 12, color: C.muted } }, '最近任务'),
-            h('button', { style: S.secondarySmall, onClick: refreshHistory }, '刷新')
+            busy ? h('span', { style: { fontSize: 11, color: C.faint } }, '加载中…') : null
           ),
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 } },
             history.map((entry) => h('button', {
@@ -1494,7 +1410,9 @@ window.__ModuleLoader__.load({
               h('span', { style: { fontSize: 11, color: C.faint, flex: '0 0 auto' } }, statusLabel(entry.status))
             ))
           )
-        ) : null
+        ) : h('div', { style: { marginTop: 14, fontSize: 11.5, color: C.faint } },
+          '还没有分析任务。在对话里让 agent 用 toolbox_analyze 分析一段视频或音频，跑完会出现在这里。'
+        )
       )
     }
 
@@ -2826,8 +2744,173 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // ---------------------------------------------------------------------
+    // 运行日志（2026-12-09 新增）
+    //
+    // 主机侧每个任务家族都返回 log 字段（analyze/clip/prosody/diarize 都有）。
+    // 以前界面只在「分析」卡片里画进度条，日志一条都没露出来——
+    // 任务卡住时用户看不到卡在哪，只能去翻 $TEMP 里的 job.log。
+    //
+    // 这里做成只读的日志视图：左边选任务，右边看日志尾部和进度。
+    // 覆盖全部四个任务家族，不引入任何新的主机接口。
+    // ---------------------------------------------------------------------
+    function LogCard() {
+      const [list, setList] = useState([])
+      const [activeId, setActiveId] = useState(null)
+      const [autoRefresh, setAutoRefresh] = useState(true)
+      const [loading, setLoading] = useState(false)
+      const [error, setError] = useState('')
+      const alive = useRef(true)
+
+      const load = async (keep) => {
+        setLoading(true)
+        try {
+          // 四个任务家族一起拉，合并成一个列表，按创建时间倒序
+          const [a, c, p, d] = await Promise.all([
+            api('/xiyoungtools/analyzes').catch(() => ({ analyzes: [] })),
+            api('/xiyoungtools/clips').catch(() => ({ clips: [] })),
+            api('/xiyoungtools/prosodies').catch(() => ({ prosodies: [] })),
+            api('/xiyoungtools/diarizes').catch(() => ({ diarizes: [] })),
+          ])
+          const rows = []
+          for (const x of (a.analyzes || [])) rows.push(Object.assign({ __kind: 'analyze' }, x))
+          for (const x of (c.clips || [])) rows.push(Object.assign({ __kind: 'clip' }, x))
+          for (const x of (p.prosodies || [])) rows.push(Object.assign({ __kind: 'prosody' }, x))
+          for (const x of (d.diarizes || [])) rows.push(Object.assign({ __kind: 'diarize' }, x))
+          rows.sort((p, q) => (q.createdAt || 0) - (p.createdAt || 0))
+          if (!alive.current) return
+          setList(rows)
+          setError('')
+          // 默认选中第一个还在跑的；都在跑完了就选最新的
+          setActiveId((prev) => {
+            if (keep && prev && rows.some((r) => r.id === prev)) return prev
+            const running = rows.find((r) => r.status === 'running' || r.status === 'queued')
+            return running ? running.id : (rows[0] ? rows[0].id : null)
+          })
+        } catch (err) {
+          if (alive.current) setError(String(err && err.message ? err.message : err))
+        } finally {
+          if (alive.current) setLoading(false)
+        }
+      }
+
+      useEffect(() => {
+        alive.current = true
+        load(false)
+        return () => { alive.current = false }
+      }, [])
+
+      // 有任务在跑时自动刷新，免得用户以为界面卡死了
+      useEffect(() => {
+        if (!autoRefresh) return undefined
+        const anyRunning = list.some((r) => r.status === 'running' || r.status === 'queued')
+        if (!anyRunning) return undefined
+        const t = setTimeout(() => { load(true) }, 2000)
+        return () => { clearTimeout(t) }
+      }, [list, autoRefresh])
+
+      const cur = list.find((r) => r.id === activeId) || null
+      const log = cur && Array.isArray(cur.log) ? cur.log : []
+      const kindLabel = (k) => ({
+        analyze: '分析',
+        clip: '截取',
+        prosody: '韵律',
+        diarize: '分离',
+      })[k] || k
+
+      // 进度行：不同任务家族的字段略有差异，按 kind 取
+      const progressLine = (cur) => {
+        if (!cur) return null
+        if (cur.__kind === 'analyze') {
+          const pv = cur.progress || {}
+          const vst = pv.video, ast = pv.audio
+          return h('div', { style: { fontSize: 11.5, color: C.muted, marginTop: 2 } },
+            '画面：' + (vst ? (vst.done || 0) + ' / ' + (vst.total || 0) : '—')
+            + ' · ' + (vst ? (vst.stage || vst.status || '') : '')
+            + ' · 声音：' + (ast ? (ast.done || 0) + ' / ' + (ast.total || 0) : '—')
+            + ' · ' + (ast ? (ast.stage || ast.status || '') : ''))
+        }
+        if (cur.__kind === 'clip') {
+          return h('div', { style: { fontSize: 11.5, color: C.muted, marginTop: 2 } },
+            '区间：' + (cur.start || '—') + ' +' + (cur.duration || '—')
+            + ' · ' + (cur.stage || cur.status || ''))
+        }
+        return h('div', { style: { fontSize: 11.5, color: C.muted, marginTop: 2 } },
+          cur.stage || cur.status || '')
+      }
+
+      return h('section', { style: S.card },
+        h('div', { style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 } },
+          h('div', {},
+            h('h2', { style: S.h2 }, '运行日志'),
+            h('p', { style: S.cardDesc }, '所有任务的实时输出。任务卡住时先看这里，比翻临时目录快')
+          ),
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+            h('label', {
+              style: { display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5, color: C.muted, cursor: 'pointer' }
+            },
+              h('input', {
+                type: 'checkbox',
+                checked: autoRefresh,
+                onChange: (e) => { setAutoRefresh(e.target.checked) }
+              }),
+              '自动刷新'
+            ),
+            h('button', { style: S.secondarySmall, onClick: () => load(true), disabled: loading }, loading ? '刷新中…' : '刷新')
+          )
+        ),
+
+        error ? h('div', { style: S.error }, error) : null,
+
+        !list.length ? h('div', { style: { marginTop: 14, fontSize: 11.5, color: C.faint } },
+          '还没有任何任务记录。')
+          : h('div', { style: { display: 'flex', gap: 12, marginTop: 14, alignItems: 'flex-start', flexWrap: 'wrap' } },
+              // 左边：任务清单
+              h('div', { style: { flex: '0 0 240px', minWidth: 200, display: 'flex', flexDirection: 'column', gap: 5 } },
+                list.slice(0, 30).map((r) => h('button', {
+                  key: r.__kind + r.id,
+                  style: Object.assign({}, S.historyRow, r.id === activeId ? { borderColor: C.accent } : null),
+                  onClick: () => { setActiveId(r.id) },
+                  title: r.source || r.label || r.url
+                },
+                  h('span', { style: Object.assign({}, S.dot, { background: statusColor(r.status) }) }),
+                  h('span', { style: { fontSize: 10, color: C.faint, flex: '0 0 auto' } }, kindLabel(r.__kind)),
+                  h('span', {
+                    style: {
+                      fontSize: 11, color: C.muted, flex: 1, minWidth: 0,
+                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'
+                    }
+                  }, shortUrl(r.source || r.label || r.url)),
+                  h('span', { style: { fontSize: 10.5, color: C.faint, flex: '0 0 auto' } }, statusLabel(r.status))
+                ))
+              ),
+              // 右边：选中任务的进度 + 日志
+              h('div', { style: { flex: '1 1 320px', minWidth: 260 } },
+                cur ? h('div', {},
+                  h('div', { style: { fontSize: 11, color: C.faint, fontFamily: C.mono, wordBreak: 'break-all' } },
+                    kindLabel(cur.__kind) + ' · ' + String(cur.id) + (cur.error ? '  · ' + cur.error : '')),
+                  progressLine(cur),
+                  log.length
+                    ? h('pre', {
+                        style: Object.assign({}, S.report, { maxHeight: 380, marginTop: 10, fontSize: 10.5, lineHeight: 1.6 })
+                      }, log.join('\n'))
+                    : h('div', { style: { marginTop: 10, fontSize: 11.5, color: C.faint } }, '这个任务还没有日志输出。')
+                ) : h('div', { style: { fontSize: 11.5, color: C.faint } }, '左侧选一个任务。')
+              )
+            )
+      )
+    }
+
     function ToolboxPage(props) {
-      const [tab, setTab] = useState('analyze')
+      // 2026-12-09 聚合改造：页签从「分析 / 截取与韵律 / 配置」收成三块——
+      //   report —— 分析报告（只读，历史 + 结果）
+      //   log    —— 运行日志（新增）
+      //   config —— 配置（含环境检查、截取与韵律、声纹、缓存清理）
+      //
+      // 「发起分析」入口整个撤掉了，原因见 ReportCard 上方注释。
+      // 截取/韵律/声纹这些卡片没有删，只是挂到配置页下面——
+      // 它们是「按需操作」，不是每天要看的东西。
+      const [tab, setTab] = useState('report')
       const [prosodyTarget, setProsodyTarget] = useState(null)
       // 音频页子标签：五个卡片一次挂会太长
       const [audioTab, setAudioTab] = useState('clip')
@@ -2900,19 +2983,20 @@ window.__ModuleLoader__.load({
 
       return h('div', { style: S.page },
         h('div', { style: S.inner },
+          // 2026-12-09：改成设置页的一节之后，section 标题由设置页自己给（「感知工具箱」），
+          // 这里再写一遍大标题是重复的。只留一句说明，把头部压缩掉。
           h('header', { style: S.header },
-            h('div', { style: S.brand }, h(ToolboxIcon, { size: 25 })),
+            h('div', { style: S.brand }, h(ToolboxIcon, { size: 22 })),
             h('div', {},
-              h('h1', { style: S.title }, 'Auris Oculi 感知工具箱'),
               h('p', { style: S.subtitle }, '本地小工具集合 · 全部在本机运行')
             ),
-            props.onBack ? h('button', { style: S.back, onClick: props.onBack }, '返回对话') : null
+            props && props.onBack ? h('button', { style: S.back, onClick: props.onBack }, '返回对话') : null
           ),
 
           h('div', { style: S.tabs },
             [
-              ['analyze', '分析'],
-              ['audio', '截取与韵律'],
+              ['report', '分析报告'],
+              ['log', '运行日志'],
               ['config', '配置']
             ].map((pair) => h('button', {
               key: pair[0],
@@ -2921,14 +3005,17 @@ window.__ModuleLoader__.load({
             }, pair[1]))
           ),
 
-          tab === 'analyze' ? h(AnalyzeCard, { health: health }) : null,
+          tab === 'report' ? h(ReportCard, null) : null,
+
+          // 运行日志（2026-12-09 新增）
+          tab === 'log' ? h(LogCard, null) : null,
 
           tab === 'config' ? h('div', {},
             // 环境检查放在配置页最上面：缺什么一眼看到，能装的直接点
             h(EnvCard, { health: health, onRecheck: reloadHealth }),
             h(ConfigCard, { health: health })
           ) : null,
-          tab === 'audio' ? h('div', {},
+          tab === 'config' ? h('div', { style: { marginTop: 14 } },
             // 音频页之前一次挂 5 个卡片，得一直往下滚。
             // 拆成子标签：一次只看一件事。
             h('div', { style: Object.assign({}, S.tabs, { marginBottom: 12 }) },
@@ -2994,35 +3081,27 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // 2026-12-09 聚合改造：撤掉左侧快捷位，收进「设置 → 感知工具箱」。
+    //
+    // 原来这里注册两个槽：
+    //   main                —— 一个占满整页的独立面板（可从侧栏进入）
+    //   sidebar.panellist   —— 左侧那一格快捷入口（order 60）
+    // 用户认为它不值得长期占一个侧栏位：日常根本不会手填路径发起分析，
+    // 需要时在对话里让 agent 跑 toolbox_analyze 就行。
+    //
+    // 现在只注册 settings.section，和 dsh-image-studio 用的是同一套接法：
+    //   ctx.slots.inject('settings.section', () => ctx.slots.register({...}))
+    // 该槽只需要 slots 注入，不需要 layout —— 所以 inject 里的 layout 一并去掉。
     return {
       name: PANEL_ID,
-      inject: ['slots', 'layout'],
+      inject: ['slots'],
       apply(ctx) {
-        ctx.slots.inject('main', () => ctx.slots.inject('sidebar.panellist', () => {
-          const stopMain = ctx.slots.register({
-            name: 'main',
-            key: PANEL_ID,
-            inject: () => ({
-              onBack: () => {
-                try {
-                  ctx.layout.selectPanel(null)
-                } catch {
-                  /* a host without a conversation panel simply stays here */
-                }
-              }
-            })
-          }, ToolboxPage)
-          const stopIcon = ctx.slots.register({
-            name: 'sidebar.panellist',
-            id: PANEL_ID,
-            order: 60,
-            label: () => 'Auris Oculi 感知工具箱'
-          }, ToolboxIcon)
-          return () => {
-            if (typeof stopIcon === 'function') stopIcon()
-            if (typeof stopMain === 'function') stopMain()
-          }
-        }))
+        ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section',
+          id: 'auris-oculi',
+          order: 46,
+          label: () => '感知工具箱'
+        }, ToolboxPage))
       }
     }
   }

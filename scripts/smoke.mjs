@@ -222,14 +222,22 @@ try {
 }
 
 console.log('\n=== slot 注册 ===')
+// 2026-12-09 聚合改造：撤掉左侧快捷位和整页面板，只留「设置页里的一节」。
+// 这里从「main + sidebar.panellist 都已注册」改成「settings.section 已注册，
+// 且 main / sidebar.panellist 都不再注册」——后者同样要断言，
+// 否则以后谁把这个副作用加回来，测试也不会响。
+const settingsSlot = slots.find((s) => s.slot.name === 'settings.section')
 const mainSlot = slots.find((s) => s.slot.name === 'main')
 const iconSlot = slots.find((s) => s.slot.name === 'sidebar.panellist')
-if (mainSlot) ok('main slot 已注册（' + (mainSlot.component.name || '匿名') + '）')
-else fail('main slot 未注册')
-if (iconSlot) ok('sidebar.panellist slot 已注册（' + (iconSlot.component.name || '匿名') + '）')
-else fail('sidebar.panellist slot 未注册')
+if (settingsSlot) ok('settings.section slot 已注册（' + (settingsSlot.component.name || '匿名') + '）')
+else fail('settings.section slot 未注册')
+if (!mainSlot) ok('main slot 不再注册（已撤出整页面板）')
+else fail('main slot 仍在注册，应已撤掉')
+if (!iconSlot) ok('sidebar.panellist slot 不再注册（已撤出侧栏入口）')
+else fail('sidebar.panellist slot 仍在注册，应已撤掉')
 
-if (!mainSlot) {
+const ToolboxPage = settingsSlot ? settingsSlot.component : null
+if (!ToolboxPage) {
   console.log('\n' + failures + ' 项失败')
   process.exit(1)
 }
@@ -237,8 +245,6 @@ if (!mainSlot) {
 // ---------------------------------------------------------------------------
 // 逐个 tab 真渲染
 // ---------------------------------------------------------------------------
-
-const ToolboxPage = mainSlot.component
 
 /** 渲染 ToolboxPage 本身（不递归子组件），拿到它的输出树。 */
 function renderPageWith(props) {
@@ -290,9 +296,11 @@ function clickPath(labels, props) {
 }
 
 console.log('\n=== 主 tab 渲染（逐个点击）===')
+// 2026-12-09 聚合改造后只剩三个页签：分析报告 / 运行日志 / 配置。
+// 「截取与韵律」不再是顶级页签，挪到配置页下面，所以子标签路径也变了。
 const mainTabs = [
-  { label: '分析', name: 'analyze' },
-  { label: '截取与韵律', name: 'audio' },
+  { label: '分析报告', name: 'report' },
+  { label: '运行日志', name: 'log' },
   { label: '配置', name: 'config' },
 ]
 for (const tab of mainTabs) {
@@ -305,11 +313,11 @@ for (const tab of mainTabs) {
   }
 }
 
-console.log('\n=== 音频子标签渲染 ===')
+console.log('\n=== 音频子标签渲染（现在挂在「配置」下面）===')
 const audioSubTabs = [
-  { labels: ['截取与韵律', '截取'], name: 'clip' },
-  { labels: ['截取与韵律', '韵律与转写'], name: 'prosody' },
-  { labels: ['截取与韵律', '声纹'], name: 'voice' },
+  { labels: ['配置', '截取'], name: 'clip' },
+  { labels: ['配置', '韵律与转写'], name: 'prosody' },
+  { labels: ['配置', '声纹'], name: 'voice' },
 ]
 for (const sub of audioSubTabs) {
   try {

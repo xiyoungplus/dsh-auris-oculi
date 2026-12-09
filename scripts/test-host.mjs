@@ -447,14 +447,24 @@ check('client.js PANEL_ID 等于包名', () => {
   return got === PKG_NAME ? true : `PANEL_ID = ${got}`
 })
 
-// client.js 必须注册这两个 slot，否则左侧栏没有入口
-check('client.js 注册 sidebar.panellist', () => {
+// 2026-12-09 聚合改造：不再占左侧栏，改为设置页的一节。
+// 断言从「注册了 sidebar.panellist 和 main」改成
+// 「注册了 settings.section，且没再注册 sidebar.panellist / main」——
+// 反向断言同样重要，否则以后谁把它塞回侧栏，这里不会响。
+check('client.js 注册 settings.section', () => {
   const cj = readFileSync(path.join(ROOT, 'client.js'), 'utf8')
-  return cj.includes("'sidebar.panellist'") ? true : '缺 sidebar.panellist'
+  return cj.includes("'settings.section'") ? true : '缺 settings.section'
 })
-check('client.js 注册 main', () => {
+check('client.js 不再注册 sidebar.panellist', () => {
   const cj = readFileSync(path.join(ROOT, 'client.js'), 'utf8')
-  return cj.includes("'main'") ? true : '缺 main'
+  // 注释里提到这个词是允许的，只查真正的注册调用
+  const registered = /name:\s*'sidebar\.panellist'/.test(cj)
+  return !registered ? true : '仍在注册 sidebar.panellist'
+})
+check('client.js 不再注册 main', () => {
+  const cj = readFileSync(path.join(ROOT, 'client.js'), 'utf8')
+  const registered = /name:\s*'main'/.test(cj)
+  return !registered ? true : '仍在注册 main'
 })
 
 // package.json 的 exports 与 dsh 字段
