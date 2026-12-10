@@ -175,7 +175,7 @@ POST /xiyoungtools/config { reset: true }
 - `video.sheetWidth` = `1000`
 - `video.frameWidth` = `1000`
 - `video.framesPerSheet` = `4`
-- `video.maxSheets` = `12`
+- `video.maxSheets` = `48`
 - `video.concurrency` = `1`
 - `video.minInterval` = `1.0`
 - `video.density` = `"budget"`

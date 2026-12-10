@@ -402,7 +402,12 @@ const BUILTIN_DEFAULTS = {
     "sheetWidth": 1000,
     "frameWidth": 1000,
     "framesPerSheet": 4,
-    "maxSheets": 12,
+    // 抽帧密度（2026-12-10，审计方案 A）：默认从 12 提到 48。
+    // 依据 docs/video-path-audit.md——GDELT 实测 0.5–1 帧/秒最优，旧默认 12×4=48 帧
+    // 对 244 秒视频只有 5.09 秒/帧（0.2 帧/秒），稀疏 2.5–5 倍。
+    // 审计设定的调默认条件是「接了更快的视觉模型（GPU 或 API）」：CHANGELOG 实测
+    // API 后端单张拼图 8.5 秒，48 张约 6.8 分钟，代价可接受，故按方案 A 提默认。
+    "maxSheets": 48,
     "concurrency": 1,
     // --- 抽帧密度（0.12.0）---
     // minInterval 是"自动规划"时的间隔下限。想让模型看得更细就调小它。
@@ -526,14 +531,14 @@ const PRESETS = {
     "label": "均衡（默认）",
     "note": "8GB 显存左右，能开一点并发；1080p 源 + 1000 宽拼图",
     "patch": {
-      video: { height: 1080, sheetWidth: 1000, frameWidth: 1000, maxSheets: 12, concurrency: 2 },
+      video: { height: 1080, sheetWidth: 1000, frameWidth: 1000, maxSheets: 48, concurrency: 2 },
     },
   },
   "high": {
     "label": "高配（12GB+ 显存 / 独显）",
     "note": "分辨率高、并发高、更细的采样",
     "patch": {
-      video: { height: 1080, sheetWidth: 1280, frameWidth: 1280, maxSheets: 20, concurrency: 3 },
+      video: { height: 1080, sheetWidth: 1280, frameWidth: 1280, maxSheets: 64, concurrency: 3 },
       model: { numCtx: 8192, numPredict: 800 },
     },
   },
@@ -2815,7 +2820,7 @@ const analyzeTool = {
       start: { oneOf: [{ type: 'string' }, { type: 'number' }], description: '只看这一段：起点。' },
       end: { oneOf: [{ type: 'string' }, { type: 'number' }], description: '只看这一段：终点。' },
       duration: { oneOf: [{ type: 'string' }, { type: 'number' }], description: '只看这一段：长度。' },
-      maxSheets: { type: 'integer', minimum: 1, maximum: 500, description: '画面最多拼图张数，默认 12。想看得更全就调大——本机不怕慢的话给 100 也不过分。' },
+      maxSheets: { type: 'integer', minimum: 1, maximum: 500, description: '画面最多拼图张数，默认 48（约 0.5–1 帧/秒，对齐 GDELT 实测推荐）。想看得更全就调大——本机不怕慢的话给 100 也不过分。' },
       interval: { type: 'number', minimum: 0.05, maximum: 3600, description: '抽帧间隔秒数。给了就严格按它走（不再被 1 秒下限夹住），0.5 表示每半秒看一帧。' },
       minInterval: { type: 'number', minimum: 0.05, maximum: 60, description: '自动规划时的间隔下限，默认取配置（1.0）。配合 density:"max" 用。' },
       density: {

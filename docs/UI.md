@@ -41,9 +41,9 @@
 
 | 参数 | 默认 | 作用 |
 |---|---|---|
-| `video.maxSheets` | 12 | 拼图张数上限，**已放开到 500** |
+| `video.maxSheets` | 48 | 拼图张数上限，**已放开到 500** |
 | `video.minInterval` | 1.0 | 自动规划时的间隔下限，**可调到 0.2 秒** |
-| `video.density` | `budget` | `budget`=在预算内均匀铺满；`max`=不管预算，抽到 `minInterval` 那么密 |
+| `video.density` | `budget` | `budget`=在预算内均匀铺满；`max`=不管预算，抽到 `minInterval` 那么密；`smart`=按画面变化抽帧（⚠️ 会漏字幕，见下） |
 | `video.framesPerSheet` | 4 | 每张拼图几帧（4/6/9） |
 | `video.perRow` | 2 | 每行几格（2/3），影响单格宽高比 |
 
@@ -56,12 +56,16 @@ toolbox_analyze({ source: "BV...", interval: 0.5, maxSheets: 200, waitSeconds: 3
 
 | 配置 | 60 秒片段的帧数 |
 |---|---|
-| 默认（budget, 12 张 × 4 格） | 48 帧（1.25 秒/帧） |
-| budget, 40 张 | 160 帧 |
+| 默认（budget, 48 张 × 4 格） | 60 帧（1 秒/帧，`minInterval` 兜底） |
+| budget, 40 张 | 60 帧（同样受 `minInterval` 兜底） |
 | `interval: 0.5` | 120 帧 |
 | `density: "max"`, `minInterval: 0.2` | 300 帧（0.2 秒/帧） |
 
 `framesPerSheet: 9` + `perRow: 3` 可以一屏看 9 格，但每格更小——格数和清晰度是此消彼长的。
+
+> ⚠️ **`density: "smart"` 会漏字幕**：场景检测即使 1% 阈值也会丢掉滚动字幕的中间部分，
+> 且时间间隔不均匀（有的隔 1 帧、有的隔几十帧），不利于和转写做时间对照。
+> 需要完整字幕请用 `budget`（默认）。依据见 [video-path-audit.md](video-path-audit.md)。
 
 #### 每个配置项都能从工具调用覆盖（0.12.1）
 
