@@ -745,6 +745,70 @@ console.log('\n=== pruneMap：任务表必须被压到 MAX_JOBS() 以内 ===')
 }
 
 // ---------------------------------------------------------------------
+// pythonEnv：子进程环境必须走白名单，不能全量继承宿主环境（安全加固回归）
+//
+// 风险：pythonEnv() 曾用 Object.assign({}, process.env, …) 全量继承宿主环境，
+//   宿主里若有 API key 等敏感变量，会原样进入 Python 子进程及其依赖。
+//   现在只放「Python 运行必需项」+「插件自己的 XIYOUNG_* 命名空间」。
+//
+// 为什么这里要单独测：这条是安全属性，改回全量继承不会让任何功能报错，
+//   只会静默把敏感变量漏给子进程。所以用 vm 把源码里的白名单和 pythonEnv
+//   原样取出来，喂一份带假密钥的受控环境，直接断言密钥不出现。
+// ---------------------------------------------------------------------
+console.log('\n=== pythonEnv：子进程环境白名单（不继承宿主敏感变量）===')
+{
+  const src = readFileSync(path.join(ROOT, 'index.js'), 'utf8')
+
+  const wlSrc = src.match(/const PYTHON_ENV_WHITELIST = \[[\s\S]*?\]\n/)
+  const fnStart = src.indexOf('function pythonEnv(')
+  const fnEnd = src.indexOf('\n}\n', fnStart) + 2
+  const fnSrc = fnStart >= 0 && fnEnd > fnStart ? src.slice(fnStart, fnEnd) : null
+
+  check('找得到源码里的 PYTHON_ENV_WHITELIST', () => (wlSrc ? true : '没找到白名单常量'))
+  check('找得到源码里的 pythonEnv', () => (fnSrc ? true : '没找到 function pythonEnv'))
+
+  // 结构性断言：不许再出现「全量继承 process.env」的旧写法
+  check('pythonEnv 不再全量继承 process.env', () => {
+    if (!fnSrc) return '没找到 pythonEnv'
+    if (/Object\.assign\(\{\},\s*process\.env/.test(fnSrc)) return '又写成 Object.assign({}, process.env, …) 了'
+    return true
+  })
+
+  if (wlSrc && fnSrc) {
+    // 用受控环境跑真源码：白名单项 + 插件命名空间 + 假密钥
+    const procEnv = {
+      PATH: '/usr/bin', TEMP: '/tmp', HOME: '/home/x', DSH_HOME: '/dsh',
+      XIYOUNG_MODEL_PROVIDER: 'ollama', XIYOUNG_CUSTOM_VAR: 'keep-me',
+      FAKE_API_KEY: 'nope', OPENAI_API_KEY: 'nope2', AWS_SECRET_ACCESS_KEY: 'nope3',
+    }
+    const box = {
+      process: { env: procEnv },
+      path: { delimiter: ':' },
+      FFMPEG: null,
+      getConfig: () => ({
+        model: { provider: 'ollama', apiKey: 'cfg-key', name: 'm', host: '', numCtx: 8192, numPredict: 600, timeoutSec: 600, maxConcurrency: 1 },
+        video: { height: 1080, sheetWidth: 1000, frameWidth: 1000, framesPerSheet: 4, maxSheets: 48, concurrency: 1, minInterval: 1.0, density: 'budget', sceneThreshold: 0.3, perRow: 2 },
+        audio: { chunkSec: 8, vadBackend: 'auto', transcribeBackend: 'auto', whisperModel: 'medium', whisperWordTimestamps: '1', skipTranscribeOnSilence: '1', overlapSec: 0.5, f0Min: 75, f0Max: 400, language: 'zh', hop: 0.01 },
+        speaker: { diarizeWindow: 2.0, diarizeBackend: 'resemblyzer', diarizeSpeakers: 0, diarizeMinSpeakers: 0, diarizeMaxSpeakers: 0, backend: 'auto', modelPath: '' },
+        changes: { minPauseSec: 0.4, loudnessFloorDb: 12, loudnessCeilDb: 25, minGapSec: 0.35, pitchJumpSemitone: 6.0, registerMaxSemitone: 12.0 },
+      }),
+    }
+    vm.createContext(box)
+    vm.runInContext(wlSrc[0] + '\n' + fnSrc, box)
+    const env = box.pythonEnv()
+
+    check('白名单项 PATH 保留', () => (env.PATH === '/usr/bin' ? true : 'PATH=' + env.PATH))
+    check('白名单项 DSH_HOME 保留', () => (env.DSH_HOME === '/dsh' ? true : 'DSH_HOME=' + env.DSH_HOME))
+    check('插件 XIYOUNG_* 命名空间透传', () => (env.XIYOUNG_CUSTOM_VAR === 'keep-me' ? true : 'XIYOUNG_CUSTOM_VAR=' + env.XIYOUNG_CUSTOM_VAR))
+    check('配置派生的 XIYOUNG_MODEL_API_KEY 保留', () => (env.XIYOUNG_MODEL_API_KEY === 'cfg-key' ? true : 'apiKey=' + env.XIYOUNG_MODEL_API_KEY))
+    check('PYTHONIOENCODING=utf-8', () => (env.PYTHONIOENCODING === 'utf-8' ? true : 'PYTHONIOENCODING=' + env.PYTHONIOENCODING))
+    check('剔除宿主 FAKE_API_KEY', () => (env.FAKE_API_KEY === undefined ? true : '漏了 FAKE_API_KEY'))
+    check('剔除宿主 OPENAI_API_KEY', () => (env.OPENAI_API_KEY === undefined ? true : '漏了 OPENAI_API_KEY'))
+    check('剔除宿主 AWS_SECRET_ACCESS_KEY', () => (env.AWS_SECRET_ACCESS_KEY === undefined ? true : '漏了 AWS_SECRET_ACCESS_KEY'))
+  }
+}
+
+// ---------------------------------------------------------------------
 // 同类错误全量扫：配置包装函数被当成值用（没加括号）
 //
 // 这一类 bug 的共同点：语法合法、`node --check` 通过、跑起来不报错，

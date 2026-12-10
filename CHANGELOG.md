@@ -88,6 +88,20 @@
 
 **同步**：`docs/UI.md` 补上 `density: "smart"` 的漏字幕风险（此前只在工具描述里有）。
 
+### 子进程环境白名单：不再全量继承宿主环境（安全加固）
+
+**之前**：`pythonEnv()` 用 `Object.assign({}, process.env, …)` 全量继承宿主环境。
+宿主里若带 API key 等敏感变量，会原样进入 Python 子进程及其依赖。
+
+**现在**：只放「Python 运行必需项」（`PATH`/`TEMP`/`HOME`/`DSH_HOME`/`PYTHONHOME` 等）
++「插件自己的 `XIYOUNG_*` 命名空间」。宿主的其它变量（含各类 API key）不再透传。
+
+**取舍**：`XIYOUNG_*` 全量透传，是为了保留 `XIYOUNG_FFMPEG` / `XIYOUNG_YTDLP` /
+`XIYOUNG_SENSEVOICE_DIR` 这类不在配置里、只能靠环境变量设的插件变量。
+
+**验证**：`test-host.mjs` 新增回归断言，用受控环境喂假密钥，断言子进程环境不出现；
+`npm test` 全过。
+
 ---
 
 ## 0.29.1

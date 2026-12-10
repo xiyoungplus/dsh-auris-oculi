@@ -1146,7 +1146,7 @@ let resemblyzerProbe = null
 function probeResemblyzer() {
   if (resemblyzerProbe !== null) return resemblyzerProbe
   try {
-    const res = spawnSync(PYTHON, ['-c', 'import resemblyzer'], { timeout: 15000, windowsHide: true, stdio: 'ignore' })
+    const res = spawnSync(PYTHON, ['-c', 'import resemblyzer'], { timeout: 15000, windowsHide: true, stdio: 'ignore', env: pythonEnv() })
     resemblyzerProbe = res.status === 0
   } catch {
     resemblyzerProbe = false
@@ -1644,9 +1644,55 @@ function changesEnvOverrides(options = {}) {
   return extra
 }
 
+/**
+ * 子进程环境白名单（2026-12-10 安全加固）。
+ *
+ * 之前 pythonEnv() 用 Object.assign({}, process.env, …) 全量继承宿主环境：
+ * 宿主里若带 API key 等敏感变量，会原样进入 Python 子进程及其依赖。
+ * 现在只放「Python 运行必需项」+「插件自己的 XIYOUNG_* 命名空间」。
+ *
+ * 每一项的取舍：
+ *   PATH                 ffmpeg / yt-dlp / python 自身靠它定位
+ *   TEMP / TMP / TMPDIR  Python tempfile 的临时目录
+ *   HOME / USERPROFILE   os.path.expanduser('~')，模型缓存落点
+ *   APPDATA / LOCALAPPDATA  Windows 上 pip --user / 模型缓存的常见位置
+ *   DSH_HOME             插件自己的数据目录（闸门锁、缓存），video_watch.py 会读
+ *   SYSTEMROOT / WINDIR / COMSPEC  Windows 运行时基础
+ *   PYTHONHOME / PYTHONPATH  自定义/独立 Python 运行时的定位
+ *   PYTHONIOENCODING / PYTHONUNBUFFERED  由插件显式设置，保证子进程输出是 utf-8
+ */
+const PYTHON_ENV_WHITELIST = [
+  'PATH', 'TEMP', 'TMP', 'TMPDIR',
+  'HOME', 'USERPROFILE',
+  'APPDATA', 'LOCALAPPDATA',
+  'DSH_HOME',
+  'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'NUMBER_OF_PROCESSORS',
+  'PYTHONHOME', 'PYTHONPATH',
+]
+
+/**
+ * 子进程环境：白名单 + 插件命名空间 + 配置派生值。
+ *
+ * 合并顺序（后覆盖前）：
+ *   1. 白名单里的系统/运行时项（只取宿主实际存在的）
+ *   2. 宿主里所有 XIYOUNG_*（用户在环境里设的插件变量也透传，
+ *      比如 XIYOUNG_FFMPEG / XIYOUNG_YTDLP / XIYOUNG_SENSEVOICE_DIR 不在配置里）
+ *   3. 由生效配置派生的 XIYOUNG_*（config 是生效值，覆盖同名透传项）
+ *   4. extra（单次调用的覆盖，如 modelEnvOverrides / changesEnvOverrides）
+ */
 function pythonEnv(extra = {}) {
   const c = getConfig()
-  const env = Object.assign({}, process.env, {
+  const env = {}
+  // 1) 系统/运行时必需项
+  for (const key of PYTHON_ENV_WHITELIST) {
+    if (process.env[key] !== undefined) env[key] = process.env[key]
+  }
+  // 2) 插件命名空间透传
+  for (const key of Object.keys(process.env)) {
+    if (key.startsWith('XIYOUNG_')) env[key] = process.env[key]
+  }
+  // 3) 配置派生
+  Object.assign(env, {
     PYTHONIOENCODING: 'utf-8',
     PYTHONUNBUFFERED: '1',
     // 2026-12-02：把 ffmpeg 所在目录加进子进程 PATH。
@@ -1673,7 +1719,7 @@ function pythonEnv(extra = {}) {
     XIYOUNG_VIDEO_SHEET_WIDTH: String(c.video.sheetWidth || 800),
     XIYOUNG_VIDEO_FRAME_WIDTH: String(c.video.frameWidth || 800),
     XIYOUNG_VIDEO_FRAMES_PER_SHEET: String(c.video.framesPerSheet || 4),
-    XIYOUNG_VIDEO_MAX_SHEETS: String(c.video.maxSheets || 12),
+    XIYOUNG_VIDEO_MAX_SHEETS: String(c.video.maxSheets || 48),
     XIYOUNG_VIDEO_CONCURRENCY: String(c.video.concurrency || 1),
     // 抽帧密度控制（0.12.0）：原来只有 interval 一个旋钮，且 python 侧把它夹在 >=1 秒，
     // 短视频怎么调都是 1 秒/帧。现在这三个一起决定"看多细"。
@@ -1713,8 +1759,9 @@ function pythonEnv(extra = {}) {
     // 这两项以前是完全没人读的死键，现在 python 侧接了 cfg_num
     XIYOUNG_CHANGES_PITCH_JUMP_SEMITONE: String(c.changes.pitchJumpSemitone || 6.0),
     XIYOUNG_CHANGES_REGISTER_MAX_SEMITONE: String(c.changes.registerMaxSemitone || 12.0),
-  }, extra)
-  return env
+  })
+  // 4) 单次调用覆盖
+  return Object.assign(env, extra)
 }
 
 function startJob(input, options) {
@@ -6483,6 +6530,7 @@ function probePythonDeps() {
         timeout: 20000,
         windowsHide: true,
         encoding: 'utf8',
+        env: pythonEnv(),
       })
       value[mod] = { ok: r.status === 0, err: r.status === 0 ? null : String(r.stderr || '').slice(0, 120) }
     } catch (e) {
