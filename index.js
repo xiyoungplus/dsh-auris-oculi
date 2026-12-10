@@ -6807,14 +6807,37 @@ export function apply(ctx) {
     }
   })
 
+/**
+ * 把配置里的敏感字段掩码后再返回（2026-12-10 安全加固）。
+ *
+ * 之前 GET /config 把 model.apiKey 明文下发——面板输入框虽然是 password 遮蔽，
+ * 但响应体里 key 是明文，任何能读到响应的人都能拿到。
+ * 现在只回「是否已设置」（apiKeySet），本体不回显；写入仍走 POST。
+ *
+ * 浅拷贝，不改动传入的缓存对象。
+ */
+function maskSecretConfig(obj) {
+  if (!obj || typeof obj !== 'object') return obj
+  const out = Array.isArray(obj) ? obj.slice() : Object.assign({}, obj)
+  const model = out.model
+  if (model && typeof model === 'object' && !Array.isArray(model)) {
+    out.model = Object.assign({}, model, {
+      apiKey: null,
+      apiKeySet: Boolean(model.apiKey)
+    })
+  }
+  return out
+}
+
   register('/xiyoungtools/config', async (req, res) => {
     if (req.method === 'GET') {
       const current = getConfig(true)
       const file = readConfigFile()
       return sendJson(res, 200, {
-        config: current,
+        // 敏感字段掩码：apiKey 只回「是否已设置」，不回显明文
+        config: maskSecretConfig(current),
         // 只回用户显式设过的值，别把默认值全吐出来
-        userOverrides: file.data || {},
+        userOverrides: maskSecretConfig(file.data || {}),
         configPath: CONFIG_PATH,
         configExists: file.exists,
         configError: file.error || null,
@@ -6838,7 +6861,7 @@ export function apply(ctx) {
             return sendJson(res, 500, { error: '删除配置失败：' + String(err && err.message ? err.message : err) })
           }
           configCache = null
-          return sendJson(res, 200, { ok: true, reset: true, config: getConfig(true) })
+          return sendJson(res, 200, { ok: true, reset: true, config: maskSecretConfig(getConfig(true)) })
         }
         if (body.preset !== undefined) {
           const name = body.preset === null ? null : String(body.preset)
@@ -6850,7 +6873,7 @@ export function apply(ctx) {
           const shadowed = name ? findPresetShadowed(name, fileAfter.data || {}) : []
           return sendJson(res, 200, {
             ok: true,
-            config: getConfig(true),
+            config: maskSecretConfig(getConfig(true)),
             shadowed,
             note: shadowed.length
               ? '预设已应用，但这 ' + shadowed.length + ' 项被你之前的手动设置覆盖了：'
@@ -6880,7 +6903,7 @@ export function apply(ctx) {
             }
           }
           saveConfig(body.patch)
-          return sendJson(res, 200, { ok: true, config: getConfig(true) })
+          return sendJson(res, 200, { ok: true, config: maskSecretConfig(getConfig(true)) })
         }
         return sendJson(res, 400, { error: '需要 patch / preset / reset 之一' })
       } catch (error) {

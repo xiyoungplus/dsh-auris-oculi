@@ -2178,15 +2178,18 @@ window.__ModuleLoader__.load({
             h('input', {
               type: 'password',
               style: Object.assign({}, S.input, { width: 280, padding: '5px 9px', fontSize: 12 }),
-              defaultValue: m.apiKey || '',
-              placeholder: 'sk-...',
+              // 不回显明文：服务端只给 apiKeySet，输入框留空
+              defaultValue: '',
+              placeholder: m.apiKeySet ? '已设置（留空不修改）' : 'sk-...',
               disabled: busy,
               onBlur: (event) => {
                 const val = String(event.target.value).trim()
+                // 已设置时留空 = 不修改，不能把空值写回去清掉
+                if (val === '' && m.apiKeySet) return
                 if (val !== (m.apiKey || '')) save({ model: { apiKey: val } })
               }
             }),
-            '只存本地配置文件'
+            m.apiKeySet ? '已设置（不回显明文；留空不修改，重填即覆盖）' : '只存本地配置文件'
           ) : null,
 
           // 模型选择（2026-11-29 改成分工模式）。

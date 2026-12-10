@@ -251,6 +251,20 @@ console.log('\n=== config：字段名校验 ===')
 
   // 还原
   await call('POST', '/xiyoungtools/config', { body: { patch: { video: { maxSheets: 24 } } } })
+
+  // apiKey 掩码（2026-12-10 安全底线）：GET 只回「是否已设置」，不回显明文
+  const SECRET = 'super-secret-key-12345'
+  await call('POST', '/xiyoungtools/config', { body: { patch: { model: { apiKey: SECRET } } } })
+  const masked = await call('GET', '/xiyoungtools/config')
+  const maskedModel = (masked.json && masked.json.config && masked.json.config.model) || {}
+  check('GET /config 不回显 apiKey 明文（apiKey=null）', () => (
+    maskedModel.apiKey === null ? true : 'apiKey=' + JSON.stringify(maskedModel.apiKey)))
+  check('GET /config 回 apiKeySet=true', () => (
+    maskedModel.apiKeySet === true ? true : 'apiKeySet=' + JSON.stringify(maskedModel.apiKeySet)))
+  check('GET /config 响应体不含明文 key', () => (
+    !JSON.stringify(masked.json).includes(SECRET) ? true : '响应体里出现了明文 key'))
+  // 还原：清掉测试写入的 key
+  await call('POST', '/xiyoungtools/config', { body: { patch: { model: { apiKey: '' } } } })
 }
 
 console.log('\n=== cache：5 个目录都要统计 ===')

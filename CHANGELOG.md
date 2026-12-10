@@ -117,6 +117,20 @@
 **验证**：`test-host.mjs` 新增回归断言，覆盖本地/BV/B 站放行、非 B 站与内网默认拒绝、
 显式与配置开关放行；`npm test` 全过。
 
+### 配置 GET 不再回显 apiKey 明文（安全底线）
+
+**之前**：`GET /config` 把 `model.apiKey` 明文下发——面板输入框虽是 password 遮蔽，
+但响应体里 key 是明文，任何能读到响应的人都能拿到。
+
+**现在**：新增 `maskSecretConfig()`，`/config` 的所有响应（GET / POST reset / preset / patch）
+都只回「是否已设置」（`apiKeySet`），`apiKey` 本体不回显；写入仍走 POST。
+
+**面板适配**：API Key 输入框不预填明文，已设置时提示「留空不修改」，
+留空不会把空值写回去清掉已有 key。
+
+**验证**：`test-host.mjs` 新增断言：写入密钥后 GET 返回 `apiKey=null`、`apiKeySet=true`、
+响应体不含明文；`npm test` 全过。
+
 ---
 
 ## 0.29.1
