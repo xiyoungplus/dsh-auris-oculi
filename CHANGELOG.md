@@ -102,6 +102,21 @@
 **验证**：`test-host.mjs` 新增回归断言，用受控环境喂假密钥，断言子进程环境不出现；
 `npm test` 全过。
 
+### 下载主机白名单：非 B 站直链默认拒绝（安全加固）
+
+**之前**：`isAllowedHost()` 写了但从未被调用——任何 `http(s)` 直链都会进 yt-dlp 拉取，
+包括内网地址，形成任意地址下载面。
+
+**现在**：新增 `assertDownloadHostAllowed()`，在三个真实下载入口（`startAnalyze` /
+`startProsody` / `runClipJob`）下载前拦截。B 站域名（`bilibili.com` / `b23.tv`）始终放行；
+其它 `http(s)` 直链默认拒绝。
+
+**显式开关**：确需下载其它直链时，传工具参数 `allowDirectUrl: true`，
+或在配置页「下载白名单」打开 `download.allowDirectUrl`（默认 `false`）。
+
+**验证**：`test-host.mjs` 新增回归断言，覆盖本地/BV/B 站放行、非 B 站与内网默认拒绝、
+显式与配置开关放行；`npm test` 全过。
+
 ---
 
 ## 0.29.1

@@ -183,6 +183,10 @@ POST /xiyoungtools/config { reset: true }
 - `video.perRow` = `2`
 - `video.maxSheetsHardCap` = `200`
 
+**download**（1 项）
+
+- `download.allowDirectUrl` = `false`
+
 **audio**（11 项）
 
 - `audio.chunkSec` = `8.0`

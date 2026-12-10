@@ -500,6 +500,13 @@ const BUILTIN_DEFAULTS = {
     "maxJobs": 60
     // maxSheetsHardCap 归到 video 组了（它只影响视频抽帧，放 limits 里语义不对）
   },
+  // --- 下载 ---
+  // 下载主机白名单开关。默认只允许 B 站（bilibili.com / b23.tv）；
+  // 其它 http/https 直链默认拒绝，避免任意地址（含内网）被 yt-dlp 拉取。
+  // 确需下载其它直链时，显式把 allowDirectUrl 设为 true。
+  "download": {
+    "allowDirectUrl": false
+  },
   // --- 界面 ---
   "ui": {
     "language": "zh"
@@ -611,6 +618,7 @@ function envOverrides() {
     const n = Number(v)
     return Number.isFinite(n) ? n : undefined
   }
+  const bool = (v) => /^(1|true|yes|on)$/i.test(String(v).trim())
   // 逐项映射，命名规则 XIYOUNG_<分组>_<字段>（大写蛇形）
   const map = [
     ['XIYOUNG_MODEL_PROVIDER', 'model', 'provider', String],
@@ -628,6 +636,7 @@ function envOverrides() {
     ['XIYOUNG_VIDEO_MAX_SHEETS', 'video', 'maxSheets', num],
     ['XIYOUNG_VIDEO_CONCURRENCY', 'video', 'concurrency', num],
     ['XIYOUNG_VIDEO_SCENE_THRESHOLD', 'video', 'sceneThreshold', num],
+    ['XIYOUNG_DOWNLOAD_ALLOW_DIRECT_URL', 'download', 'allowDirectUrl', bool],
     ['XIYOUNG_AUDIO_CHUNK_SEC', 'audio', 'chunkSec', num],
     ['XIYOUNG_AUDIO_OVERLAP_SEC', 'audio', 'overlapSec', num],
     ['XIYOUNG_AUDIO_VAD_BACKEND', 'audio', 'vadBackend', String],
@@ -1277,6 +1286,30 @@ function isAllowedHost(url) {
   } catch {
     return false
   }
+}
+
+/**
+ * 下载前校验来源主机（2026-12-10 安全加固）。
+ *
+ * 风险：之前 isAllowedHost() 写了但从未被调用，任何 http/https 直链
+ *   都会进 yt-dlp 拉取——包括内网地址，形成任意地址下载面。
+ *
+ * 策略：B 站域名（bilibili.com / b23.tv）始终放行；其它 http/https 直链
+ *   默认拒绝，需显式开开关（download.allowDirectUrl / 工具参数 allowDirectUrl）才放行。
+ *   本地路径不涉及下载，直接放行。
+ *
+ * 不通过时抛错，报错里写清解决方式，避免用户拿到一个看不懂的失败。
+ */
+function assertDownloadHostAllowed(source, allowDirect) {
+  const parsed = normalizeSource(source)
+  if (!parsed || parsed.kind !== 'url') return   // 本地路径 / 无法识别：不涉及下载
+  if (isAllowedHost(parsed.url)) return
+  const allowed = allowDirect === true || cfg('download', 'allowDirectUrl', false) === true
+  if (allowed) return
+  throw new Error(
+    '下载白名单：仅允许 bilibili.com / b23.tv 的链接，该链接的主机不在其中。' +
+    '确需下载其它直链，请传 allowDirectUrl:true（或在配置里把 download.allowDirectUrl 设为 true）。'
+  )
 }
 
 function stageOf(line) {
@@ -2144,6 +2177,8 @@ function appendAnalyzeLog(job, chunk) {
  * 而且只有一处调用（toolbox_analyze 的 execute，本身是 async）。
  */
 async function startAnalyze(source, options = {}) {
+  // 下载白名单：非 B 站直链默认拒绝（2026-12-10）。本地路径不受影响。
+  assertDownloadHostAllowed(source, options.allowDirectUrl)
   const id = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14) + '-' + randomUUID().slice(0, 8)
   const outDir = path.join(ANALYZE_ROOT, id)
   mkdirSync(outDir, { recursive: true })
@@ -2885,6 +2920,7 @@ const analyzeTool = {
       frameWidth: { type: 'integer', minimum: 256, maximum: 2400, description: '单帧缩放后的宽度，默认取配置（1000）。' },
       height: { type: 'integer', minimum: 120, maximum: 2160, description: '本地文件不用下载，此项无意义；直链时控制下载短边上限。' },
       concurrency: { type: 'integer', minimum: 1, maximum: 8, description: '画面并发数，默认 1。' },
+      allowDirectUrl: { type: 'boolean', description: '下载白名单开关：默认只允许 B 站（bilibili.com / b23.tv）链接；其它 http/https 直链需显式传 true 才下载（避免任意地址被拉取）。' },
       // 模型推理参数（2026-11-30 补）。execute 里一直在传，但 schema 没声明，
       // 导致 agent 调不动，配置项只能靠配置页改。
       numCtx: { type: 'integer', minimum: 512, maximum: 131072, description: '上下文窗口，默认取配置（8192）。调大能塞更多拼图，但更吃显存。' },
@@ -3059,6 +3095,8 @@ const analyzeTool = {
     const job = await startAnalyze(parsed.kind === 'local' ? parsed.path : parsed.url, {
       // B 站链接需要预下载（prosody 读不了 http，video_watch 能下）
       biliSource: isBili ? parsed.url : null,
+      // 下载白名单：非 B 站直链需显式放行（2026-12-10）
+      allowDirectUrl: args && args.allowDirectUrl === true,
       // 2026-12-07：图片不走音频/视频流水线，走识图流水线
       isImage: parsed.isImage === true,
       video: only !== 'audio',
@@ -3760,6 +3798,7 @@ function startClip(options) {
     sourceKind: options.sourceKind,
     sourceUrl: options.sourceUrl || null,
     localPath: options.localPath || null,
+    allowDirectUrl: options.allowDirectUrl === true,
     start: options.start,
     duration: options.duration,
     mode: options.mode,
@@ -3799,6 +3838,8 @@ async function runClipJob(clip) {
 
   let input = clip.localPath
   if (clip.sourceKind === 'url') {
+    // 下载白名单：直链默认只放行 B 站，其它主机需显式开开关。
+    assertDownloadHostAllowed(clip.sourceUrl, clip.allowDirectUrl)
     if (!YTDLP) throw new Error('找不到 yt-dlp，无法下载链接；可以改用本地文件路径')
     appendClipLog(clip, '[clip] 下载链接素材')
     const downloaded = await runProcess(YTDLP, [
@@ -4039,7 +4080,8 @@ const mediaClipTool = {
         minimum: 10,
         maximum: 1800,
         description: '本次调用最多等多少秒，默认 300。'
-      }
+      },
+      allowDirectUrl: { type: 'boolean', description: '下载白名单开关：默认只允许 B 站链接；其它 http/https 直链需显式传 true 才下载。' }
     },
     required: ['source', 'start']
   },
@@ -4117,6 +4159,7 @@ function prepareClipRequest(body) {
       sourceKind: source.kind,
       sourceUrl: source.kind === 'url' ? source.url : null,
       localPath: source.kind === 'local' ? source.path : null,
+      allowDirectUrl: body.allowDirectUrl === true,
       start,
       duration,
       mode,
@@ -4174,6 +4217,8 @@ function appendProsodyLog(job, chunk) {
 }
 
 function startProsody(source, options = {}) {
+  // 下载白名单：prosody.py 也会用 yt-dlp 拉直链，非 B 站默认拒绝。
+  assertDownloadHostAllowed(source, options.allowDirectUrl)
   const id = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14) + '-' + randomUUID().slice(0, 8)
   const outDir = path.join(PROSODY_ROOT, id)
   mkdirSync(outDir, { recursive: true })
@@ -5059,7 +5104,8 @@ const prosodyAnalyzeTool = {
       pitchJumpSemitone: { type: 'number', minimum: 1, maximum: 24, description: '判定"音高突变"的最小半音跳变，默认取配置（6.0）。调小更敏感。' },
       registerMaxSemitone: { type: 'number', minimum: 2, maximum: 36, description: '换腔判定的最大偏移半音，默认取配置（12.0）。' },
       noSpeaker: { type: 'boolean', description: '跳过说话人嵌入（默认装了 resemblyzer 就算）。' },
-      baseline: { type: 'string', description: '基线文件路径（labels.json 或 batch.json）。给了就算相对量：z 分数和分位数，而不是绝对 Hz。' }
+      baseline: { type: 'string', description: '基线文件路径（labels.json 或 batch.json）。给了就算相对量：z 分数和分位数，而不是绝对 Hz。' },
+      allowDirectUrl: { type: 'boolean', description: '下载白名单开关：默认只允许 B 站链接；其它 http/https 直链需显式传 true 才下载。' }
     },
     required: ['source']
   },
@@ -5436,7 +5482,8 @@ const prosodyAnalyzeTool = {
       minGapSec: args && args.minGapSec,
       pitchJumpSemitone: args && args.pitchJumpSemitone,
       registerMaxSemitone: args && args.registerMaxSemitone,
-      baseline: args && args.baseline ? String(args.baseline).trim().replace(/^"(.*)"$/, '$1').trim() : null
+      baseline: args && args.baseline ? String(args.baseline).trim().replace(/^"(.*)"$/, '$1').trim() : null,
+      allowDirectUrl: args && args.allowDirectUrl === true
     })
     const finished = await waitForProsody(job, 180000)
     const result = prosodyToolResult(

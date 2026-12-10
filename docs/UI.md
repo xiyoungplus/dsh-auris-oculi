@@ -67,6 +67,10 @@ toolbox_analyze({ source: "BV...", interval: 0.5, maxSheets: 200, waitSeconds: 3
 > 且时间间隔不均匀（有的隔 1 帧、有的隔几十帧），不利于和转写做时间对照。
 > 需要完整字幕请用 `budget`（默认）。依据见 [video-path-audit.md](video-path-audit.md)。
 
+> 🔒 **下载白名单**：默认只允许 B 站（`bilibili.com` / `b23.tv`）链接被下载。
+> 其它 `http(s)` 直链默认拒绝，避免任意地址（含内网）被 yt-dlp 拉取。
+> 确需下载其它直链，在配置页「下载白名单」打开开关，或调用时传 `allowDirectUrl: true`。
+
 #### 每个配置项都能从工具调用覆盖（0.12.1）
 
 以前有一批配置只有配置页能改，agent 调用时改不了。现在对齐了：

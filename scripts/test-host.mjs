@@ -809,6 +809,65 @@ console.log('\n=== pythonEnv：子进程环境白名单（不继承宿主敏感�
 }
 
 // ---------------------------------------------------------------------
+// 下载主机白名单：非 B 站直链默认拒绝（安全加固回归）
+//
+// 风险：isAllowedHost() 曾写了但从未被调用，任何 http/https 直链都会进
+//   yt-dlp 拉取——包括内网地址，形成任意地址下载面。
+//   现在 assertDownloadHostAllowed() 在下载前拦截，非 B 站直链需显式开开关。
+//
+// 用 vm 把源码里的 isAllowedHost 和 assertDownloadHostAllowed 原样取出来跑，
+// 喂不同来源，断言放行/拒绝符合策略。
+// ---------------------------------------------------------------------
+console.log('\n=== 下载主机白名单：非 B 站直链默认拒绝 ===')
+{
+  const src = readFileSync(path.join(ROOT, 'index.js'), 'utf8')
+
+  const isAllowedSrc = src.match(/^function isAllowedHost\(url\) \{[\s\S]*?^\}$/m)
+  const gateStart = src.indexOf('function assertDownloadHostAllowed(')
+  const gateEnd = src.indexOf('\n}\n', gateStart) + 2
+  const gateSrc = gateStart >= 0 && gateEnd > gateStart ? src.slice(gateStart, gateEnd) : null
+
+  check('找得到源码里的 isAllowedHost', () => (isAllowedSrc ? true : '没找到 function isAllowedHost'))
+  check('找得到源码里的 assertDownloadHostAllowed', () => (gateSrc ? true : '没找到 assertDownloadHostAllowed'))
+
+  if (isAllowedSrc && gateSrc) {
+    // normalizeSource 的桩：复刻对测试输入的判定形状（本地 / BV / http(s)）
+    const normalizeSource = (text) => {
+      if (/^BV[0-9A-Za-z]+$/.test(text)) return { kind: 'url', url: 'https://www.bilibili.com/video/' + text }
+      try {
+        const url = new URL(text)
+        if (url.protocol === 'http:' || url.protocol === 'https:') return { kind: 'url', url: url.toString() }
+      } catch { /* not a URL */ }
+      return { kind: 'local', path: text }
+    }
+    const box = {
+      normalizeSource,
+      // vm 上下文没有 URL 全局，isAllowedHost 里的 new URL 会抛错被 catch 吞掉，
+      // 导致恒返回 false。显式注入，让白名单逻辑真的跑起来。
+      URL,
+      cfg: (group, field, fallback) => fallback
+    }
+    vm.createContext(box)
+    vm.runInContext(isAllowedSrc[0] + '\n' + gateSrc, box)
+
+    const allow = (source, allowDirect, cfgVal) => {
+      box.cfg = (group, field, fallback) =>
+        (group === 'download' && field === 'allowDirectUrl') ? cfgVal : fallback
+      try { box.assertDownloadHostAllowed(source, allowDirect); return true } catch { return false }
+    }
+
+    check('本地路径放行', () => (allow('D:\\media\\a.mp4', false, false) ? true : '本地路径被拦了'))
+    check('BV 号放行', () => (allow('BV1xx411c7mD', false, false) ? true : 'BV 号被拦了'))
+    check('B 站直链放行', () => (allow('https://www.bilibili.com/video/BV1xx', false, false) ? true : 'B 站直链被拦了'))
+    check('b23.tv 短链放行', () => (allow('https://b23.tv/abc', false, false) ? true : 'b23.tv 被拦了'))
+    check('非 B 站直链默认拒绝', () => (!allow('https://example.com/a.mp4', false, false) ? true : '非 B 站直链被放行了'))
+    check('内网地址默认拒绝', () => (!allow('https://192.168.1.1/a.mp4', false, false) ? true : '内网地址被放行了'))
+    check('非 B 站直链显式开关放行', () => (allow('https://example.com/a.mp4', true, false) ? true : '显式开关没放行'))
+    check('非 B 站直链配置开关放行', () => (allow('https://example.com/a.mp4', undefined, true) ? true : '配置开关没放行'))
+  }
+}
+
+// ---------------------------------------------------------------------
 // 同类错误全量扫：配置包装函数被当成值用（没加括号）
 //
 // 这一类 bug 的共同点：语法合法、`node --check` 通过、跑起来不报错，

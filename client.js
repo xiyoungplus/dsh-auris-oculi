@@ -1884,6 +1884,7 @@ window.__ModuleLoader__.load({
       const ch = cfg ? cfg.changes : null
       const sp = cfg ? cfg.speaker : null
       const l = cfg ? cfg.limits : null
+      const d = cfg ? cfg.download : null
       const presets = (data && data.presets) || []
       const currentPreset = cfg && cfg.__meta ? cfg.__meta.preset : null
 
@@ -2436,6 +2437,18 @@ window.__ModuleLoader__.load({
             '超过会被自动夹回，回执里会说明。防止一次抽几百张把机器拖垮'
           )
         ]) : null,
+
+        // ===== 下载白名单（2026-12-10 新增）=====
+        // 下载（折叠：默认不动）
+        foldSection('download', '下载白名单', '控制哪些链接允许被下载', [
+          h('p', { style: { margin: '4px 0 0', fontSize: 11.5, color: C.faint, lineHeight: 1.6 } },
+            '默认只允许 B 站（bilibili.com / b23.tv）链接被下载。' +
+            '其它 http/https 直链默认拒绝，避免任意地址（含内网）被 yt-dlp 拉取。'),
+          row('允许非 B 站直链',
+            checkbox(d && d.allowDirectUrl === true, (val) => save({ download: { allowDirectUrl: val } }), ''),
+            '打开后，任意 http/https 直链都可下载（谨慎：会访问你给的任意地址）'
+          )
+        ]),
 
         // ===== 变化点检测（0.12.0 新增：以前这 6 项只有配置文件能改）=====
         // 变化点检测（折叠：不常用）
