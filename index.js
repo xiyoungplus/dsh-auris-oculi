@@ -2869,8 +2869,9 @@ function buildCrossCheck(videoReport, transcript) {
 const analyzeTool = {
   name: 'toolbox_analyze',
   description:
-    '一站式分析一个视频、音频或图片：视频做画面（逐帧观看 + 摘要）+ 声音（转写 + 韵律 + 变化点 + 说话人）；'
+    '一次问全「这个视频讲了什么、哪里变了、这张图里有什么」时用：视频做画面（逐帧观看 + 摘要）+ 声音（转写 + 韵律 + 变化点 + 说话人）；'
     + '图片直接交给视觉模型识别并返回描述。'
+     + '**只想单独测声音用 prosody_analyze，只想截一段用 media_clip，只想比两段是不是同一个人用 speaker_compare。**'
     + '⚠️ 画面与音频会交给所选模型服务：本机 Ollama 不出本机，远端 OpenAI 兼容或 DSH 模型会离开本机（去向见 docs/网络去向.md）。'
     + '适合「这个视频讲了什么、什么语气、哪里变了」「这张图里有什么」这类一次问全的需求。'
     + 'source 支持本地路径、file://、直链，以及 B 站链接（会先自动下载）。'
@@ -3130,9 +3131,9 @@ const analyzeTool = {
 const toolboxJobTool = {
   name: 'toolbox_job',
   description:
-    '查任意一个工具箱任务的进度或结果。给 id 就行，自动判断是视频分析、截取、韵律、批量、聚类、说话人分离还是评测。'
-    + '合并了原来 7 个 _status 工具（video_summary_status / media_clip_status / prosody_status / '
-    + 'prosody_batch_status / speaker_cluster_status / speaker_diarize_status / toolbox_benchmark_status）。'
+    '查任意一个工具箱任务的进度或结果。给 id 就行，自动判断任务类型（视频分析 / 截取 / 韵律 / 声纹分离 / 一站式分析）。'
+    + '**启动任务用各自的工具（toolbox_analyze / media_clip / prosody_analyze / speaker_diarize），这个只查进度和拿结果，不启动任务。**'
+    
     + '正在跑的任务返回进度和日志；已完成返回结果。'
     + '另外可以用 list: true 列出最近的任务。',
   parameters: {
@@ -3278,7 +3279,7 @@ const toolboxJobTool = {
 const toolboxDoctorTool = {
   name: 'toolbox_doctor',
   description:
-    '体检这个插件的运行环境：依赖是否齐全、哪些功能因此不可用、各部分占多少磁盘。'
+    '环境出问题、功能用不了、或想确认本机能不能跑某项功能时，先调它体检（**日常正常分析不用调，它只体检不干活**）：依赖是否齐全、哪些功能因此不可用、各部分占多少磁盘。'
     + '遇到「找不到 ffmpeg」「模型不可用」「磁盘满了」这类问题，先调它，不用让用户去翻页面底部。'
     + '返回 dependencies（每项是否可用 + 缺了影响什么）、features（每个功能能不能用）、'
     + 'disk（各目录占用）、suggestion（一句话建议，没有问题时为 null）。',
@@ -3509,7 +3510,7 @@ const toolboxDoctorTool = {
 const cacheCleanTool = {
   name: 'toolbox_cache_clean',
   description:
-    '清理工具箱的中间产物。视频分析只保留报告/摘要/拼图，删掉下载的源视频和抽出的帧；'
+    '磁盘被中间产物占满、想腾地方时用。**它只删中间产物，报告和成品片段默认保留；别当删除工具乱清。**清理工具箱的中间产物：视频分析只保留报告/摘要/拼图，删掉下载的源视频和抽出的帧；'
     + '截取保留成品片段，删掉下载的源素材；韵律分析保留 prosody.json，删掉解码出来的 wav。'
     + '默认只清中间产物；all=true 连任务目录一起删（includeOutputs=true 时连成品片段也删）。'
     + 'maxAgeDays 可以只清多少天以前的。返回释放的字节数。',
@@ -4044,7 +4045,7 @@ function clipToolResult(clip) {
 const mediaClipTool = {
   name: 'media_clip',
   description:
-    '从一段视频或音频里截取指定起始与长度的片段。source 可以是本地文件路径（如 D:\\\\media\\\\a.mp4，或 file:///...）、直链，或 B 站链接/BV 号。'
+    '只想从一段音视频里截出一小段（比如某句话、某个片段）时用。**要完整分析整段用 toolbox_analyze，要测韵律数字用 prosody_analyze。**从一段视频或音频里截取指定起始与长度的片段。source 可以是本地文件路径（如 D:\\\\media\\\\a.mp4，或 file:///...）、直链，或 B 站链接/BV 号。'
     + 'start 必填，支持秒数或 mm:ss / hh:mm:ss；duration 或 end 二选一（都不给就截到结尾）。'
     + 'mode=precise（默认，重编码、帧级精确）或 fast（流复制、秒级但起点会对齐到关键帧）。'
     + '有视频轨输出 mp4，纯音频输出 mp3。默认最多等 300 秒；超时返回 status=running 和 clipId，用 toolbox_job({ id }) 查。',
@@ -5115,7 +5116,7 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
 const prosodyAnalyzeTool = {
   name: 'prosody_analyze',
   description:
-    '在本机分析一段音频的韵律（第二层）：基频曲线（pyin）、相对说话人自己的半音走向、局部微颤、'
+    '要测一段音频的客观声学数字（基频、微颤、响度、频谱）和转写时用。**要完整分析含画面的视频用 toolbox_analyze，只想截片段用 media_clip，只想比两段是不是同一个人用 speaker_compare。**在本机分析一段音频的韵律（第二层）：基频曲线（pyin）、相对说话人自己的半音走向、局部微颤、'
     + '响度，以及浊音/清音（气声）/静音三分类。韵律与转写都在本机计算、不上传；'
     + '仅 semantic:true 时会把转写文本交给文字模型（去向见 docs/网络去向.md）。'
     + 'summary 里还有四维频谱特征：spectralCentroid（音色亮度）、spectralRolloff（高频边界）、'
@@ -6051,7 +6052,7 @@ const COMPARE_SCRIPT = fileURLToPath(new URL('./lib/speaker_compare.py', import.
 const speakerCompareTool = {
   name: 'speaker_compare',
   description:
-    '比两段音频是不是同一个人：算说话人嵌入，给原始余弦和去中心化余弦。'
+    '要判断两段音频是不是同一个人时用（这个可靠）。**要分清一段录音里有几个人各说了哪段，这个做不到，用 speaker_diarize（但要先读它的警告）。**比两段音频是不是同一个人：算说话人嵌入，给原始余弦和去中心化余弦。'
     + '支持两个后端（backend 参数，或配置 speaker.backend）：\n'
     + '  auto（默认）——有 CAM++ 模型就用它，没有就退回 resemblyzer\n'
     + '  campplus——3D-Speaker 中文模型，192 维。实测异人基准低得多（0.26 vs 0.52），'
@@ -6386,7 +6387,7 @@ function diarizeToolResult(job) {
 const speakerDiarizeTool = {
   name: 'speaker_diarize',
   description:
-    '把一条音频里的说话人分开，回答「这段录音里有几个人、各说了哪段」。'
+    '要回答「这段录音里有几个人、各说了哪段」时用，但**真实多人录音上分不开人，主要用途是证明做不到**；要判断两段是不是同一个人，用 speaker_compare（那个可靠）。把一条音频里的说话人分开。'
     + '⛔ 主要用途是「证明做不到」，不是「回答问题」——请先读这段再决定要不要调用：'
     + '真实多人录音（播客/会议）上这个工具分不开人。'
     + '2026-12-01 用 10 分钟多人讨论实测：552 句里 502 句被并成同一个人，'
