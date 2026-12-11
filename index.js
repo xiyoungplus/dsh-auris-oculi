@@ -4905,6 +4905,62 @@ async function waitForProsody(job, timeoutMs) {
   return job
 }
 
+/**
+ * 指标口径表（2026-12-11，功能缺口 #5：指标口径随数走）。
+ *
+ * 每个数字都带「能比什么、不能比什么」的标注。**工具注入，模型不参与**——
+ * 口径是写死的工程事实，不靠模型现场解释，避免同一份数字被不同调用方
+ * 解读出不同结论（踩过：db 系列被当成跨录音音量比，微颤被当成 Praat jitter）。
+ *
+ * scope 取值：
+ *   '跨录音可比' —— 绝对量，不同录音之间可直接比
+ *   '仅本条内'   —— 相对本段自身的形状，只能在同一条音频内部比
+ *   '看参考基准' —— 数值相对某个参考（如说话人自己的基频参考 refHz），
+ *                   跨条比较前先看两条的基准是否一致
+ *
+ * 依据见 docs/声音方案.md 的「指标适用边界」。
+ */
+function prosodyComparability() {
+  return {
+    // 跨录音可比：唯一行业标准绝对量（ITU-R BS.1770-4）
+    lufsIntegrated: '跨录音可比',
+    lufsRange: '跨录音可比',
+    // 仅本条内：相对本段峰值的形状，整段降 10dB 数值不变
+    dbRange: '仅本条内',
+    dbStd: '仅本条内',
+    dbSwing: '仅本条内',
+    dbJitter: '仅本条内',
+    dbInterSegStd: '仅本条内',
+    dbIntraSegStd: '仅本条内',
+    dbMedian: '仅本条内',
+    dbMax: '仅本条内',
+    // 微颤：单位半音、0.5 秒窗带通 RMS，不是 Praat 的 jitter（周期级 %）
+    pitchOscillationMedian: '仅本条内',
+    pitchOscillationP90: '仅本条内',
+    pitchOscillationRate: '仅本条内',
+    // 音域：定义可能与文献不同，不直接比
+    semitoneRange: '仅本条内',
+    // 相对说话人自己的参考（refHz），跨条先看基准
+    f0Median: '看参考基准',
+    trendSemitone: '看参考基准',
+    // 频谱：受设备与录音条件影响
+    spectralCentroid: '仅本条内',
+    spectralRolloff: '仅本条内',
+    spectralFlatness: '仅本条内',
+    hnrMedian: '仅本条内',
+    hnrP10: '仅本条内',
+    // 清浊 / 占比：本条内
+    voicedRatio: '仅本条内',
+    unvoicedRatio: '仅本条内',
+    silenceRatio: '仅本条内',
+    // 语速：依赖转写，本条内
+    charsPerSec: '仅本条内',
+    speechDensity: '仅本条内',
+    segmentCount: '仅本条内',
+    avgSegmentSec: '仅本条内'
+  }
+}
+
 function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker = false) {
   const data = readProsodyCurves(job)
   const summary = (data && data.summary) || job.summary || null
@@ -4950,6 +5006,11 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
     source: job.source,
     outDir: job.outDir,
     summary,
+    // 指标口径随数走（功能缺口 #5）：每个数字的可比范围，工具注入、模型不参与
+    comparability: prosodyComparability(),
+    comparabilityNote: '口径随数走：lufsIntegrated/lufsRange 跨录音可比；db 系列与微颤只在同一条音频内可比；'
+      + 'f0Median/trendSemitone 相对说话人自己的参考（refHz），跨条先看基准。'
+      + '口径为固定工程事实，不由模型解释。',
     // 已知不可靠之处，一句话一条；没有就是空数组
     caveats,
     // 疑似非人声：这类数据的数字看着正经但全是假的，必须显式告诉调用方
@@ -5066,12 +5127,15 @@ const prosodyAnalyzeTool = {
     + '标准响度：lufsIntegrated（ITU-R BS.1770-4 积分响度，LUFS）和 lufsRange（400ms 块 P95-P10，LU）。'
     + '这两个是**跨录音可比的绝对量**；dbRange/dbSwing 是相对本段峰值的形状，只在同一条音频内部可比'
     + '（实测同一段音频降 10dB：LUFS 从 -14.12 到 -24.13，而 dbRange 恒为 11.4）。'
+    + '这些口径已随数注入：返回值带 comparability（每个字段标注「跨录音可比 / 仅本条内 / 看参考基准」），'
+    + '工具直接给出，不由模型解释。'
     + '注意：这些数字够用来描述声音，但**不够用来判断情绪**——真实说话的 7 类情绪分类只有 34.3%（随机 14.3%），各类在特征空间里挤在一起。'
     + 'source 支持本地路径、http(s) 直链、B 站链接。返回汇总和逐帧曲线（0.01 秒一帧）。'
     + '同时用本机 SenseVoice 转写语音，返回 transcript（全文）和 segments（每句的起止时间 + 那段的基频/半音/微颤），'
     + '这样文本和"抖"能对上。没有 SenseVoice 模型时会跳过转写，不影响分析。'
-    + '另外会算说话人嵌入（256 维，Resemblyzer）：传 compare 参数（另一段音频）就返回两者的余弦相似度，'
-    + '用来判断是不是同一个人——同一人通常 > 0.70，不同人通常 < 0.55。'
+    + '另外会算说话人嵌入（默认 auto：有 CAM++ 用 CAM++，否则 Resemblyzer）：传 compare 参数（另一段音频）就返回两者的余弦相似度，'
+    + '用来判断是不是同一个人。判据按后端分开（不能混用）：campplus 同人 ≥0.70、异人 <0.50；'
+    + 'resemblyzer 同人 ≥0.78、异人 <0.62；4 秒以下判「不像」不可信，看 caveats。'
     + '注意：韵律数字不给"这句话是催还是试探"的判断（那需要标注样本），也不给"谁是谁"的判断（那需要说话人模型）。',
   parameters: {
     type: 'object',

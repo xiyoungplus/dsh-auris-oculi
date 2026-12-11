@@ -903,6 +903,11 @@ window.__ModuleLoader__.load({
                 h('div', { style: { fontSize: 14, marginTop: 2, fontFamily: C.mono } }, pair[1])
               ))
             ),
+            // 指标口径随数走（功能缺口 #5）：数字旁标注可比范围，工具注入、模型不参与
+            data && data.comparabilityNote
+              ? h('div', { style: { marginTop: 8, fontSize: 10.5, color: C.faint, lineHeight: 1.6 } },
+                  '口径：' + data.comparabilityNote)
+              : null,
             // 转写文本：和数字并排看，才知道"抖"落在哪个字上
             data && data.transcript ? h('div', {
               style: { marginTop: 12, padding: '10px 12px', background: C.layer1, border: '1px solid ' + C.border, borderRadius: 9 }
