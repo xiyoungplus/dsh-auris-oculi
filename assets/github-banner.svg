@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="Auris Oculi GitHub banner">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#16204a"/>
+      <stop offset="0.55" stop-color="#243069"/>
+      <stop offset="1" stop-color="#3a2d7a"/>
+    </linearGradient>
+    <radialGradient id="badge" cx="0.35" cy="0.3" r="0.85">
+      <stop offset="0" stop-color="#8aa6ff"/>
+      <stop offset="0.55" stop-color="#4f7cff"/>
+      <stop offset="1" stop-color="#2c4fc0"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#4f7cff" stop-opacity="0.4"/>
+      <stop offset="1" stop-color="#4f7cff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#7b9bff"/>
+      <stop offset="1" stop-color="#a98bff"/>
+    </linearGradient>
+    <filter id="shadow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#0a1230" flood-opacity="0.6"/>
+    </filter>
+  </defs>
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <circle cx="640" cy="190" r="200" fill="url(#glow)"/>
+  <g filter="url(#shadow)" transform="translate(640 190) scale(3.2) translate(-32 -32)">
+    <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#badge)"/>
+    <path d="M12 11 C 24 7, 44 7, 53 13 C 47 17, 26 16, 14 20 C 12 17, 12 14, 12 11 Z" fill="#ffffff" opacity="0.2"/>
+    <path d="M14 32 C 20 20 44 20 50 32 C 44 44 20 44 14 32 Z" fill="none" stroke="#ffffff" stroke-width="3.6" stroke-linejoin="round"/>
+    <circle cx="32" cy="32" r="7.5" fill="#ffffff"/>
+    <g stroke="#4f7cff" stroke-width="2.8" stroke-linecap="round">
+      <line x1="28.2" y1="29.6" x2="28.2" y2="34.4"/>
+      <line x1="32" y1="27.9" x2="32" y2="36.1"/>
+      <line x1="35.8" y1="29.6" x2="35.8" y2="34.4"/>
+    </g>
+  </g>
+  <text x="640" y="372" text-anchor="middle" font-family="'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif" font-size="84" font-weight="700" fill="#ffffff">Auris Oculi</text>
+  <text x="640" y="432" text-anchor="middle" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="30" fill="#ffffff" fill-opacity="0.92">给 agent 装上耳朵和眼睛</text>
+  <text x="640" y="476" text-anchor="middle" font-family="'Segoe UI',sans-serif" font-size="20" fill="#ffffff" fill-opacity="0.55">Ears and eyes for your agent</text>
+  <text x="640" y="544" text-anchor="middle" font-family="'PingFang SC','Microsoft YaHei',sans-serif" font-size="22" fill="url(#accent)">精确转写 · 声学测量 · 画面 OCR · 声纹比对</text>
+</svg>
