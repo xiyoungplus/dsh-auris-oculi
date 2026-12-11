@@ -8,7 +8,8 @@
 //   - 日常没人会在设置页里手填路径发起分析，需要时对话里跑 toolbox_analyze；
 //   - 侧栏位应该留给每天要看的东西，这个插件是「按需 → 去设置里取」。
 //
-// 页面只有三块：分析报告（只读）、运行日志、配置。
+// 页面四块，按职能分（2026-12-11 方案 A）：报告（只读）、运行（日志+缓存）、
+// 音频（截取/韵律/声纹操作）、配置（纯设置）。
 // Job state lives on the Host; this page restores the latest job when it is
 // re-entered, including the log.
 
@@ -2920,17 +2921,18 @@ window.__ModuleLoader__.load({
     }
 
     function ToolboxPage(props) {
-      // 2026-12-09 聚合改造：页签从「分析 / 截取与韵律 / 配置」收成三块——
-      //   report —— 分析报告（只读，历史 + 结果）
-      //   log    —— 运行日志（新增）
-      //   config —— 配置（含环境检查、截取与韵律、声纹、缓存清理）
+      // 2026-12-11 结构重排（方案 A）：页签按「职能」分，操作与配置彻底分离——
+      //   report —— 报告（只读，历史 + 结果）
+      //   run    —— 运行（运行日志 + 缓存清理，都是「运维/看」）
+      //   audio  —— 音频（截取 / 韵律与转写 / 声纹，纯操作）
+      //   config —— 配置（只留纯设置：环境检查 + 各配置项）
       //
+      // 之前把音频操作、缓存清理挂在「配置」页里，操作和设置混在一起；
+      // 现在按「先做任务 → 再看结果 → 最后改设置」的顺序分页。
       // 「发起分析」入口整个撤掉了，原因见 ReportCard 上方注释。
-      // 截取/韵律/声纹这些卡片没有删，只是挂到配置页下面——
-      // 它们是「按需操作」，不是每天要看的东西。
       const [tab, setTab] = useState('report')
       const [prosodyTarget, setProsodyTarget] = useState(null)
-      // 音频页子标签：五个卡片一次挂会太长
+      // 音频页子标签：截取 / 韵律 / 声纹一次挂会太长
       const [audioTab, setAudioTab] = useState('clip')
       // 批量页两种用途：装填评测语料 / 看有几个人
       // 缓存清理的反馈（这个页面唯一的错误/成功展示位）
@@ -3013,8 +3015,9 @@ window.__ModuleLoader__.load({
 
           h('div', { style: S.tabs },
             [
-              ['report', '分析报告'],
-              ['log', '运行日志'],
+              ['report', '报告'],
+              ['run', '运行'],
+              ['audio', '音频'],
               ['config', '配置']
             ].map((pair) => h('button', {
               key: pair[0],
@@ -3025,17 +3028,17 @@ window.__ModuleLoader__.load({
 
           tab === 'report' ? h(ReportCard, null) : null,
 
-          // 运行日志（2026-12-09 新增）
-          tab === 'log' ? h(LogCard, null) : null,
-
-          tab === 'config' ? h('div', {},
-            // 环境检查放在配置页最上面：缺什么一眼看到，能装的直接点
-            h(EnvCard, { health: health, onRecheck: reloadHealth }),
-            h(ConfigCard, { health: health })
+          // 运行：日志 + 缓存清理，都是「运维/看」，不涉及配置
+          tab === 'run' ? h('div', {},
+            h(LogCard, null),
+            h('div', { style: { marginTop: 14 } },
+              h(CacheCard, { stats: cache, onRefresh: refreshCache, onClean: cleanCache, cleaning: cleaning, error: error, notice: notice })
+            )
           ) : null,
-          tab === 'config' ? h('div', { style: { marginTop: 14 } },
-            // 音频页之前一次挂 5 个卡片，得一直往下滚。
-            // 拆成子标签：一次只看一件事。
+
+          // 音频：截取 / 韵律与转写 / 声纹，纯操作，从配置页独立出来。
+          // 子标签一次只看一件事。
+          tab === 'audio' ? h('div', {},
             h('div', { style: Object.assign({}, S.tabs, { marginBottom: 12 }) },
               [
                 ['clip', '截取'],
@@ -3055,9 +3058,11 @@ window.__ModuleLoader__.load({
             audioTab === 'voice' ? h(SpeakerCompareCard, null) : null,
           ) : null,
 
-          // 缓存并在配置页底部：它只有清理功能，不值得单独一个 tab
-          tab === 'config' ? h('div', { style: { marginTop: 14 } },
-            h(CacheCard, { stats: cache, onRefresh: refreshCache, onClean: cleanCache, cleaning: cleaning, error: error, notice: notice })
+          // 配置：只留纯设置——环境检查在最上面（缺什么一眼看到，能装的直接点），
+          // 下面是各配置项。
+          tab === 'config' ? h('div', {},
+            h(EnvCard, { health: health, onRecheck: reloadHealth }),
+            h(ConfigCard, { health: health })
           ) : null,
           h('section', { style: S.more },
             h('div', { style: { fontWeight: 600, color: C.muted, marginBottom: 4 } }, '会话工具（8 个）'),

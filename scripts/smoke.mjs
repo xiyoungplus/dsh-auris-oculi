@@ -296,11 +296,12 @@ function clickPath(labels, props) {
 }
 
 console.log('\n=== 主 tab 渲染（逐个点击）===')
-// 2026-12-09 聚合改造后只剩三个页签：分析报告 / 运行日志 / 配置。
-// 「截取与韵律」不再是顶级页签，挪到配置页下面，所以子标签路径也变了。
+// 2026-12-11 方案 A：页签按职能分四个——报告 / 运行 / 音频 / 配置。
+// 音频操作从「配置」页独立成顶级页签，缓存清理并入「运行」。
 const mainTabs = [
-  { label: '分析报告', name: 'report' },
-  { label: '运行日志', name: 'log' },
+  { label: '报告', name: 'report' },
+  { label: '运行', name: 'run' },
+  { label: '音频', name: 'audio' },
   { label: '配置', name: 'config' },
 ]
 for (const tab of mainTabs) {
@@ -313,11 +314,11 @@ for (const tab of mainTabs) {
   }
 }
 
-console.log('\n=== 音频子标签渲染（现在挂在「配置」下面）===')
+console.log('\n=== 音频子标签渲染（在「音频」标签页下）===')
 const audioSubTabs = [
-  { labels: ['配置', '截取'], name: 'clip' },
-  { labels: ['配置', '韵律与转写'], name: 'prosody' },
-  { labels: ['配置', '声纹'], name: 'voice' },
+  { labels: ['音频', '截取'], name: 'clip' },
+  { labels: ['音频', '韵律与转写'], name: 'prosody' },
+  { labels: ['音频', '声纹'], name: 'voice' },
 ]
 for (const sub of audioSubTabs) {
   try {
