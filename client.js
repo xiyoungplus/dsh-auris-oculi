@@ -1079,17 +1079,14 @@ window.__ModuleLoader__.load({
     }
     function CacheCard(props) {
       const stats = props.stats
-      // 8 个任务目录 + 标注。之前只列了 3 个，其余（含 analyze/batches）在页面上
-      // 看不见，也就永远清不掉——只增不减。
+      // 任务目录 + 标注。之前只列了 3 个，其余（含 analyze）在页面上
+      // 看不见，也就永远清不掉——只增不减。已砍功能（批量/聚类/评测）的残留不再单列。
       const rows = stats ? [
         ['视频分析', stats.runs, '报告、摘要、拼图会保留；源视频和抽出的帧会清掉'],
         ['音频截取', stats.clips, '成品片段保留；下载的源素材会清掉'],
         ['韵律分析', stats.prosody, 'prosody.json / prosody.md 保留；解码的 wav 会清掉'],
         ['一站式分析', stats.analyze, '报告保留；源视频和解码的 wav 会清掉'],
-        ['批量导入', stats.batches, 'batch.json / batch.md 保留'],
-        ['说话人聚类', stats.clusters, 'cluster.json / cluster.md 保留'],
         ['说话人分离', stats.diarize, 'diarize.json / diarize.md 保留'],
-        ['特征评测', stats.bench, 'bench.json / bench.md 保留'],
         ['声音笔记', stats.labels, '笔记永远不会被清理']
       ].filter((row) => row[1]) : []
 
@@ -1459,7 +1456,7 @@ window.__ModuleLoader__.load({
         items.push({
           key: 'python', name: '音频分析组件',
           ok: pyMissing.length === 0,
-          affects: '韵律分析、批量导入',
+          affects: '韵律分析、说话人比对',
           mode: 'auto',
           packages: ['librosa', 'soundfile', 'scipy', 'numpy'],
           how: '点按钮安装，约 400 MB，1-2 分钟。',
@@ -1494,14 +1491,14 @@ window.__ModuleLoader__.load({
         items.push({
           key: 'ollama', name: 'Ollama',
           ok: Boolean(health.ollamaOK),
-          affects: '视频逐帧观看',
+          affects: '画面分析（toolbox_analyze 的 OCR / 视觉描述）',
           mode: 'manual',
           how: '对 DSH 说「帮我装 Ollama」，装完重启一次 DSH。'
         })
         items.push({
           key: 'vision', name: '视觉模型',
           ok: Boolean(health.models && health.models.length),
-          affects: '视频逐帧观看',
+          affects: '画面分析、画面 OCR（toolbox_analyze）',
           mode: 'manual',
           how: '对 DSH 说「帮我拉 qwen3.5:4b 模型」，约 3 GB。'
         })
@@ -3004,7 +3001,7 @@ window.__ModuleLoader__.load({
           h('header', { style: S.header },
             h('div', { style: S.brand }, h(ToolboxIcon, { size: 22 })),
             h('div', {},
-              h('p', { style: S.subtitle }, '本地小工具集合 · 全部在本机运行')
+              h('p', { style: S.subtitle }, '本地小工具集合 · 默认本机运行，模型服务可选本地或远端')
             ),
             props && props.onBack ? h('button', { style: S.back, onClick: props.onBack }, '返回对话') : null
           ),
@@ -3058,7 +3055,7 @@ window.__ModuleLoader__.load({
             h(CacheCard, { stats: cache, onRefresh: refreshCache, onClean: cleanCache, cleaning: cleaning, error: error, notice: notice })
           ) : null,
           h('section', { style: S.more },
-            h('div', { style: { fontWeight: 600, color: C.muted, marginBottom: 4 } }, '会话工具（11 个）'),
+            h('div', { style: { fontWeight: 600, color: C.muted, marginBottom: 4 } }, '会话工具（8 个）'),
             h('div', { style: { fontFamily: C.mono, fontSize: 11, lineHeight: 1.9, color: C.faint } },
               'toolbox_analyze   一站式：视频+音频',
               h('br'),
