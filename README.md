@@ -129,6 +129,11 @@ CUDA 不可用时自动走 CPU，只是慢。
   立即能用，消耗相应账号的 token；
 - **本机 Ollama**：本地免费，但要装 Ollama + 拉模型（约 3 GB）。
 
+> **去向**：画面理解与语义特征会走所选模型服务——本机 Ollama 画面不离开本机，
+> OpenAI 兼容 / DSH 会让画面帧、以及 `semantic:true` 的转写文本离开本机。
+> 韵律、转写、截取、声纹都在本机。想完全不外发，用 SenseVoice + 本机 Ollama 且不开语义。
+> 完整口径见 [docs/网络去向.md](docs/网络去向.md)。
+
 语义分析用**文字模型**，画面理解用**视觉模型**，可以分开选（`dshTextModel` / `dshVisionModel`，
 留空则走 `dshModel`）。
 

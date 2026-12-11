@@ -14,6 +14,11 @@
 | Ollama | `/api/generate` | 本机或远程 Ollama |
 | OpenAI 兼容 | `/v1/chat/completions` | LM Studio、vLLM、OneAPI、云端 API |
 
+**去向（会不会离开本机）**：画面理解把画面帧发给所选后端——**本机 Ollama 不出本机**，
+OpenAI 兼容 / DSH 会离开本机；语义语言特征（`prosody_analyze` 的 `semantic:true`）把
+**转写文本**发给 DSH 文字模型。韵律、转写、截取、声纹本身都在本机。完整口径见
+[网络去向.md](网络去向.md)。
+
 **DSH 模型分角色**：语义分析用**文字模型**，画面理解用**视觉模型**，可以分开选
 （`dshTextModel` / `dshVisionModel`，留空则走 `dshModel`）。用贵模型做纯文字活不划算。
 

@@ -2150,12 +2150,12 @@ window.__ModuleLoader__.load({
               }
               save(patch, '后端已切换' + (val === 'dsh' ? '' : '，正在重新扫描模型…'))
             }),
-            m.provider === 'openai' ? '需要填地址和 API Key'
+            m.provider === 'openai' ? '需要填地址和 API Key。⚠️ 画面帧与提示词会发给这个地址，离开本机'
               : m.provider === 'dsh'
                 ? (dshLlmOK
-                    ? '用你 DSH 账号的额度，会消耗 token'
+                    ? '用你 DSH 账号的额度，消耗 token。⚠️ 画面帧、以及 semantic 开启时的转写文本，会发给 DSH 模型服务'
                     : '这台 DSH 没有模型服务，只能选下面两档')
-                : null
+                : '默认本机 127.0.0.1，画面不离开本机；host 改成别的机器则画面会发过去'
           ),
 
           m.provider === 'dsh' ? null : row('服务地址',
