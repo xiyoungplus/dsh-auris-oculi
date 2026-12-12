@@ -1,0 +1,77 @@
+name: Publish plugin index
+
+# 把 site/ 目录发布到 GitHub Pages。
+# 站点地址（开启 Pages 后）：https://xiyoungplus.github.io/dsh-auris-oculi/
+# 插件索引地址：https://xiyoungplus.github.io/dsh-auris-oculi/index.json
+#
+# 为什么用 workflow 而不是 gh-pages 分支：
+#   主分支是 semantic-first，索引跟着源码走、改动可 review，
+#   不引入一个游离的发布分支。
+
+on:
+  push:
+    branches:
+      - main
+      - semantic-first
+    paths:
+      - 'site/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify index is valid JSON
+        run: |
+          node -e "
+          const fs = require('fs');
+          const o = JSON.parse(fs.readFileSync('site/index.json', 'utf8'));
+          const errs = [];
+          if (o.format !== 1) errs.push('format must be 1');
+          if (!o.title || !o.title.en) errs.push('title.en required');
+          if (!Array.isArray(o.plugins) || !o.plugins.length) errs.push('plugins required');
+          for (const p of o.plugins || []) {
+            if (!p.name) errs.push('plugin.name required');
+            if (!Array.isArray(p.versions) || !p.versions.length) errs.push(p.name + ': versions required');
+            for (const v of p.versions || []) {
+              if (!/^\d+\.\d+\.\d+/.test(v.version || '')) errs.push(p.name + ': bad version');
+              if (typeof v.publishTimestamp !== 'number') errs.push(p.name + ': publishTimestamp must be a number');
+              if (!v.source || !['npm', 'git'].includes(v.source.type)) errs.push(p.name + ': bad source.type');
+            }
+            if (p.icon && !String(p.icon).startsWith('data:')) {
+              const fp = 'site/' + p.icon;
+              if (!fs.existsSync(fp)) errs.push('icon missing: ' + fp);
+              else if (fs.statSync(fp).size > 32768) errs.push('icon too large: ' + fp);
+            }
+          }
+          if (errs.length) { console.error(errs.join('\n')); process.exit(1); }
+          console.log('index.json OK');
+          "
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

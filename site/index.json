@@ -1,0 +1,202 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Auris Oculi plugins",
+    "zh": "Auris Oculi 插件"
+  },
+  "description": {
+    "en": "Ears and eyes for your agent.",
+    "zh": "给 agent 装上耳朵和眼睛。"
+  },
+  "plugins": [
+    {
+      "name": "dsh-auris-oculi",
+      "title": {
+        "en": "Auris Oculi",
+        "zh": "Auris Oculi 感知工具箱"
+      },
+      "description": {
+        "en": "Ears and eyes for your agent: accurate transcription (SenseVoice / Whisper), objective acoustic and spectral measurement, frame watching with OCR, clipping, voiceprint comparison and change detection. Runs on this machine by default; the model service can be local or remote.",
+        "zh": "给 agent 装上耳朵和眼睛：精确转写（SenseVoice / Whisper）、客观声学与频谱测量、画面抽帧与 OCR、片段截取、声纹比对、变化点检测。默认本机运行，模型服务可选本地或远端。"
+      },
+      "icon": "icons/auris-oculi.svg",
+      "author": "XiYoung",
+      "homepage": "https://github.com/xiyoungplus/dsh-auris-oculi#readme",
+      "repository": {
+        "url": "https://github.com/xiyoungplus/dsh-auris-oculi"
+      },
+      "versions": [
+        {
+          "version": "0.30.1",
+          "publishTimestamp": 1797054827,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.2"
+          }
+        },
+        {
+          "version": "0.30.0",
+          "publishTimestamp": 1796633221,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.2"
+          }
+        },
+        {
+          "version": "0.29.0",
+          "publishTimestamp": 1796542227,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.2"
+          }
+        },
+        {
+          "version": "0.28.2",
+          "publishTimestamp": 1796389853,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.2"
+          }
+        },
+        {
+          "version": "0.28.1",
+          "publishTimestamp": 1796283459,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.2"
+          }
+        },
+        {
+          "version": "0.28.0",
+          "publishTimestamp": 1796191037,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.2"
+          }
+        },
+        {
+          "version": "0.27.0",
+          "publishTimestamp": 1796187757,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.2"
+          }
+        },
+        {
+          "version": "0.26.0",
+          "publishTimestamp": 1796101699,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.2"
+          }
+        },
+        {
+          "version": "0.24.2",
+          "publishTimestamp": 1795869700,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.2"
+          }
+        },
+        {
+          "version": "0.24.1",
+          "publishTimestamp": 1795865392,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.2"
+          }
+        },
+        {
+          "version": "0.24.0",
+          "publishTimestamp": 1795859844,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.2"
+          }
+        },
+        {
+          "version": "0.23.1",
+          "publishTimestamp": 1795842299,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.2"
+          }
+        },
+        {
+          "version": "0.21.2",
+          "publishTimestamp": 1795770046,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.2"
+          }
+        },
+        {
+          "version": "0.21.1",
+          "publishTimestamp": 1795764728,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.2"
+          }
+        },
+        {
+          "version": "0.20.3",
+          "publishTimestamp": 1795753874,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.2"
+          }
+        },
+        {
+          "version": "0.20.2",
+          "publishTimestamp": 1795753250,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.2"
+          }
+        },
+        {
+          "version": "0.0.0-stage",
+          "publishTimestamp": 1795753123,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.2"
+          }
+        }
+      ]
+    }
+  ]
+}
