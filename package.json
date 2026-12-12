@@ -1,6 +1,6 @@
 {
   "name": "dsh-auris-oculi",
-  "version": "0.30.0",
+  "version": "0.30.1",
   "description": "给 agent 装上耳朵和眼睛：精确转写（SenseVoice / Whisper 二选一）、客观声学与频谱测量、画面抽帧与 OCR、片段截取、声纹比对、变化点检测。默认本机运行，模型服务可选本地或远端（见 docs/网络去向.md）。",
   "type": "module",
   "main": "index.js",
