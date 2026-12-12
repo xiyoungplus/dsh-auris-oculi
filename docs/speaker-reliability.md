@@ -153,3 +153,52 @@ resem      8 秒: 同人最低 0.8272 < 异人最高 0.8589   间隔 -0.0317
   情绪声音刺激数据集\DB001_CNEV_Jiang_2025\   ← 用于可靠性测试
   datasets\speaker-models\campplus_zh-cn.onnx  ← CAM++ 模型（27 MB）
 ```
+
+---
+
+## 八、pyannote 后端验证（2026-12-11）
+
+> 背景：`speaker_diarize` 的默认 resemblyzer 后端实测不可靠（同人 0.79 / 异人 0.75，只差 0.04）。
+> 2026-12-01 已加 pyannote 后端代码，但一直**没有验证过**。本节是首次端到端验证。
+
+### 环境已就绪
+
+| 项 | 状态 |
+|---|---|
+| sherpa-onnx | ✅ 2.0.2 |
+| `models/pyannote-segmentation-3-0.onnx` | ✅ 5.99 MB（fp32） |
+| `models/3dspeaker-eres2net-en.onnx` | ✅ 26.5 MB |
+
+两个模型都在仓库 `models/` 下，不需要额外下载。
+
+### 验证结果
+
+| 音频 | 时长 | 前置判断 | 结果 |
+|---|---|---|---|
+| `dialog30s.wav`（自动人数） | 30 秒 | **skip**（4 段、平均 7.4 秒，像单人独白） | 未跑分离，`speakerCount=1` |
+| `dialog30s.wav` + `--speakers 2` | 30 秒 | 强制跑 | ✅ **分出 2 人 / 7 段**，句段交替结构合理 |
+| 单人 CASIA 语音 | 2.2 秒 | skip（<10 秒直接跳过） | 未跑，如实说明 |
+| `cafe.wav`（咖啡厅环境音） | 300 秒 | **worth**（63 段、67% 短于 3 秒） | ⚠️ `speakerCount=7` 但 **`effectiveSpeakerCount=0`** |
+
+### 三条实测结论
+
+**1. pyannote 能跑通，且确实能分开人。**
+`dialog30s` 强制 2 人后分出 7 段、两个说话人交替（0: 0–15.9s、16.5–30s；1: 8.1s、13.3s、17.4s、19.2s、21.4s），
+结构像真实对话——这是 resemblyzer 做不到的。
+
+**2. 前置判断很聪明，会挡住不该跑的音频。**
+它按「语音段数 / 平均段长 / 短段占比」判断：4 段 × 7.4 秒 → 像单人独白 → 跳过；
+63 段 × 4.0 秒、67% 短于 3 秒 → 像多人对话 → 跑。
+并且**如实告诉调用方**「如果明确知道这段有多人，传 `speakers: N` 强制重跑」。
+
+**3. 环境音会被过分割，但 `effectiveSpeakerCount` 兜住了。**
+`cafe.wav` 分出 7 个「说话人」，但 `effectiveSpeakerCount=0` ——
+即**没有一个够得上「有效说话人」标准**。这是正确的诚实：背景噪声里没有真说话人。
+⚠️ 但 `speakerCount=7` 这个字段仍可能被误读，调用方应看 `effectiveSpeakerCount`。
+
+### 待改（已发现，未改）
+
+`to_wav16k()` 的 ffmpeg 失败时只抛「ffmpeg 解码失败」，**丢掉了 `res.stderr`**。
+验证过程中我三次遇到它，每次都只能自己手动跑 ffmpeg 才拿到真实错误（实际是路径写错）。
+**建议**：把 `res.stderr` 前 300 字带进异常消息，省掉每次的猜测。
+

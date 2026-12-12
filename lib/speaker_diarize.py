@@ -83,7 +83,13 @@ def to_wav16k(src, outdir):
            "-vn", "-ac", "1", "-ar", "16000", "-acodec", "pcm_s16le", dst]
     res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if res.returncode != 0 or not os.path.exists(dst):
-        raise RuntimeError("ffmpeg 解码失败")
+        # 2026-12-11：之前只抛「ffmpeg 解码失败」，把 stderr 丢掉了——
+        # 排查时（比如路径写错）只能自己手动跑 ffmpeg 才看得到真实原因。
+        # 现在把真实错误带出来。
+        detail = (res.stderr or "").strip()[:300]
+        raise RuntimeError(
+            "ffmpeg 解码失败（输入：%s）%s" % (src, ("：" + detail) if detail else "")
+        )
     return dst
 
 
