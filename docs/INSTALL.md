@@ -287,6 +287,38 @@ batches/   批量导入结果
 2. 页面底部显示 `Python: 已检测 · ffmpeg: OK · yt-dlp: OK · Ollama: 在线`
 3. 新建会话，工具表里能看到 `toolbox_analyze`、`prosody_analyze` 等 8 个
 
+## 1.6 只想要「耳朵」（不用视觉、不用声纹）
+
+插件装好后默认注册 **8 个工具**。如果你的部署**只需要音频能力**，
+不用改插件代码——在 DSH 的**工具白名单**里只放行这 4 个即可：
+
+| 工具 | 为什么留 |
+|---|---|
+| `prosody_analyze` | 转写 + 声学数字 + 逐句锚点，「耳朵」的核心 |
+| `media_clip` | 截取音频/视频片段 |
+| `toolbox_job` | 查任务进度（分析是异步的） |
+| `toolbox_doctor` | **建议保留**：体检依赖和模型文件。不保留的话，SenseVoice 模型缺失要等第一次跑 `prosody_analyze` 报 `no_model` 才知道 |
+
+**在 DSH 里配置白名单**（形如）：
+
+```json
+"tools": {
+  "allow": [
+    "prosody_analyze",
+    "media_clip",
+    "toolbox_job",
+    "toolbox_doctor"
+  ]
+}
+```
+
+这样工具面更小，也不会让人误用视觉工具（`toolbox_analyze`、`toolbox_doctor`
+之外的视觉类、声纹类工具都不会出现）。
+
+> 为什么不直接给插件加一个 `audioOnly` 开关：插件本身**不维护**自己的白名单，
+> 工具放行是 DSH 宿主这一层的事。在宿主层配一次，比插件里再开一套过滤更不容易冲突，
+> 也不用动 `audit-config.mjs`。
+
 ---
 
 # 二、发布到 npm

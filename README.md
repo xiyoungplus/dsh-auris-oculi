@@ -81,6 +81,10 @@ npm install -g dsh-auris-oculi
 
 不装也能用一部分功能，缺哪个它会说清哪些功能用不了、怎么补。
 
+**只想要「耳朵」（不用视觉、不用声纹）？** 在 DSH 的工具白名单里只放行
+`prosody_analyze` / `media_clip` / `toolbox_job` / `toolbox_doctor` 这 4 个即可，
+不用改插件。配置示例见 [docs/INSTALL.md §1.6](docs/INSTALL.md#16-只想要耳朵不用视觉不用声纹)。
+
 | 依赖 | 缺了会怎样 |
 |---|---|
 | **ffmpeg** | 所有音视频工具不可用 |
@@ -239,6 +243,7 @@ CUDA 不可用时自动走 CPU，只是慢。
 | [声纹可靠性实测](docs/speaker-reliability.md) | 24 说话人的完整数据 |
 | [情绪可行性实测](docs/emotion-findings.md) | 六套语料的测试结论 |
 | [指标使用指南](docs/metrics-guide.md) | 每个数字能干什么、不能干什么 |
+| [**集成方接口**](docs/INTEGRATION.md) | 别的插件怎么接「耳朵」：HTTP 路由、入参出参、最小示例 |
 | [开发与贡献](CONTRIBUTING.md) | 怎么跑测试、哪些问题不用报 |
 | [交接书](docs/HANDOVER.md) | 状态、失败结论、踩过的坑 |
 | [更新日志](CHANGELOG.md) | 每个版本做了什么 |
