@@ -5,6 +5,45 @@
 
 ---
 
+## 0.30.2
+
+**用户反馈的两个部署痛点：`toolbox_doctor` 查不出转写模型缺失，以及外部集成方不知道稳定接口。**
+
+### 体检补齐转写模型检查
+
+之前 `toolbox_doctor` 只查 Python 包、不查模型文件：sherpa-onnx 包都装齐了 →
+不报缺 → 第一次跑 `prosody_analyze` 才蹦 `no_model`，部署方无从下手。
+
+现在 doctor 新增「转写模型（SenseVoice）」一项，**同时检查包和模型文件**，
+缺哪个说哪个：
+
+- 缺 `sherpa-onnx` 包 → 给自动安装指引
+- 包在但模型不在 → 明确列出缺哪些文件（`model.int8.onnx` / `tokens.txt`）和落盘目录，给下载指引（163 MB）
+- 可选组件单独一栏显示，避免与必须项混在一起误导
+
+底层把模型探测拆成 `probeSenseVoiceModel()`，返回查过哪些目录、缺哪个文件、该放到哪，
+缺 / 部分缺 / 全有三种情况均已实测验证。
+
+### 集成方接口文档
+
+新增 `docs/INTEGRATION.md`：把插件已有的 `/xiyoungtools/*` HTTP 路由写成**对外契约**
+（连接方式、鉴权规则、`prosody` 提交/轮询/取结果/取消、Python 最小示例），
+并写明两个坑：指标不可跨录音比、转写是可选步骤。
+
+目的：让别的插件接「耳朵」时**不用猜 `lib/prosody.py` 的 CLI**——稳定入口早已存在，
+只是没写进文档。
+
+### 只想要「耳朵」的部署指引
+
+`docs/INSTALL.md` 加 §1.6，`README.md` 安装小节加指引：只想要音频能力时，
+在 DSH 工具白名单里放行 `prosody_analyze` / `media_clip` / `toolbox_job` /
+`toolbox_doctor` 四个即可，**不用改插件**。
+
+说明为何不加 `audioOnly` 配置项：工具放行是 DSH 宿主层职责，在宿主层配一次
+更不易与插件内过滤冲突，也不触碰 `audit-config.mjs`。
+
+---
+
 ## 0.30.1
 
 **面板按职能重排、指标口径随数走、网络去向写清，外加三个真 bug 修复。**
