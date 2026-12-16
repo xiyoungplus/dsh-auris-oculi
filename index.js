@@ -3302,7 +3302,9 @@ const toolboxDoctorTool = {
       if (!v || !v.ok) return [{ type: 'text', text: '体检失败：' + String((v && v.error) || '') }]
       const lines = []
       const deps = v.dependencies || {}
-      const missing = Object.keys(deps).filter((k) => !deps[k].ok)
+      // optional 的项缺了不算「必须装」——单独一栏说，免得用户以为全坏了。
+      const missing = Object.keys(deps).filter((k) => !deps[k].ok && !deps[k].optional)
+      const missingOptional = Object.keys(deps).filter((k) => !deps[k].ok && deps[k].optional)
       if (missing.length === 0) {
         lines.push('依赖齐全')
       } else {
@@ -3310,6 +3312,16 @@ const toolboxDoctorTool = {
         for (const k of missing) {
           lines.push('  · ' + deps[k].label + ' — ' + (deps[k].blocks || []).join('、') + ' 不可用')
           if (deps[k].fix) lines.push('    装法：' + deps[k].fix)
+        }
+      }
+      // 可选依赖（Ollama 那档、转写模型）缺了不影响主流程，但要说清楚缺什么。
+      if (missingOptional.length) {
+        lines.push('')
+        lines.push('可选组件缺失（不影响别的功能，只少这几样）：')
+        for (const k of missingOptional) {
+          const d = deps[k]
+          lines.push('  · ' + d.label + '：' + (d.value || '不可用'))
+          if (d.fix) lines.push('    修法：' + d.fix)
         }
       }
       const feats = v.features || {}
@@ -3429,7 +3441,50 @@ const toolboxDoctorTool = {
         fix: '点下面的按钮自动装（约 20 MB）',
         autoInstall: true,
         packages: ['resemblyzer', 'webrtcvad-wheels']
-      }
+      },
+      // 转写模型（2026-12-16 补，用户反馈）。
+      //
+      // 之前 doctor 只查 python 包、不查模型文件：包都在 → 不报缺 →
+      // 第一次跑 prosody_analyze 才蹦 no_model，部署方无从下手。
+      // 这一项同时看两件事（缺哪个说哪个）：
+      //   包 sherpa_onnx 不在  → 走 install-deps
+      //   包在但模型不在      → 走 download-models（163 MB，有自动按钮）
+      transcribeModel: (() => {
+        const py = probePythonDeps()
+        const pkg = py.sherpa_onnx || { ok: false, err: '未探测' }
+        const detail = h.modelFiles && h.modelFiles.sensevoiceDetail ? h.modelFiles.sensevoiceDetail : null
+        const modelOK = Boolean(detail && detail.ok)
+        const blocked = []
+        if (!pkg.ok) blocked.push('sherpa-onnx 包没装')
+        if (!modelOK) blocked.push('模型文件不在' + (detail && detail.missing && detail.missing.length
+          ? '（缺 ' + detail.missing.join('、') + '）' : ''))
+        // 两条路都通才算可用
+        const ok = Boolean(pkg.ok) && modelOK
+        let value = null
+        if (ok) {
+          value = '可用' + (detail && detail.dir ? '（' + detail.dir + '）' : '')
+        } else {
+          value = blocked.join('；')
+        }
+        return {
+          ok,
+          label: '转写模型（SenseVoice）',
+          value,
+          // 缺了这两样，这几件事做不了。转写本身是 prosody_analyze 的可选步骤，
+          // 所以不列进 features 的硬门槛，但要在 doctor 里明确说出来。
+          blocks: ok ? [] : ['语音转文字（prosody_analyze 的 transcript）', 'toolbox_analyze 的声音部分'],
+          fix: ok ? null
+            : (!pkg.ok
+                ? '点下面的按钮装 sherpa-onnx 包（约 40 MB）；装完如果还报模型缺，再用下面的「下载模型」。'
+                : '点下面的按钮下载 SenseVoice 模型（约 163 MB），会自动解包到位：'
+                  + (detail && detail.dir ? detail.dir : '~/.dsh/speech-to-text/sensevoice/models/sensevoice-onnx')),
+          autoInstall: !pkg.ok,
+          packages: pkg.ok ? undefined : ['sherpa-onnx'],
+          // 模型可以走 download-models 路由（前端「下载模型」按钮）
+          modelKey: ok ? undefined : 'sensevoice',
+          optional: true
+        }
+      })()
     }
 
     // ---------------------------------------------------------------- 功能
@@ -6662,26 +6717,56 @@ function probePythonDeps() {
  * 这些文件都在插件目录之外（用户家目录 / 插件 models/），
  * 用 existsSync 直接查最快，不需要起 python。
  */
-function probeModelFiles() {
+function probeSenseVoiceModel() {
   const home = DSH_HOME
-  const pluginModels = fileURLToPath(new URL('./models', import.meta.url))
   const senseVoiceDirs = [
     process.env.XIYOUNG_SENSEVOICE_DIR,
     path.join(home, 'speech-to-text', 'sensevoice', 'models', 'sensevoice-onnx'),
   ].filter(Boolean)
-  let sensevoice = false
+  // 2026-12-16（用户反馈）：doctor 原来只查 python 包、不查模型文件，
+  // 部署方要等第一次 prosody_analyze 跑出 no_model 才知道模型没下。
+  // 这里把「查了哪、缺哪个文件」一起带回去，doctor 才能说清楚。
+  const checked = []
   for (const d of senseVoiceDirs) {
-    if (existsSync(path.join(d, 'model.int8.onnx')) && existsSync(path.join(d, 'tokens.txt'))) {
-      sensevoice = true
-      break
+    const hasOnnx = existsSync(path.join(d, 'model.int8.onnx'))
+    const hasTokens = existsSync(path.join(d, 'tokens.txt'))
+    checked.push({ dir: d, hasOnnx, hasTokens })
+    if (hasOnnx && hasTokens) {
+      return { ok: true, dir: d, missing: [], checked }
     }
   }
+  const missing = []
+  const detail = checked.find((c) => c.hasOnnx || c.hasTokens)
+  if (detail) {
+    if (!detail.hasOnnx) missing.push('model.int8.onnx')
+    if (!detail.hasTokens) missing.push('tokens.txt')
+  } else {
+    missing.push('model.int8.onnx', 'tokens.txt')
+  }
+  return {
+    ok: false,
+    dir: detail ? detail.dir : (checked[0] ? checked[0].dir : null),
+    missing,
+    checked,
+  }
+}
+
+function probeModelFiles() {
+  const pluginModels = fileURLToPath(new URL('./models', import.meta.url))
+  const sv = probeSenseVoiceModel()
   // pyannote 分离后端要的两个 ONNX（fp32，不要 int8 版）
   const seg = existsSync(path.join(pluginModels, 'pyannote-segmentation-3-0.onnx'))
   const emb = existsSync(path.join(pluginModels, '3dspeaker-eres2net-en.onnx'))
   // CAM++ 中文模型（speaker_compare 用）
   const campplus = existsSync(path.join(pluginModels, '3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx'))
-  return { sensevoice, pyannoteSeg: seg, pyannoteEmb: emb, campplus }
+  return {
+    sensevoice: sv.ok,
+    // 详细状态（doctor 用）：查过哪些目录、缺哪个文件、该放到哪
+    sensevoiceDetail: sv,
+    pyannoteSeg: seg,
+    pyannoteEmb: emb,
+    campplus,
+  }
 }
 
 /**
