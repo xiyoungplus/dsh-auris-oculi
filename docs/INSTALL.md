@@ -337,14 +337,14 @@ npm whoami        # 确认登录了
 ### 检查包名没被占
 
 ```bash
-npm view xiyoungtools version
+npm view dsh-auris-oculi version
 ```
 
-如果返回 404，说明名字可用。如果被占了，改成 `@你的用户名/xiyoungtools`：
+如果返回 404，说明名字可用。如果被占了，改成 `@你的用户名/dsh-auris-oculi`：
 
 ```json
 {
-  "name": "@xiyoung/xiyoungtools",
+  "name": "@xiyoung/dsh-auris-oculi",
   "publishConfig": { "access": "public" }
 }
 ```
@@ -358,10 +358,10 @@ npm view xiyoungtools version
 ```json
 "repository": {
   "type": "git",
-  "url": "git+https://github.com/你的用户名/xiyoungtools.git"
+  "url": "git+https://github.com/你的用户名/dsh-auris-oculi.git"
 },
-"homepage": "https://github.com/你的用户名/xiyoungtools#readme",
-"bugs": { "url": "https://github.com/你的用户名/xiyoungtools/issues" }
+"homepage": "https://github.com/你的用户名/dsh-auris-oculi#readme",
+"bugs": { "url": "https://github.com/你的用户名/dsh-auris-oculi/issues" }
 ```
 
 没有仓库也可以不发这三个字段，只是 npm 页面上少几个链接。
@@ -387,7 +387,7 @@ npm pack --dry-run
 ```bash
 # 打一个真实的 tarball 先看看（可选）
 npm pack
-tar -tzf xiyoungtools-0.2.0.tgz
+tar -tzf dsh-auris-oculi-0.2.0.tgz
 
 # 正式发
 npm publish
@@ -396,7 +396,7 @@ npm publish
 发布成功后会打印：
 
 ```text
-+ xiyoungtools@0.2.0
++ dsh-auris-oculi@0.2.0
 ```
 
 ## 2.4 之后每次更新
@@ -426,10 +426,10 @@ npm publish
 
 ```bash
 # 24 小时内可以
-npm unpublish xiyoungtools@0.1.0
+npm unpublish dsh-auris-oculi@0.1.0
 
 # 或者只标记弃用，让别人看到警告
-npm deprecate xiyoungtools@0.1.0 "这个版本有问题，请用 0.1.1"
+npm deprecate dsh-auris-oculi@0.1.0 "这个版本有问题，请用 0.1.1"
 ```
 
 ---
@@ -439,12 +439,16 @@ npm deprecate xiyoungtools@0.1.0 "这个版本有问题，请用 0.1.1"
 发布出去的包长这样：
 
 ```text
-xiyoungtools/
-├── index.js          Host 半边：11 个工具 + 26 条路由
-├── client.js         页面：3 个标签页
-├── video_watch.py    视频逐帧观看
-├── prosody.py        韵律分析
-├── batch_import.py   批量导入
+dsh-auris-oculi/
+├── index.js          Host 半边：8 个工具 + 39 条路由
+├── client.js         页面：4 个标签页（报告 / 运行 / 音频 / 配置）
+├── lib/
+│   ├── video_watch.py       视频逐帧观看
+│   ├── prosody.py           韵律分析 + 转写
+│   ├── image_watch.py       识图
+│   ├── speaker_compare.py   声纹比对
+│   ├── speaker_diarize.py   说话人分离
+│   └── list_models.py       模型列表
 ├── cordis.patch.yml  插件注册
 ├── package.json
 ├── icon.svg
@@ -495,4 +499,4 @@ Host 改动的日志看：
 %USERPROFILE%\.dsh\logs\ds-harness-remote\host.log
 ```
 
-插件自己的错误会用 `console.error` 打上 `xiyoungtools:` 前缀。
+插件自己的错误会用 `console.error` 打上 `dsh-auris-oculi:` 前缀。

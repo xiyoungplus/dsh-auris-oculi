@@ -750,9 +750,9 @@ function migrateLegacyHome() {
     if (existsSync(TOOLBOX_HOME)) return
     mkdirSync(path.dirname(TOOLBOX_HOME), { recursive: true })
     renameSync(LEGACY_HOME, TOOLBOX_HOME)
-    console.log('xiyoungtools: migrated data from ' + LEGACY_HOME + ' to ' + TOOLBOX_HOME)
+    console.log('dsh-auris-oculi: migrated data from ' + LEGACY_HOME + ' to ' + TOOLBOX_HOME)
   } catch (error) {
-    console.warn('xiyoungtools: could not migrate the legacy data directory', error)
+    console.warn('dsh-auris-oculi: could not migrate the legacy data directory', error)
   }
 }
 /**
@@ -800,7 +800,7 @@ function fixLegacyPathsInRecords() {
     if (existsSync(dir)) visit(dir)
   }
   if (fixed > 0) {
-    console.log('xiyoungtools: fixed legacy paths in ' + fixed + ' record file(s)')
+    console.log('dsh-auris-oculi: fixed legacy paths in ' + fixed + ' record file(s)')
   }
 }
 
@@ -6876,19 +6876,19 @@ export function apply(ctx) {
   if (attachFromCtx && typeof attachFromCtx.saveImages === 'function') {
     _attachments = attachFromCtx
   } else {
-    console.log('xiyoungtools: 没有 attachments 服务，模型探测功能不可用')
+    console.log('dsh-auris-oculi: 没有 attachments 服务，模型探测功能不可用')
   }
 
   if (llmFromCtx && typeof llmFromCtx.stream === 'function') {
     _dshLlm = llmFromCtx
-    console.log('xiyoungtools: DSH 模型服务可用（可以走「花 token」那档）')
+    console.log('dsh-auris-oculi: DSH 模型服务可用（可以走「花 token」那档）')
   } else {
-    console.log('xiyoungtools: 没有 DSH 模型服务，只能用 Ollama / OpenAI 兼容接口')
+    console.log('dsh-auris-oculi: 没有 DSH 模型服务，只能用 Ollama / OpenAI 兼容接口')
   }
 
   const webServer = ctx.webServer || (typeof ctx.get === 'function' ? ctx.get('webServer') : undefined)
   if (!webServer || typeof webServer.register !== 'function') {
-    console.warn('xiyoungtools: this DSH has no webServer service; the toolbox routes stay unmounted')
+    console.warn('dsh-auris-oculi: this DSH has no webServer service; the toolbox routes stay unmounted')
     return
   }
 
@@ -6898,12 +6898,12 @@ export function apply(ctx) {
   try {
     mkdirSync(WORK_ROOT, { recursive: true })
   } catch (error) {
-    console.warn('xiyoungtools: could not create the runs directory', error)
+    console.warn('dsh-auris-oculi: could not create the runs directory', error)
   }
   try {
     mkdirSync(CLIP_ROOT, { recursive: true })
   } catch (error) {
-    console.warn('xiyoungtools: could not create the clips directory', error)
+    console.warn('dsh-auris-oculi: could not create the clips directory', error)
   }
   try {
     mkdirSync(PROSODY_ROOT, { recursive: true })
@@ -6911,7 +6911,7 @@ export function apply(ctx) {
         mkdirSync(DIARIZE_ROOT, { recursive: true })
       mkdirSync(ANALYZE_ROOT, { recursive: true })
   } catch (error) {
-    console.warn('xiyoungtools: could not create the prosody directory', error)
+    console.warn('dsh-auris-oculi: could not create the prosody directory', error)
   }
   loadHistory()
   loadClips()
@@ -8335,14 +8335,14 @@ const DOWNLOADABLE_MODELS = {
       try {
         const dispose = toolRegistry.register(definition)
         if (typeof ctx.effect === 'function' && typeof dispose === 'function') {
-          ctx.effect(() => dispose, 'xiyoungtools: ' + definition.name)
+          ctx.effect(() => dispose, 'dsh-auris-oculi: ' + definition.name)
         }
       } catch (error) {
-        console.error('xiyoungtools: could not register ' + definition.name, error)
+        console.error('dsh-auris-oculi: could not register ' + definition.name, error)
       }
     }
   } else {
-    console.warn('xiyoungtools: this DSH has no tools service; video_summary stays unmounted')
+    console.warn('dsh-auris-oculi: this DSH has no tools service; video_summary stays unmounted')
   }
 
   if (typeof ctx.effect === 'function') {
@@ -8395,6 +8395,6 @@ const DOWNLOADABLE_MODELS = {
           /* already closed */
         }
       }
-    }, 'xiyoungtools: stop running jobs')
+    }, 'dsh-auris-oculi: stop running jobs')
   }
 }
