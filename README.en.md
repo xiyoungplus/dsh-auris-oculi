@@ -355,6 +355,8 @@ the environment, and absent from the settings page turns this check red**. Add a
 
 ## License
 
+本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
+
 **GPL-3.0-or-later**
 
 In short:

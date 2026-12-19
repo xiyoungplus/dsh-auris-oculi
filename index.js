@@ -442,6 +442,8 @@ const BUILTIN_DEFAULTS = {
     // rms      ：原来的能量阈值（P10+12dB）。只在没有上面两个包时才有意义。
     "vadBackend": "auto",
     "transcribeBackend": "auto",
+    // 2026-12-19 · P0：统一出口默认简体 + 标点；原文另存 transcript.raw.json。
+    "postprocess": true,
     // Whisper 模型名。tiny/base/small/medium/large-v3。
     // medium（约 1.42GB）是精度和速度的平衡点；large-v3 更准但慢很多。
     // 模型由 openai-whisper 自动下载到它自己的缓存目录，跨机器通用。
@@ -641,6 +643,7 @@ function envOverrides() {
     ['XIYOUNG_AUDIO_OVERLAP_SEC', 'audio', 'overlapSec', num],
     ['XIYOUNG_AUDIO_VAD_BACKEND', 'audio', 'vadBackend', String],
     ['XIYOUNG_AUDIO_TRANSCRIBE_BACKEND', 'audio', 'transcribeBackend', String],
+    ['XIYOUNG_AUDIO_POSTPROCESS', 'audio', 'postprocess', bool],
     ['XIYOUNG_WHISPER_MODEL', 'audio', 'whisperModel', String],
     ['XIYOUNG_AUDIO_F0_MIN', 'audio', 'f0Min', num],
     ['XIYOUNG_AUDIO_F0_MAX', 'audio', 'f0Max', num],
@@ -1764,6 +1767,7 @@ function pythonEnv(extra = {}) {
     XIYOUNG_AUDIO_CHUNK_SEC: String(c.audio.chunkSec || 8),
     XIYOUNG_AUDIO_VAD_BACKEND: String(c.audio.vadBackend || 'auto'),
     XIYOUNG_AUDIO_TRANSCRIBE_BACKEND: String(c.audio.transcribeBackend || 'auto'),
+    XIYOUNG_AUDIO_POSTPROCESS: String(c.audio.postprocess ?? true),
     XIYOUNG_WHISPER_MODEL: String(c.audio.whisperModel || 'medium'),
     // 2026-12-06：Whisper 词级时间戳。默认开——实测能修「整秒占位时间戳」
     // （27/27 段整秒 → 1/28），最长段 21s → 7.96s。代价是 +64% 耗时。
@@ -3484,6 +3488,22 @@ const toolboxDoctorTool = {
           modelKey: ok ? undefined : 'sensevoice',
           optional: true
         }
+      })(),
+      transcriptPostprocess: (() => {
+        const py = probePythonDeps()
+        const pkg = Boolean(py.sherpa_onnx && py.sherpa_onnx.ok)
+        const convert = Boolean(py.zhconv && py.zhconv.ok)
+        const modelOK = Boolean(h.modelFiles && h.modelFiles.punctuation)
+        const ok = pkg && convert && modelOK
+        return {
+          ok,
+          label: '转写后处理（简体 + 标点）',
+          value: ok ? '可用' : [pkg ? null : 'sherpa-onnx 包', convert ? null : 'zhconv 包', modelOK ? null : 'CT-Transformer 模型'].filter(Boolean).join('；') + '缺失',
+          blocks: ok ? [] : ['转写后处理（原转写仍可用；回执会标明降级）'],
+          fix: ok ? null : '安装 sherpa-onnx、zhconv，并将 CT-Transformer ONNX 模型放到 '
+            + ((h.modelFiles && h.modelFiles.punctuationDir) || '~/.dsh/xiyoungtools/models/punct-ct-transformer') + '（model.onnx 与 tokens.json）。',
+          optional: true,
+        }
       })()
     }
 
@@ -3492,6 +3512,9 @@ const toolboxDoctorTool = {
       '视频逐帧观看': Boolean(h.ffmpegExists) && Boolean(h.ytdlpExists) && Boolean(h.ollamaOK),
       '片段截取': Boolean(h.ffmpegExists),
       '韵律分析': Boolean(h.ffmpegExists) && Boolean(h.pythonExists),
+      '转写后处理': Boolean(h.modelFiles && h.modelFiles.punctuation)
+        && Boolean(h.pythonDeps && h.pythonDeps.sherpa_onnx && h.pythonDeps.sherpa_onnx.ok
+          && h.pythonDeps.zhconv && h.pythonDeps.zhconv.ok),
       '批量导入': Boolean(h.ffmpegExists) && Boolean(h.pythonExists),
       '声纹比对': Boolean(h.pythonExists) && Boolean(h.speakerModelAvailable),
       '说话人聚类/分离': Boolean(h.pythonExists) && Boolean(h.speakerModelAvailable),
@@ -5022,6 +5045,11 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
   const summary = (data && data.summary) || job.summary || null
   const rawCurves = includeCurves && data && data.curves ? data.curves : null
   const curves = rawCurves ? downsampleCurves(rawCurves, curveStep) : null
+  const postprocessed = summary && (summary.transcriptPostprocess
+    || (data && data.transcriptPostprocess)
+    || (summary.transcript ? { status: 'legacy', note: '历史结果未做转写后处理；重新分析可获得默认后处理。' } : null))
+  const postprocess = postprocessed ? { ...postprocessed } : null
+  if (postprocess) delete postprocess.raw
 
   // ---- 把交接书里"实测过的不可靠之处"变成回执里的字段 ----
   // 这些限制一直只活在文档里，调用方看不到，于是会把不可靠的数字当真。
@@ -5053,6 +5081,10 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
     caveats.push('这段是人声但不是说话（哭/笑/打哈欠/咳嗽这类）：基频数字可信，'
       + '但没有语言内容，不能拿它当"说话的语气"来分析。')
   }
+  if (postprocess && postprocess.status !== 'applied') {
+    const note = postprocess.note || '未执行转写后处理'
+    if (!caveats.some((x) => String(x).includes(note) || String(x).includes('后处理'))) caveats.push(note)
+  }
 
   return {
     ok: job.status === 'done',
@@ -5075,6 +5107,7 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
     nonSpeechReasons: summary ? (summary.nonSpeechReasons || []) : [],
     // 转写结果单独提出来：其他会话最常要的就是这段文字
     transcript: data ? (data.transcript || null) : null,
+    transcriptPostprocess: postprocess,
     // 转写免责声明（2026-12-03 修）：prosody.py 已经按真实后端写好了
     // （"自动识别（Whisper）" / "（SenseVoice）"），但这里一直没读进来，
     // 渲染只能走写死的兜底，用 Whisper 时也报 SenseVoice。
@@ -5187,7 +5220,9 @@ const prosodyAnalyzeTool = {
     + '工具直接给出，不由模型解释。'
     + '注意：这些数字够用来描述声音，但**不够用来判断情绪**——真实说话的 7 类情绪分类只有 34.3%（随机 14.3%），各类在特征空间里挤在一起。'
     + 'source 支持本地路径、http(s) 直链、B 站链接。返回汇总和逐帧曲线（0.01 秒一帧）。'
-    + '同时用本机 SenseVoice 转写语音，返回 transcript（全文）和 segments（每句的起止时间 + 那段的基频/半音/微颤），'
+    + '同时用本机 SenseVoice / Whisper 转写语音，返回 transcript（全文）和 segments（每句的起止时间 + 那段的基频/半音/微颤），'
+    + '默认做繁简归一和标点还原（audio.postprocess: false 可关）；后处理状态见 transcriptPostprocess，降级时保留原转写并给 caveat。'
+    + '标点由文本模型预测，不是逐字校对或音频对齐，不保证准确；可用原始转写对照。'
     + '这样文本和"抖"能对上。没有 SenseVoice 模型时会跳过转写，不影响分析。'
     + '另外会算说话人嵌入（默认 auto：有 CAM++ 用 CAM++，否则 Resemblyzer）：传 compare 参数（另一段音频）就返回两者的余弦相似度，'
     + '用来判断是不是同一个人。判据按后端分开（不能混用）：campplus 同人 ≥0.70、异人 <0.50；'
@@ -5248,6 +5283,7 @@ const prosodyAnalyzeTool = {
         nonSpeechWarning: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         nonSpeechReasons: { type: 'array' },
         transcript: { oneOf: [{ type: 'string' }, { type: 'null' }] },
+        transcriptPostprocess: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         segments: { type: 'array' },
         // 句级说话人标注（2026-12-05）：segments 里每句多了 speaker/speakerConfidence
         speakerLabels: { type: 'array' },
@@ -6693,7 +6729,7 @@ function probePythonDeps() {
   // 2026-12-02：补上转写（sherpa_onnx）和 VAD（silero_vad/webrtcvad）。
   // 之前环境卡只查 4 个基础包，转写和语音检测缺了也不显示。
   for (const mod of ['numpy', 'librosa', 'soundfile', 'scipy',
-                       'sherpa_onnx', 'silero_vad', 'webrtcvad']) {
+                       'sherpa_onnx', 'silero_vad', 'webrtcvad', 'zhconv']) {
     try {
       const r = spawnSync(PYTHON, ['-c', 'import ' + mod], {
         timeout: 20000,
@@ -6754,6 +6790,8 @@ function probeSenseVoiceModel() {
 function probeModelFiles() {
   const pluginModels = fileURLToPath(new URL('./models', import.meta.url))
   const sv = probeSenseVoiceModel()
+  const punctDirs = [process.env.XIYOUNG_PUNCTUATION_DIR, path.join(TOOLBOX_HOME, 'models', 'punct-ct-transformer')].filter(Boolean)
+  const punct = punctDirs.find((d) => ['model.onnx', 'tokens.json'].every((f) => existsSync(path.join(d, f))))
   // pyannote 分离后端要的两个 ONNX（fp32，不要 int8 版）
   const seg = existsSync(path.join(pluginModels, 'pyannote-segmentation-3-0.onnx'))
   const emb = existsSync(path.join(pluginModels, '3dspeaker-eres2net-en.onnx'))
@@ -6761,6 +6799,8 @@ function probeModelFiles() {
   const campplus = existsSync(path.join(pluginModels, '3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx'))
   return {
     sensevoice: sv.ok,
+    punctuation: Boolean(punct),
+    punctuationDir: punct || punctDirs[0],
     // 详细状态（doctor 用）：查过哪些目录、缺哪个文件、该放到哪
     sensevoiceDetail: sv,
     pyannoteSeg: seg,

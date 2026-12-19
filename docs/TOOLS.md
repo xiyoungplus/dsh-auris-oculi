@@ -131,6 +131,19 @@ Whisper 模型名由 `audio.whisperModel` 配（small/medium/large-v3，默认 m
 「吃上天的早餐」「走路现在外面在下雨」），Whisper 全部修正。
 60 秒含人名的中英混说，SenseVoice 输出大量乱码，Whisper 干净。
 
+#### 转写后处理（默认开启）
+
+`prosody_analyze` / `toolbox_analyze` 的声音分支在自己的转写出口执行一次
+繁简归一（`zh-cn`）和本地标点还原。它不靠情绪分类，也不纠正同音字；
+`summary.transcript`、`segments[].text` 与锚点 `text_span` 用同一份处理后文字。
+只把标点归到原字符槽，不重算起止秒；有原始标点的 Whisper 段落和模型预测分开标记，
+模型预测不是逐字校对。未后处理的信号/音频返回无转写，不添标点。
+
+在回执或 `prosody.json` 查看 `transcriptPostprocess`：`applied` 已处理；
+`degraded` 缺组件或无法无歧义对齐，保留原文，原因在 `note`；`disabled` 用户关闭；
+`not_applicable` 无用标点的中文正文或未识别出话音。老结果缺字段时标 `legacy`，不会改写。
+历史音频任务若只有处理后摘要，可读其独立原文副本 `transcript.raw.json`。
+
 #### 锚点表（`anchors`）
 
 回执里每个声音单元都带「第几秒 + 原句」，可回指导航：

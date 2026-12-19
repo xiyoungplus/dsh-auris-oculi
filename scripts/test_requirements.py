@@ -602,13 +602,16 @@ def t_punct_added():
         return "没有 _ensure_punctuated 实现"
     if "def _join_segments_with_punct(" not in src:
         return "没有 _join_segments_with_punct 实现"
-    # 调度器必须真的调用它
+    # 默认走统一出口；关掉模型后处理才走旧停顿兜底（原来只查字符串）。
     i = src.find("def transcribe(wav_path")
     if i < 0:
         return "找不到 transcribe"
-    seg = src[i:i + 900]
-    if "_ensure_punctuated" not in seg:
-        return "transcribe 没调用 _ensure_punctuated（加了函数但没用上）"
+    seg = src[i:src.find("\ndef _postprocess_punct", i)]
+    if "if not enabled and raw_text and segments:" not in src or "_ensure_punctuated(raw_text, segments)" not in src:
+        return "没有接通关闭后处理的停顿兜底"
+    out = P.finalize_transcript_output("你好世界今天天气不错", [{"text": "你好世界今天天气不错"}], False)[0]
+    if not any(c in out for c in "。，："):
+        return "关闭后处理时停顿兜底没运行：%r" % out
     return True
 
 

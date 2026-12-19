@@ -5,6 +5,24 @@
 
 ---
 
+## 0.31.0
+
+**默认转写可直接阅读：标点还原 + 繁简归一。** 这是同一条本地转写链路的后处理，
+不是情绪分类，也不改变声学测量、转写后端或工具数量（8 个）。
+
+- `audio.postprocess` 默认开启，在配置页可关；`XIYOUNG_AUDIO_POSTPROCESS=0` 也可关闭。
+  **关闭时不做繁简归一，不用语言标点模型还原**（保留可用的停顿断句）。
+- `prosody_analyze` 的全文、分段和锚点使用同一份处理后文本。繁简归一用 `zhconv`，
+  标点还原按需使用本地 CT-Transformer，无需联网；不纠正同音字，不重算句子的起止秒。
+- 处理结果带 `transcriptPostprocess.status`。模型缺失或无法和分段逐字对齐时保留原转写，
+  标 `degraded` 并说明原因；工具回执和历史结果未处理时也不会伪装成已完成。
+  `transcript.raw.json` 单独保留原文和精简原始分段，`toolbox_doctor` 查后处理依赖。
+- 安装：`dsh plugin --profile web add dsh-auris-oculi`。现有安装需更新并重启 DSH 才能使用新外壳；
+  需安装 `zhconv` 并准备 CT-Transformer 模型（文件、校验值与查找目录见安装指南）。
+- README 按社区要求写明 DSH Plugin 收录授权、安装命令与兼容边界；P1 等后续工作另行安排。
+
+---
+
 ## 0.30.2
 
 **用户反馈的两个部署痛点：`toolbox_doctor` 查不出转写模型缺失，以及外部集成方不知道稳定接口。**

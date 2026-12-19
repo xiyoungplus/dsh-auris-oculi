@@ -67,11 +67,13 @@
 
 ## 安装
 
+在 DSH 中安装已发布的 npm 包：
+
 ```bash
-npm install -g dsh-auris-oculi
+dsh plugin --profile web add dsh-auris-oculi
 ```
 
-然后在 DSH 的 Plugins 面板里启用，左侧栏会出现入口。
+然后在 DSH 的插件面板里启用。配置与诊断入口在 **设置 → Auris Oculi 感知工具箱**（不是左侧栏入口）。
 
 **装完先打开页面点「检查环境」**——缺什么它会列出来：
 
@@ -282,17 +284,17 @@ CUDA 不可用时自动走 CPU，只是慢。
 
 ## 版本与安装方式
 
-当前版本 **0.30.0**。完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+当前版本 **0.31.0**。完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
 ### 三种装法
 
 | 方式 | 命令 | 说明 |
 |---|---|---|
-| **npm（推荐）** | `dsh plugin add dsh-auris-oculi` | 从 npm 装已发布版本 |
-| **GitHub** | `dsh plugin add https://github.com/xiyoungplus/dsh-auris-oculi` | 从仓库装，跟着 main 走 |
+| **npm（推荐）** | `dsh plugin --profile web add dsh-auris-oculi` | 从 npm 装已发布版本 |
+| **GitHub** | `dsh plugin --profile web add github:xiyoungplus/dsh-auris-oculi` | 从公开仓库安装，跟随 main |
 | **本地开发** | 见 [switch-mode.md](docs/switch-mode.md) | profile 里 link 到源码目录 |
 
-装完在 DSH 的 Plugins 面板启用，左侧栏会出现入口。
+装完在 DSH 的插件面板启用，从 **设置 → Auris Oculi 感知工具箱** 进入配置。
 
 > **npm 与 GitHub 的关系**：两者版本号一致，但 npm 发布依赖于本机 token，
 > 偶尔会落后一两个提交。想要最新代码请用 GitHub 方式。
@@ -329,6 +331,11 @@ python scripts/test_oscillation.py
 ## 许可
 
 **GPL-3.0-or-later**
+
+本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
+
+收录或插件中心的可用性由 [dsh-plugin.org](https://dsh-plugin.org/) 与宿主版本决定。
+本项目不冒充官方插件。
 
 - **用**：随便用，个人、公司、商用都行
 - **改**：可以改，改了自己用也没问题

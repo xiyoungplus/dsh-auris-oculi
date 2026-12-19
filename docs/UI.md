@@ -238,6 +238,7 @@ CASIA 实测里 `liuchanhg` 与 `zhaoquanyin` 之间就有 0.717，比前者自�
 |---|---|---|
 | 转写后端 | 自动 / SenseVoice / Whisper | 自动 = 有 SenseVoice 就用 |
 | Whisper 模型 | small / medium / large-v3 | 首次用自动下载 |
+| 转写后处理 | 开 / 关 | 开 = 默认简体 + 标点，需本地模型；关 = 仅停顿断句，不做繁简归一 |
 
 ### 缓存（在「运行」标签页）
 

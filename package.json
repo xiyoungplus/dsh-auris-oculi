@@ -1,6 +1,6 @@
 {
   "name": "dsh-auris-oculi",
-  "version": "0.30.2",
+  "version": "0.31.0",
   "description": "给 agent 装上耳朵和眼睛：精确转写（SenseVoice / Whisper 二选一）、客观声学与频谱测量、画面抽帧与 OCR、片段截取、声纹比对、变化点检测。默认本机运行，模型服务可选本地或远端（见 docs/网络去向.md）。",
   "type": "module",
   "main": "index.js",
@@ -8,6 +8,7 @@
     "check": "node --check index.js && node --check client.js",
     "smoke": "node scripts/smoke.mjs",
     "audit": "node scripts/audit-config.mjs",
+    "audit:market": "node scripts/audit-market.mjs",
     "regress": "python scripts/regression_content_class.py",
     "test": "node scripts/smoke.mjs && node scripts/test-host.mjs && node scripts/audit-config.mjs",
     "clean:pycache": "node scripts/clean-pycache.mjs",

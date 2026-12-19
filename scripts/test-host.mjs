@@ -1013,6 +1013,16 @@ console.log('\n=== labels.json：损坏时拒绝写入，不吞错 ===')
     readFileSync(LABELS, 'utf8') === archived ? true : '恢复失败'))
 }
 
+// P0 配置开关：走真实 POST/GET 与 Python 环境白名单，不碰用户配置。
+const pp = await call('POST', '/xiyoungtools/config', { body: { patch: { audio: { postprocess: false } } } })
+check('P0 配置接口接受关闭并持久化', () => (
+  pp.status === 200 && pp.json?.config?.audio?.postprocess === false ? true : JSON.stringify(pp.json).slice(0, 160)))
+const ppDefault = await call('POST', '/xiyoungtools/config', { body: { patch: { audio: { postprocess: true } } } })
+check('P0 配置接口重新开启并持久化', () => (
+  ppDefault.status === 200 && ppDefault.json?.config?.audio?.postprocess === true ? true : JSON.stringify(ppDefault.json).slice(0, 160)))
+check('P0 audio.postprocess 内置默认开启', () => (
+  /const BUILTIN_DEFAULTS = \{[\s\S]*?"postprocess": true,/.test(readFileSync(path.join(ROOT, 'index.js'), 'utf8'))))
+
 // 收拾临时目录
 try { rmSync(SANDBOX, { recursive: true, force: true }) } catch { /* 忽略 */ }
 

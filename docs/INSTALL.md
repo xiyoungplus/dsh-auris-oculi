@@ -107,6 +107,17 @@ https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-mode
 `sherpa-onnx` 装好后还需要模型文件。没有的话转写会被跳过，
 `transcriptStatus` 会是 `no_model`，韵律数字不受影响。
 
+### 转写后处理（可选，默认开启）
+
+要开箱得到简体、标点：`& $py -m pip install zhconv`（1.4.3），已有 `sherpa-onnx`。
+将 [sherpa-onnx 的 CT-Transformer 模型](https://huggingface.co/csukuangfj/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12/tree/432aeba669265e7aeb06b9359753419683b38597)
+的 `model.onnx`（294,372,519 字节，SHA-256 `e93593a6dbd69a07f8734ef269dbe861a379755f8d1c8354719432116f2c44bd`）和
+`tokens.json`（4,207,480 字节，SHA-256 `c960ab87bccea4aa15cf49a59f71973c2c330b46668048cd8da253749ec71ee3`）放到
+`~/.dsh/xiyoungtools/models/punct-ct-transformer/`（或 `XIYOUNG_PUNCTUATION_DIR` 指向的目录）。
+也可以使用本机 `~/.dsh` 自定义的 `DSH_HOME`；`toolbox_doctor` 的「转写后处理」项查依赖与模型。
+若仍缺失，不会中断分析，回执会明确报降级并保留原转写。用 `audio.postprocess: false`
+或 `XIYOUNG_AUDIO_POSTPROCESS=0` 可关闭；模型推理不下载文件、不上传。
+
 ### 一次性装全
 
 ```powershell

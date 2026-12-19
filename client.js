@@ -2639,6 +2639,14 @@ window.__ModuleLoader__.load({
             '开：段边界按真实词边界算，修「13 个字铺在 20 秒上」。关：省时间但可能有假长段'
           ),
 
+          row('转写后处理',
+            select(a.postprocess !== false, [
+              { value: true, label: '开 · 默认简体 + 补标点' },
+              { value: false, label: '关 · 保留识别器原样' }
+            ], (val) => save({ audio: { postprocess: val === true || val === 'true' } })),
+            '用本地 CT-Transformer 和 zhconv；标点由文本预测、不逐字校对。缺组件会降级，不中断分析。'
+          ),
+
           row('静音跳过转写',
             select(a.skipTranscribeOnSilence ?? '1', [
               { value: '1', label: '开 · 全程没人声就不转（省很多时间）' },

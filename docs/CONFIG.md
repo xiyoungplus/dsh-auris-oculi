@@ -76,12 +76,21 @@ bge-m3:latest   1.2GB  （纯嵌入，不显示在可选列表）
 |---|---|---|
 | `audio.transcribeBackend` | `auto` | `auto` / `sensevoice` / `whisper` |
 | `audio.whisperModel` | `medium` | Whisper 模型：small / medium / large-v3 |
+| `audio.postprocess` | `true` | 繁简归一 + 标点还原；配置页可关，环境变量 `XIYOUNG_AUDIO_POSTPROCESS=0` 覆盖 |
 
 `auto`：有 SenseVoice 就用（快），没有退 Whisper。
 想要最准的把 `transcribeBackend` 设成 `whisper`（CPU 上约 0.7 倍实时）。
 
 模型由 openai-whisper 自动下载到 `~/.cache/whisper/`（可用
 `XIYOUNG_WHISPER_MODEL` 覆盖模型名）。medium 约 1.4 GB。
+
+### 转写后处理
+
+默认输出简体中文；繁简归一用 `zhconv`，标点用本地 CT-Transformer。
+缺组件或结果无法与分段逐字对齐时，保留识别器原文并标 `transcriptPostprocess.status = degraded`，
+不中断声学分析。关闭后处理仍可做停顿断句，不做繁简归一；停顿句读不是语言标点。
+需要 `XIYOUNG_PUNCTUATION_DIR` 时，目录须有 `model.onnx` 与 `tokens.json`；默认在
+`<TOOLBOX_HOME>/models/punct-ct-transformer/` 查找。模型推理不访问网络。
 
 ### 机况预设
 
@@ -198,6 +207,7 @@ POST /xiyoungtools/config { reset: true }
 - `audio.overlapSec` = `0.5`
 - `audio.vadBackend` = `"auto"`
 - `audio.transcribeBackend` = `"auto"`
+- `audio.postprocess` = `true`
 - `audio.whisperModel` = `"medium"`
 - `audio.whisperWordTimestamps` = `"1"`
 - `audio.skipTranscribeOnSilence` = `"1"`

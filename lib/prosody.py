@@ -20,6 +20,8 @@ import os
 import shutil
 import subprocess
 import sys
+import unicodedata
+import unicodedata as u
 import wave
 
 
@@ -47,6 +49,10 @@ def _env_num(name, default):
 def _env_str(name, default):
     raw = os.environ.get(name)
     return default if raw is None or str(raw).strip() == "" else str(raw).strip()
+
+
+def transcript_postprocess_enabled():
+    return str(cfg_str("XIYOUNG_AUDIO_POSTPROCESS", "true")).strip().lower() not in ("0", "false", "no", "off")
 
 
 def cfg_num(name, default):
@@ -738,7 +744,9 @@ def transcribe_whisper(wav_path, model_name="medium", language="zh", device=None
 
 
 _TXT_PUNCT = "。，！？；：、,.!?;:"
+_ZERO_WIDTH = dict.fromkeys(map(ord, "\N{ZERO WIDTH SPACE}\N{ZERO WIDTH NON-JOINER}\N{ZERO WIDTH JOINER}\N{WORD JOINER}\N{ZERO WIDTH NO-BREAK SPACE}"))
 _CJK_RE = None
+_POSTPROCESS_PUNCT = None
 
 
 def _is_cjk(text):
@@ -820,11 +828,304 @@ def transcribe(wav_path, model=None, tokens=None, language="zh"):
     返回值契约不变：(全文, 分段列表, 状态)，两个后端语义一致。
     """
     text, segments, status = _transcribe_dispatch(wav_path, model, tokens, language)
-    # 2026-12-03：Whisper 常不给标点，全文一坨。这里用分段+停顿补，
-    # 只加分隔符不改字。已有标点的（SenseVoice）原样返回。
-    return _ensure_punctuated(text, segments), segments, status
+    # 两条后端共用调度出口，后处理在 main 一次应用，避免同标点层层叠加。
+    return text, segments, status
 
 
+def _postprocess_punct():
+    """按需加载独立标点模型，不拉网络、不改模型目录或阈值。"""
+    global _POSTPROCESS_PUNCT
+    if _POSTPROCESS_PUNCT is not None:
+        return _POSTPROCESS_PUNCT
+    import sherpa_onnx
+    dirs = [os.environ.get("XIYOUNG_PUNCTUATION_DIR") or ""]
+    # 显式路径优先，但缺失时仍查用户目录（doctor 与推理走同一顺序）。
+    dirs.append(os.path.join(os.environ.get("DSH_HOME") or os.path.expanduser("~/.dsh"),
+                             "xiyoungtools", "models", "punct-ct-transformer"))
+    for directory in dirs:
+        model = os.path.join(directory, "model.onnx")
+        if not os.path.isfile(model):
+            continue
+        if not os.path.isfile(os.path.join(directory, "tokens.json")):
+            raise FileNotFoundError("CT-Transformer 缺少 tokens.json")
+        config = sherpa_onnx.OfflinePunctuationConfig(model=sherpa_onnx.OfflinePunctuationModelConfig(
+            ct_transformer=model, num_threads=min(4, os.cpu_count() or 1)))
+        _POSTPROCESS_PUNCT = sherpa_onnx.OfflinePunctuation(config)
+        return _POSTPROCESS_PUNCT
+    raise FileNotFoundError("未找到 CT-Transformer 模型（model.onnx/tokens.json）")
+
+
+def _postprocess_text(text, language="zh"):
+    """繁简归一 + 本地标点预测；不纠正同音字，不把半角识别逗号升格为模型句读。"""
+    import re
+    import unicodedata
+    target = str(language or "auto").lower()
+    if target != "auto" and not target.startswith(("zh", "yue")):
+        return text, None
+    if not any("\u3400" <= ch <= "\u9fff" or "\uf900" <= ch <= "\ufaff" for ch in text):
+        return text, None
+    from zhconv import convert
+    normalized = convert(unicodedata.normalize("NFC", text).translate(_ZERO_WIDTH).strip(), "zh-cn")
+    # Whisper 在中文中给逗号常常只是分段排版，不是句读判断。
+    # 每条原分段都会带入，模型只处理“原文没有标点”的内容；原始保留以便对比。
+    source_punct = []
+    chunks = []
+    for piece in re.split(r"(?<=[。！？!?；;\n])", normalized):
+        fixed = re.search(r"[，。！？!?；;：:、\n]", piece)
+        if fixed and not piece.lstrip("- \t0123456789").startswith(fixed.group(0)):
+            source_punct.append(piece)
+            chunks.append(None)
+        else:
+            chunks.append(piece)
+    url_word = re.compile(r"[A-Za-z0-9_]+(?:[-'][A-Za-z0-9_]+)*(?:\.(?:com|org|cn|net|io|json))?", re.I)
+    reserved = []
+    def protect(m):
+        token = "东" + "".join(chr(0xE500 + int(ch)) for ch in f"{len(reserved):04x}") + "东"
+        reserved.append(m.group(0))
+        return token
+    model = None
+    predicted = []
+    for piece in chunks:
+        if piece is None:
+            predicted.append(source_punct.pop(0))
+            continue
+        protected = url_word.sub(protect, piece)
+        if len(protected) > 160:
+            # 上下文以原文的句读/空白为界；一段无标点的超长正文硬切会猜错句读，
+            # 这属于模型应用范围限制，返回降级，不假装每处都预测成功。
+            if len(re.findall(r"[\u4e00-\u9fff]", protected)) > 120:
+                raise ValueError("无标点中文片段超过模型安全长度")
+            for part in re.split(r"(?<=[，。！？!?；;、\s])", protected):
+                if not part.strip():
+                    predicted.append(part); continue
+                if any("\u3400" <= ch <= "\u9fff" for ch in part):
+                    model = model or _postprocess_punct(); predicted.append(model.add_punctuation(part))
+                else:
+                    predicted.append(part)
+        elif any("\u3400" <= ch <= "\u9fff" for ch in protected):
+            model = model or _postprocess_punct(); predicted.append(model.add_punctuation(protected))
+        else:
+            predicted.append(protected)
+    result = "".join(predicted)
+    for idx, original in enumerate(reserved):
+        token = "东" + "".join(chr(0xE500 + int(ch)) for ch in f"{idx:04x}") + "东"
+        result = result.replace(token, original)
+    # 已检测到标点的原段落不送模型；新预测区段的叠标清理，保留问号/感叹号。
+    result = re.sub(r"[。，；：、]{2,}", lambda m: "。" if "。" in m.group(0) else m.group(0)[-1], result)
+    result = re.sub(r"(?<=[。！？!?；：、])，+|[，]+(?=[。！？；：、])", "", result)
+    result = result.translate(str.maketrans({",": "，", "!": "！", "?": "？", ";": "；", ":": "："}))
+    if result.endswith(("，","；","：","、")):
+        result = result[:-1] + "。"
+    elif result and result[-1] not in "。！？!?…":
+        result += "。"
+    if not has_meaningful_text(result):
+        return text, None
+    return result, "applied"
+
+
+def postprocess_transcript(text, segments, enabled, language="zh"):
+    """统一出口：只归一文字，回填分段和后续锚点；不挪时间、不改声学值。"""
+    raw_text = text
+    info = {"status": "disabled" if not enabled else "not_applicable", "sourceChars": len(raw_text or ""), "raw": raw_text}
+    if not enabled and raw_text and segments:
+        text = _ensure_punctuated(raw_text, segments) or raw_text
+        rows = [dict(s) for s in segments]
+        if text != raw_text and all("text" in s for s in rows):
+            # 只分配旧文本已存在的标点和末尾停顿，不重算任何时间。
+            cursor = 0
+            for s in rows:
+                original = s["text"]
+                core = "".join(c for c in original if c not in _TXT_PUNCT and not c.isspace())
+                if core and text[cursor:cursor + len(core)] == core:
+                    end = cursor + len(core)
+                    end += 1 if text[end:end + 1] in _TXT_PUNCT else 0
+                    s["text"] = text[cursor:end].strip()
+                    cursor = end
+                else:
+                    return raw_text, segments, dict(info, note="已关闭标点模型和繁简归一；全文与分段不匹配，保留原转写。")
+        info["modelApplied"] = False
+        info["note"] = "已关闭标点模型和繁简归一：只尝试了停顿断句。" if text != raw_text else "已关闭标点模型和繁简归一，保留原文。"
+        return text, rows, info
+    if info["status"] == "disabled":
+        info["note"] = "已关闭标点模型和繁简归一：仅可选的停顿断句，不是语言标点模型。"
+        return raw_text, segments, info
+    if not raw_text or not has_meaningful_text(raw_text) or not segments:
+        info["note"] = "没有可后处理的转写正文，原文保留。" if raw_text else None
+        return raw_text, segments, info
+    try:
+        import re
+        predicted, result_status = _postprocess_text(raw_text, language)
+        if result_status != "applied":
+            return raw_text, segments, info
+        def char_slots(value):
+            # One cell per Unicode real character; attach only the immediately
+            # trailing punctuation and a single Latin word space. Full text vs
+            # segmented ASCII punctuation is only compared at this granularity.
+            import unicodedata as u
+            cells = []
+            def left_ascii():
+                tail = cells[-1][0] + cells[-1][1].rstrip()
+                if tail and tail[-1].isascii() and tail[-1].isalnum():
+                    return True
+                return len(tail) >= 2 and tail[-1] == "." and tail[-2].isascii() and tail[-2].isalnum()
+            for ch in value:
+                # 词内点可跟在 ASCII 点之后（www.opencc.org），不可只认首段。
+                if ch == "." and cells and left_ascii() and not cells[-1][1].rstrip():
+                    cells[-1][0] += "."
+                    continue
+                if ch in _TXT_PUNCT or ch.isspace() or ch in "…—":
+                    if cells:
+                        cells[-1][1] += ch
+                    else:
+                        cells.append(["", ch + " "])
+                else:
+                    cells.append([ch, ""])
+            return cells
+        original = char_slots(raw_text)
+        # 英文词后的单独 ASCII 标点占用原来的标点对象，禁止顺移一组字符。
+        ascii_marks = re.compile(r"(?<=[A-Za-z])([,!;:])(?=\s|[A-Za-z])")
+        escape_marks = {"!": "\ue000", "?": "\ue001", ";": "\ue002", ":": "\ue003"}
+        final = char_slots(ascii_marks.sub(lambda m: escape_marks[m.group(1)], predicted))
+        from zhconv import convert as _to_simplified
+        def same_glyph(s):
+            n = u.normalize("NFKC", _to_simplified(s, "zh-cn"))
+            return n.casefold() if n.isascii() else n
+        if len(original) != len(final) or any(not a[0] or same_glyph(a[0]) != same_glyph(b[0]) for a, b in zip(original, final)):
+            raise ValueError("原文字符与后处理字符槽不一致")
+        # 分段的字符用同序非标点槽；分段起止不改标点所有者。
+        # 全句里的 ASCII 逗号统一为全角，尤其不把它当模型预测的句读。
+        cursor, output = 0, []
+        for segment in segments:
+            item = dict(segment)
+            if "text" not in item:
+                output.append(item); continue
+            text = ascii_marks.sub(lambda m: escape_marks[m.group(1)], segment.get("text") or "")
+            pieces, i, last_at, last_was_latin, was_space = [], 0, -1, False, False
+            while i < len(text):
+                ch = text[i]
+                if ch in _TXT_PUNCT or ch.isspace() or ch in "…—":
+                    # Word 内 ASCII 标点向右邻的真实文字收敛到一个可核对的槽。
+                    if ch in ",!?;:" and i + 1 < len(text) and text[i + 1].isascii() and text[i + 1].isalnum():
+                        while cursor >= 0 and i < len(text) and text[i] in ",!?;:":
+                            if cursor < len(final) and final[cursor][0] == escape_marks.get(ch, ch):
+                                pieces.append(ch)
+                                cursor += 1
+                            i += 1
+                        continue
+                    if ch == "." and i > 0 and text[i-1].isascii() and text[i-1].isalnum() and i + 1 < len(text) and text[i+1].isascii() and text[i+1].isalnum():
+                        # A dot that joined a word slot is consumed by the word.
+                        # Others would be admitted only when the same slot exists.
+                        if cursor > 0 and final[cursor - 1][0] == ".":
+                            pieces.append("."); cursor += 1
+                            continue
+                    i += 1; continue
+                # 分词空格不会在下一个真实字符前复制；句读归属本字符。
+                if ch.isascii() and ch.isalnum() and i + 1 < len(text) and text[i+1].isascii() and text[i+1].isalnum():
+                    j = i + 1
+                    while j < len(text) and (text[j].isascii() and text[j].isalnum() or text[j] == "." and j + 1 < len(text) and text[j+1].isascii() and text[j+1].isalnum()): j += 1
+                    token = text[i:j]
+                    token = token.lower().replace(".", "")
+                    limit = j
+                else:
+                    token, limit = ch, i + 1
+                j = limit
+                if ch.isascii() and ch.isalpha() and j < len(text) and text[j] in ",!?;:":
+                    # 模型可能把词后标点留成独立 Unicode 字符；与前字一起消费。
+                    # 句点另走单词内规则，防止吞掉缩写和域名后的句读。
+                    marks = text[i + 1:j]
+                    token += text[j]; j += 1
+                    # 词中若有 ASCII 标点（I'm），整词归同一文字槽。
+                    if j < len(text) and text[j].isascii() and text[j].isalnum():
+                        token += marks
+                        while j < len(text) and (text[j].isascii() and text[j].isalnum() or text[j] in "'-"):
+                            token += text[j]; j += 1
+                # 一个识别 token 必须落在同样个数的槽上；永不跳槽。
+                if not token: break
+                sources, targets = [], []
+                consumed = 0
+                while consumed < len(token):
+                    if cursor >= len(original):
+                        raise ValueError("分段文字提前结束，无法回填")
+                    core = original[cursor][0]
+                    if core in ",!?;:":
+                        next_g = next((i for i in range(cursor + 1, len(original)) if original[i][0] and original[i][0] not in ",!?;:"), None)
+                        if next_g is None:
+                            raise ValueError("词尾标点后缺少字符")
+                        following = token[consumed:]
+                        if not following:
+                            raise ValueError("标点后识别器缺少文字")
+                        next_core = original[next_g][0]
+                        if not following.startswith(next_core.casefold()):
+                            # 词尾的半角 ,!? 是原有标点，不是文字；快照差一点
+                            # 不能白丢事件，应走降级而不改变输出。
+                            raise ValueError("词尾标点不能独立跨越到下一文字")
+                        # 标点槽的右侧文字可以是数字（3.14），按字节消费既
+                        # 不能误加分，也不能拿上一段声学值填新槽。
+                        for offset in range(next_g + 1):
+                            sources.append(original[cursor + offset][0])
+                            targets.append(final[cursor + offset])
+                        cursor = next_g + 1
+                        while cursor < len(original) and consumed < len(token) and token[consumed] not in ",!?;:" and original[cursor][0] not in ",!?;:":
+                            c = original[cursor][0]
+                            if not c:
+                                raise ValueError("词内原标点缺失")
+                            sources.append(c); targets.append(final[cursor])
+                            consumed += len(c) if following.startswith(c) else 1
+                            cursor += 1
+                        if token[consumed:]:
+                            # 同 writer 的分段如果还有方角/全角标点，留给循环本身消费。
+                            if original[cursor][0] in ",!?;:":
+                                sources.append(original[cursor][0]); targets.append(final[cursor]); cursor += 1
+                            else:
+                                raise ValueError("词尾标点后分段未收全")
+                        continue
+                    if not core or same_glyph(core) != same_glyph(token[consumed:consumed + len(core)]):
+                        raise ValueError("分段文字与全文不对应：%r %r" % (core, token[consumed:consumed + len(core)]))
+                    sources.append(core); targets.append(final[cursor]); consumed += len(core); cursor += 1
+                if was_space and last_at >= 0 and last_was_latin and not final[last_at][1].endswith((" ", "\t")):
+                    # 原分段中的空格要保留，但只有一个、且不紧随中文标点。
+                    if not final[last_at][1].endswith(_TXT_PUNCT):
+                        pieces.append(" ")
+                pieces.append("".join(c[0] + c[1] for c in targets))
+                final[last_at][1] = final[last_at][1].lstrip(" \t")
+                # 中英分隔：模型不保证输出空格。保留已给的空格，但不在标点后、
+                # 中文相邻或段落边界多插空格。
+                was_space, last_was_latin = False, token.isascii()
+                k = j
+                while k < len(text) and text[k].isspace():
+                    was_space = True; k += 1
+                last_at = cursor - 1; i = j
+                if final[last_at][1].startswith(" ") and not was_space:
+                    final[last_at][1] = final[last_at][1].lstrip()
+            item["text"] = "".join(pieces).strip()
+            output.append(item)
+        if cursor != len(original):
+            raise ValueError("分段未覆盖全文")
+        result = "".join(s["text"] for s in output if "text" in s)
+        # 如分段正文的英文点没有进槽，保留其规范化形式；不丢词不猜时间。
+        result = result.replace("x", ",").translate(str.maketrans({",": "，", "!": "！", "?": "？", ";": "；", ":": "："}))
+        restore_marks = []
+        def restore_match(m):
+            return m.group(1)
+        result = ascii_marks.sub(restore_match, "".join(s["text"] for s in output if "text" in s))
+        result = result.translate(str.maketrans({"\ue000":"!", "\ue001":"?", "\ue002":";", "\ue003":":"}))
+        # 若同一位置由相邻两个段都生成了句读，去重而不改前一个字。
+        result = re.sub(r"([。！？；：、])[，；：、]+", r"\1", result)
+        result = re.sub(r"。{2,}", "。", result)
+        if re.sub(r"[。！？，；]|(?<=[A-Za-z0-9])[.!?](?=\s|$)", "", result) != re.sub(r"[。！？，；]|(?<=[A-Za-z0-9])[.!?](?=\s|$)", "", predicted):
+            # 二稿中的逐字引用检查能发现少一个字，即使另一个字在不该有标点的
+            # 位置替换了它。禁止用声明成功遮掩看似匹配的片段。
+            raise ValueError("标点投影包含无法映射的误差")
+        # 拒绝相同字符槽但输出却多字/少字的投影错误，正文与分段的 non-mark 文本必须相同。
+        clean = lambda s: re.sub(r"[^\w]", "", s)
+        if clean(ascii_marks.sub("x", result)) != clean(ascii_marks.sub("x", predicted)):
+            raise ValueError("分段英文词/符号与正文不一致")
+        info.update(status="applied", note="已做繁简归一与标点预测；时间戳未重算，标点不保证逐字准确。")
+        return result, output, info
+    except Exception as exc:
+        info.update(status="degraded", error=type(exc).__name__, note="转写后处理降级（" + str(exc)[:120] + "）；保留识别器原转写，不把排版停顿当作语言标点。")
+        print("[prosody] " + info["note"], flush=True)
+        return raw_text, segments, info
 def _transcribe_dispatch(wav_path, model=None, tokens=None, language="zh"):
     backend = str(cfg_str("XIYOUNG_AUDIO_TRANSCRIBE_BACKEND", "auto") or "auto").lower()
 
@@ -1138,6 +1439,19 @@ def attach_segments(segments, a, times):
             item["dbMedian"] = round(float(np.median(db[m])), 1) if m.any() else None
         out.append(item)
     return out
+
+
+def finalize_transcript_output(text, segments, enabled, language="zh"):
+    """P0：先归一标点与繁简，再一次性生成所有文字投影。
+
+    原始识别文本只进独立的 transcript.raw.json；不执行情绪/语义分类。
+    '.' 的占用规则：前面已有标点、后面是空白时把空格归新句；否则不跨句分配。
+    """
+    raw_text = text
+    raw_segments = [dict(s) for s in segments] if isinstance(segments, list) else []
+    result, row_segments, info = postprocess_transcript(raw_text, segments, enabled, language)
+    info["raw"] = raw_text
+    return result, row_segments, raw_segments, info
 
 
 def label_speakers_by_f0(segments, min_speakers=2, max_speakers=4):
@@ -4961,6 +5275,13 @@ def main():
                 model_info[1] if model_info else None,
                 args.lang)
             if transcript_status == "ok" and transcript:
+                transcript, segments, raw_segments, _pp = finalize_transcript_output(
+                    transcript, segments,
+                    transcript_postprocess_enabled(), args.lang)
+                summary["transcriptPostprocess"] = _pp
+                summary["rawTranscriptChars"] = len(_pp["raw"])
+                if _pp.get("status") == "degraded":
+                    print("[prosody] 转写后处理状态：" + _pp["note"], flush=True)
                 segments = attach_segments(segments, a, a["times"])
                 # 2026-12-05：句级说话人标注。
                 # 使用者要「每句话前面配说话人标识」，而嵌入聚类在这类音频上
@@ -4988,6 +5309,13 @@ def main():
                     summary["speakerLabelNote"] = "说话人标注失败：%s" % str(exc)[:100]
                 summary["transcript"] = transcript
                 summary["segments"] = segments
+                if raw_segments and raw_segments != segments:
+                    raw_file = os.path.join(args.outdir, "transcript.raw.json")
+                    with open(raw_file, "w", encoding="utf-8") as f:
+                        json.dump({"transcript": _pp["raw"], "segments": [
+                            {k: v for k, v in s.items() if k in ("start", "end", "text", "speaker", "speakerConfidence")}
+                            for s in raw_segments]}, f, ensure_ascii=False, indent=1)
+                _pp.pop("raw", None)
                 print("[prosody] 转写 %d 字，%d 段" % (len(transcript), len(segments)), flush=True)
             elif transcript_status == "punct":
                 print("[prosody] 转写只出了标点/语气词（这段可能没人说话）：%r"
@@ -4995,6 +5323,9 @@ def main():
                 summary["transcript"] = transcript
             elif transcript_status == "empty":
                 print("[prosody] 模型跑完了但没出字（这段可能没人说话）", flush=True)
+            elif transcript_status == "punct":
+                summary["transcriptPostprocess"] = {"status": "not_applicable", "note": "转写仅标点或语气词，未做后处理。"}
+                summary["transcript"] = transcript
             elif transcript_status == "no_model":
                 print("[prosody] 转写模型不可用（环境问题，不是音频问题）。"
                       "装 SenseVoice 模型或 pip install openai-whisper 都能解决。", flush=True)
@@ -5175,6 +5506,7 @@ def main():
         "summary": summary,
         "transcript": transcript,
         "segments": segments,
+        "transcriptPostprocess": summary.get("transcriptPostprocess"),
         "mfcc": mfcc,
         "changes": changes,
         "changeSummary": change_summary,
