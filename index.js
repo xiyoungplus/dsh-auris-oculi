@@ -17,6 +17,7 @@ import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, re
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { metricWarningsForSummary, metricWarningLines } from './lib/metric-guidance.mjs'
 
 export const name = 'xiyoungtools'
 export const inject = ['webServer', 'tools']
@@ -2677,6 +2678,8 @@ function analyzeToolResult(job) {
       changeSummary: audio.changeSummary || null,
       duration: summary ? summary.duration : null,
       f0Median: summary ? summary.f0Median : null,
+      // 一站式回执只在声音侧露出 f0Median；仍把对应参考基准边界一起交给 Agent。
+      metricWarnings: metricWarningsForSummary(summary ? { f0Median: summary.f0Median, ref_hz: summary.ref_hz } : null),
       voicedRatio: summary ? summary.voicedRatio : null,
       singingLike: audio.singingLike || (summary && summary.singingLike) || null,
       musicLike: audio.musicLike || (summary && summary.musicLike) || null,
@@ -5096,6 +5099,8 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
     summary,
     // 指标口径随数走（功能缺口 #5）：每个数字的可比范围，工具注入、模型不参与
     comparability: prosodyComparability(),
+    // P5：只列本次实际出现的测量字段的易误用红线；render 在数字前展示。
+    metricWarnings: metricWarningsForSummary(summary),
     comparabilityNote: '口径随数走：lufsIntegrated/lufsRange 跨录音可比；db 系列与微颤只在同一条音频内可比；'
       + 'f0Median/trendSemitone 相对说话人自己的参考（refHz），跨条先看基准。'
       + '口径为固定工程事实，不由模型解释。',
@@ -5217,6 +5222,7 @@ const prosodyAnalyzeTool = {
     + '这两个是**跨录音可比的绝对量**；dbRange/dbSwing 是相对本段峰值的形状，只在同一条音频内部可比'
     + '（实测同一段音频降 10dB：LUFS 从 -14.12 到 -24.13，而 dbRange 恒为 11.4）。'
     + '这些口径已随数注入：返回值带 comparability（每个字段标注「跨录音可比 / 仅本条内 / 看参考基准」），'
+    + '以及 metricWarnings（只列本次实际返回字段的易误用边界，渲染时排在数字前）；先读边界再用数字。'
     + '工具直接给出，不由模型解释。'
     + '注意：这些数字够用来描述声音，但**不够用来判断情绪**——真实说话的 7 类情绪分类只有 34.3%（随机 14.3%），各类在特征空间里挤在一起。'
     + 'source 支持本地路径、http(s) 直链、B 站链接。返回汇总和逐帧曲线（0.01 秒一帧）。'
@@ -5278,6 +5284,7 @@ const prosodyAnalyzeTool = {
         source: { type: 'string' },
         outDir: { type: 'string' },
         summary: { oneOf: [{ type: 'object' }, { type: 'null' }] },
+        metricWarnings: { type: 'array' },
         caveats: { type: 'array' },
         suspectedNonSpeech: { type: 'boolean' },
         nonSpeechWarning: { oneOf: [{ type: 'string' }, { type: 'null' }] },
@@ -5335,6 +5342,7 @@ const prosodyAnalyzeTool = {
         lines.push('')
       }
       lines.push('韵律分析完成（' + value.prosodyId + '）：' + (s.duration || 0).toFixed(2) + ' 秒')
+      lines.push(...metricWarningLines(value.metricWarnings))
     // 2026-11-28：一句话概览放最前。
     // 使用者反馈「27 个数字一个没看，只看四五个，但没人告诉我该看哪几个」。
     if (Array.isArray(s.highlights) && s.highlights.length) {

@@ -58,6 +58,8 @@ toolbox_analyze({ source: "table.png", prompt: "第三行是什么" })  // 带�
 
 视频走「抽帧拼图 + 视觉模型」，音频走「韵律 + 转写」，两条流水线并行。
 `only` 可以只要其中一路。**B 站链接直接吃，不需要先单独下载。**
+声音侧回执只暴露 `f0Median`/`voicedRatio` 等摘要时，`audio.metricWarnings` 附带与这些字段对应的参考基准边界；
+要读 dB、频谱、微颤详细数值请用 `prosody_analyze`，它的完整回执按实际字段给边界。
 
 **图片**（png/jpg/jpeg/webp/bmp/gif/tif/tiff）走单独的识图流水线：
 原图直接交给视觉模型，不抽帧、不加时间戳、不跑音频。实测 800×500 的图约 17 秒出描述。
@@ -111,6 +113,17 @@ prosody_analyze({ source: "a.wav", semantic: true })   // 加语言特征
 | 语速 | `charsPerSec` `speechDensity` `segmentCount` `avgSegmentSec` | 每秒字速、说话占比 |
 
 语速需要转写，没有转写时这四项缺省（不猜）。
+
+**先读边界再使用数字**：回执顶层 `metricWarnings` 由工具按本次实际返回的字段固定生成，并在回执渲染时排在「值得先看」和数值前（不让模型自行解释）；`comparability[field]` 仍给逐字段范围。最常被误用的四条：
+
+| 字段/组 | 能用它做什么 | 不能做什么 |
+|---|---|---|
+| `lufsIntegrated` / `lufsRange` | 跨录音比较响度（LUFS）或动态范围（LU） | 用下面 dB 组代替 |
+| `dbRange` `dbStd` `dbMedian` `dbMax` `dbInterSegStd` `dbIntraSegStd` | 相对本段峰值，在同一条内看形状；`dbInterSegStd` 旧名 `dbSwing`，`dbIntraSegStd` 旧名 `dbJitter` | 跨录音比大小、当绝对声压级、当 Praat shimmer |
+| `pitchOscillationMedian` / `P90` / `Rate` | 同一条内描述 3–12 Hz 音高振荡的幅度（半音）和频率（Hz） | 当 Praat/MDVP jitter 百分比、套用其阈值或下嗓音诊断 |
+| `f0Median` / `semitoneRange` / 频谱与 `hnr*` | 以本段 `ref_hz` 为基准描述；频谱/HNR 仅在本次麦克风和环境条件下描述 | 不看基准跨录音横比基频；套文献音域或把跨设备频谱、HNR 当医学结论 |
+
+完整速查与对照见 [指标使用指南](metrics-guide.md)。`metricWarnings` 只有摘要有对应数值时才出现；疑似非人声等数据可靠性警告仍看 `caveats`。
 
 **同时会做**：转写（SenseVoice）、变化点检测、内容类型判断（含非言语）、说话人嵌入。
 

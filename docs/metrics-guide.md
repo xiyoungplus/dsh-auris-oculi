@@ -3,6 +3,22 @@
 > 这一节回答一个问题：**我拿到一个数字，能拿它干什么、不能拿它干什么。**
 > 详细的技术对照见同目录 `custom-metrics-audit.md` 正文。
 
+## 30 秒速查（先读这个）
+
+> Agent 收到的 `prosody_analyze` 回执已在数字前带 `metricWarnings`，并用 `comparability`
+> 给每个字段标注范围；`toolbox_analyze` 的声音侧摘要只带实际露出的字段对应边界。
+> 下面这张表与回执的固定边界对应，不依赖模型自由解释。
+
+| 你可能想问 | 最多能这样用 | **不能这样说** |
+|---|---|---|
+| 哪段录音更响、动态更大？ | 跨录音只用 `lufsIntegrated`（LUFS）或 `lufsRange`（LU） | ❌ 拿 `dbRange`/`dbStd`/`dbMedian`/`dbMax` 或 `dbInterSegStd`/`dbIntraSegStd` 跨录音比音量、当绝对声压级 |
+| 声音有没有周期性的「抖」？ | 同一条内看 `pitchOscillationMedian`/`P90`（半音）与 `pitchOscillationRate`（Hz） | ❌ 把它当 Praat/MDVP 的 jitter 百分比、套用临床阈值或当嗓音诊断 |
+| 音高、音域有多大区别？ | 先对齐本段 `ref_hz`/`refHz` 基准，再描述本段走向与跨度 | ❌ 直接拿基频或 `semitoneRange` 判同一个人、套用文献音域阈值 |
+| 音色、噪声性怎样？ | 只在当前麦克风、环境、增益、压缩条件下描述 | ❌ 跨设备直接比较或下医学结论（跨设备尚未验证） |
+
+`dbInterSegStd`（旧名 `dbSwing`）与 `dbIntraSegStd`（旧名 `dbJitter`）是自研 dB 标准差，
+不是 Praat shimmer；只改 alias 名字，数值尺度不变。
+
 ## 一张表看清
 
 | 指标 | 单位 | 能做什么 | **不能**做什么 |
@@ -12,9 +28,11 @@
 | `dbRange` | dB | 同一条音频内部，看整体起伏多大 | ❌ 跨录音比较（各自除以自己峰值） |
 | `dbInterSegStd`（旧名 `dbSwing`） | dB | 同一条音频内部，看慢变化起伏 | ❌ 跨录音比较；❌ 和 Praat 的 shimmer 对照 |
 | `dbIntraSegStd`（旧名 `dbJitter`） | dB | 同一条音频内部，看快变化抖动 | ❌ 跨录音比较；❌ 和 Praat 的 shimmer 对照 |
-| `pitchOscillation*` | 半音 | 看音高有没有周期性抖动（4-12 Hz） | ❌ 和 Praat / MDVP 的 **jitter 百分比**对照 |
+| `pitchOscillation*` | 半音（Rate 为 Hz） | 看音高有没有周期性振荡（3-12 Hz 带通；0.5 秒窗） | ❌ 和 Praat / MDVP 的 **jitter 百分比**对照 |
 | `ref_hz` | Hz | 知道半音是相对谁算的 | — |
 | `semitoneRange` | 半音 | 看音高跨度 | ❌ 和文献里的「音域」直接比（定义可能不同） |
+| `f0Median` / `trendSemitone` | Hz / 半音 | 相对本段说话人参考看基频和走向 | ❌ 不看 `ref_hz` 基准就直接跨录音比较 |
+| `spectral*` / `hnr*` | Hz / log10 / dB | 描述本条在本次采集条件下的音色、噪声性与谐噪比 | ❌ 换麦克风或降噪后直接横比；❌ 当嗓音医学诊断 |
 
 ## 三句话记住
 

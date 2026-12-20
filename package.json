@@ -10,7 +10,7 @@
     "audit": "node scripts/audit-config.mjs",
     "audit:market": "node scripts/audit-market.mjs",
     "regress": "python scripts/regression_content_class.py",
-    "test": "node scripts/smoke.mjs && node scripts/test-host.mjs && node scripts/audit-config.mjs",
+    "test": "node scripts/smoke.mjs && node scripts/test-host.mjs && node scripts/audit-config.mjs && node scripts/test_diar_contract.mjs && node scripts/test_metric_guidance.mjs",
     "clean:pycache": "node scripts/clean-pycache.mjs",
     "prepublishOnly": "node scripts/clean-pycache.mjs",
     "prepack": "node scripts/clean-pycache.mjs"

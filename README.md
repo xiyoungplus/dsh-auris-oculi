@@ -279,7 +279,7 @@ CUDA 不可用时自动走 CPU，只是慢。
   （前者是 3-12Hz 带通后的音高振荡，单位半音；后者是周期级时长差，单位百分比）。
   `dbRange` / `dbInterSegStd` / `dbIntraSegStd` 都是**相对本段峰值**的，
   只在同一条音频内部可比；**跨录音比音量请用 `lufsIntegrated` / `lufsRange`**（LUFS）。
-  详见 [指标使用指南](docs/metrics-guide.md)。
+  工具回执会把与本段字段相关的 `metricWarnings` 排在数字前；完整速查见 [指标使用指南](docs/metrics-guide.md)。
 - **跨设备未验证**：换麦克风、换嘈杂环境还没测。
 
 ---
