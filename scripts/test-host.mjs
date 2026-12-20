@@ -362,10 +362,11 @@ console.log('\n=== 验收修复：diarize caveats 进返回 + B 站下载不留�
   const di = src.indexOf('function diarizeToolResult(')
   check('找得到 diarizeToolResult', () => (di > 0 ? true : '没找到'))
   if (di > 0) {
-    const body = src.slice(di, di + 1500)
-    check('diarize 返回里接了 caveats（不查注释，查赋值）', () => (
-      /caveats:\s*payload\s*\?\s*\(payload\.caveats\s*\|\|\s*\[\]\)/.test(body)
-        ? true : '返回对象里没接 payload.caveats'))
+    const next = src.indexOf('\nconst speakerDiarizeTool =', di)
+    const body = src.slice(di, next > di ? next : di + 2500)
+    check('diarize 返回里接了 caveats 和状态说明（不查注释，查赋值）', () => (
+      /caveats:[^\n]*\bpayload\.caveats/.test(body) && /resultGuidance:\s*verdict/.test(body)
+        ? true : '返回对象里没接 payload.caveats 或状态说明'))
     check('schema 声明了 caveats 数组', () => (
       /caveats:\s*\{\s*type:\s*'array'\s*\}/.test(src.slice(src.indexOf('speakerDiarizeTool'), src.indexOf('speakerDiarizeTool') + 4000))
         ? true : '输出 schema 缺 caveats'))

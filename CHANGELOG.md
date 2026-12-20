@@ -5,6 +5,22 @@
 
 ---
 
+## 未发布
+
+### P1：实验性分人不再以「已验证发言人」回执暴露
+
+- 默认后端仍为 `resemblyzer`，仍保留 8 个独立工具。`speaker_diarize` 的描述、入口指引与
+  `docs/TOOLS.md` 明确优先 `speaker_compare` 比较两条指定音频；不依据 `speakerCount`
+  猜测人数或反复重跑。
+- 回执新增 `resultStatus/resultGuidance/alternativeTool`。默认未核实的分族标
+  `unverified`，不返回用于分配的 `segments/groups`，`speakerCount` 不清零而写 `null`。
+  pyannote 已知人数的受控实验才返回 `needs_review/raw_candidate`，仍是一件人工复核的候选；
+  前置判断跳过不再以整段 `segments` 冒充分组。`toolbox_job` 和直接结果接口遵循相同边界。
+- 旧诊断文件保留以核对；默认推理和分离算法未改动。后台推荐速度只做有对照的改动，
+  跨设备验证用真实麦克风样本补测并分别记录条件。
+
+---
+
 ## 0.31.0
 
 **默认转写可直接阅读：标点还原 + 繁简归一。** 这是同一条本地转写链路的后处理，

@@ -15,7 +15,8 @@
 | 从视频/音频截一段下来 | `media_clip` |
 | 一段音频的客观数字（音高、微颤、振幅、语速）+ 语言特征 + 转写 | `prosody_analyze` |
 | 两条音频像不像同一个人 | `speaker_compare` |
-| 一条录音里谁在第几秒说话 | `speaker_diarize` |
+| 比较两条明确音频是否同一个人 | `speaker_compare` |
+| 显式尝试实验性多人分组（需已知人数、pyannote） | `speaker_diarize` |
 | 查前面某个任务跑到哪了 | `toolbox_job` |
 | 清理中间产物腾空间 | `toolbox_cache_clean` |
 | 环境体检：依赖、可用性、磁盘占用 | `toolbox_doctor` |
@@ -35,7 +36,7 @@
 | `media_clip` | `source` `start` | 等结果 | 秒级 |
 | `prosody_analyze` | `source` | 等结果 | 秒到分钟 |
 | `speaker_compare` | `a` `b` | **同步返回** | 几秒 |
-| `speaker_diarize` | `source` | 等结果 | 分钟级 |
+| `speaker_diarize` | `source`（仅试验性工具；不是可靠分人的入口） | 尽量尝试候选 | 分钟级 |
 | `toolbox_job` | `id` | 立即返回 | 瞬时 |
 | `toolbox_cache_clean` | 无 | 立即返回 | 秒级 |
 | `toolbox_doctor` | 无 | 立即返回 | 秒级 |
@@ -254,15 +255,28 @@ resemblyzer 能到 0.5+。拿旧阈值看 CAM++ 会把同人判成不像。
 
 ---
 
-### speaker_diarize · 一段录音里谁在说
+### speaker_diarize · 实验性分组，不是可信的分人结果
+
+**常见场景别从这里开始。** 要让两个指定音频比较是否同一说话人用 `speaker_compare`；
+要读文字保留 `prosody_analyze` 的转写、分段和回原音频的锚点，说话人身份留给人核对。
+不要把 `speakerCount: 1` 直接解释成「只有一个说话人」，也不要把多簇或 pyannote
+标为 `trustworthy` 的结果当作已核对的发言人名单。
 
 ```ts
 speaker_diarize({ source: "meeting.mp4" })
 ```
 
-按 2 秒窗算嵌入、聚类、合并相邻同簇的窗成段。
+当前默认仍 `resemblyzer`（系统默认后端决策尚未改）。详细测量值在诊断记录里，
+不能用来确认真实人数。
 
-**⚠️ 这个结果不可靠，用前必须看 `caveats`。**
+**先看 `resultStatus`、`resultGuidance`。** 默认 `resemblyzer` 主要返回
+`ok: false / resultStatus: "unverified"`，`groups` 和 `segments` 为空、`speakerCount: null`，
+附带 `alternativeTool: "speaker_compare"`，不会把旧聚簇当成可用发言人名单。
+任务的启动、工具调用和 `toolbox_job` 仍注册；原生 `status` 不代表最终结果可信。
+若后端跳过或失败，不给整段冒充分组；pyannote 的已知人数尝试在成功才算
+`needs_review / raw_candidate`（实验性未确认候选），返回受人数约束的原始分组，
+`speakerCount`/`effectiveSpeakerCount` 仍不作为真实人数。候选仍需人工核对时间边界和归属。
+候选失败或过分割也不建议让用户猜人数反复试验。
 
 实测：真实 2 人对话被判成 1 人（整段并成一段），单人录音被判成 2 人。
 根因不是聚类算法，是 Resemblyzer 嵌入在这类音频上区分力不足——
@@ -277,7 +291,9 @@ speaker_diarize({ source: "meeting.mp4" })
 | `pairSpan` | 所有窗两两相似度的分布宽度（窄 = 分不开）|
 | `caveats` | 不可信时逐条说原因 |
 
-**`speakerCount: 1` 可能是「只有一个人」，也可能是「我分不出来」。** 看 `caveats`。
+**直接结果路由 `GET /xiyoungtools/diarize-result?id=…` 只供诊断**：不可信的会话输出不因
+换路由重新出现；诊断里的原始候选也标 `needs_review` 而不是已核实。`diarization.md`
+和旧产物是参考记录，不当最终结论。默认不变，旧结果在重新读取时同样受新规则约束。
 
 ---
 

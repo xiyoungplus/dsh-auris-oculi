@@ -92,8 +92,18 @@ def main():
             return "exit=%d %s" % (code, txt[-300:])
         if payload.get("backend") != "pyannote":
             return "backend field = %r" % payload.get("backend")
-        if not payload.get("segments"):
-            return "no segments (real speech should produce some)"
+        review = payload.get("resultStatus", {})
+        if review.get("status") in ("done", "usable") or review.get("genericUsable", False):
+            return "旧后端的实验输出被误当已确认分人：%r" % review
+        if review.get("status") == "needs_review":
+            if review.get("reason") != "raw_candidate" or payload.get("speakerCount") != 1:
+                return "固定人数试验的原始候选元数据不匹配"
+            if payload.get("speakerConstraint", {}).get("countSource") != "call":
+                return "没有记录人数来自调用参数"
+            if not payload.get("segments") or any(s.get("speaker") != 0 for s in payload["segments"]):
+                return "允许的原始试验候选里编号与输入约束不符"
+        elif payload.get("segments"):
+            return "未通过候选核对的输出不应返回归属分段"
         return True
 
     check("默认后端仍是 resemblyzer（老行为不变）", t_default_is_old)

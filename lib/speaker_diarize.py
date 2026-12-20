@@ -29,6 +29,31 @@ import sys
 
 import numpy as np
 
+VERIFICATION_PROTOCOL = "diarize-v1"
+
+
+def publishability(backend, status, *, trustworthy=False, constraint=None, segments=None, duration=None):
+    """原始候选可显示，但不代表经核实的发言人归属。未确认分组不伪装成最终答案。"""
+    ok = (status in ("ok", "needs_review") and backend == "pyannote" and trustworthy is True
+          and constraint and constraint.get("backend") == "pyannote" and constraint.get("kind") == "exact"
+          and constraint.get("countSource") == "call"
+          and isinstance(constraint.get("value"), int) and not isinstance(constraint.get("value"), bool)
+          and 1 <= constraint["value"] <= 20 and isinstance(segments, list) and len(segments) > 0
+          and isinstance(duration, (int, float)) and 0 < duration < float("inf")
+          and all(isinstance(s.get("speaker"), int) and not isinstance(s.get("speaker"), bool)
+                  and 0 <= s["speaker"] < constraint["value"]
+                  and isinstance(s.get("start"), (int, float)) and isinstance(s.get("end"), (int, float))
+                  and 0 <= s["start"] <= s["end"] <= duration for s in segments))
+    return {
+        "version": VERIFICATION_PROTOCOL,
+        "status": "needs_review" if ok else "unverified",
+        "reason": "raw_candidate" if ok else "diarization_unverified",
+        "trustworthy": ok, "genericUsable": False, "nativeStatus": status,
+        "text": "实验性候选分组，不是经核实的发言人名单或逐段归属。要核对两个指定的声音，请用 speaker_compare。",
+        "caution": ["候选不等于确定性归属；不能以指标或分组数确认真实说话人数。"],
+        "entryAction": "compare_audio",
+    }
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)  # lib/ 的上一级 = 插件根目录
 sys.path.insert(0, ROOT)
@@ -422,14 +447,18 @@ def run_pyannote_backend(args):
                 if pre["decision"] == "skip":
                     payload = {
                         "source": args.source,
+                        "backend": "pyannote",
+                        "nativeStatus": "precheck_skipped",
+                        "speakerConstraint": {"backend": "pyannote", "kind": "none", "value": None},
+                        "resultStatus": publishability("pyannote", "precheck_skipped", constraint=None, segments=None),
                         "duration": round(dur, 2),
                         "window": None,
                         "backend": "pyannote",
                         "skippedByPrecheck": True,
                         "precheck": pre,
-                        "speakerCount": 1,
-                        "trustworthy": True,
-                        "effectiveSpeakerCount": 1,
+                        "speakerCount": None,
+                        "trustworthy": False,
+                        "effectiveSpeakerCount": None,
                         "overSplit": False,
                         "minCohesion": None,
                         "contrast": None,
@@ -440,24 +469,25 @@ def run_pyannote_backend(args):
                             "前置判断认为这段不值得分离：%s" % pre["basis"],
                             "如果明确知道这段有多人，传 speakers: N 强制重跑。",
                         ],
-                        "groups": [{"speaker": 0, "windows": 1,
-                                    "cohesion": None, "seconds": round(dur, 2)}],
-                        "segments": [{"speaker": 0, "start": 0.0,
-                                      "end": round(dur, 2)}],
+                        "groups": [],
+                        "segments": [],
                         "windows": [],
                     }
                     jp = os.path.join(args.outdir, "diarization.json")
-                    json.dump(payload, open(jp, "w", encoding="utf-8"),
-                              ensure_ascii=False, indent=1)
+                    if os.environ.get("XIYOUNG_RESULT_VERIFICATION") != "diarize-v1":
+                        payload["resultStatus"] = dict(payload["resultStatus"], status="unverified", reason="unsupported")
+                    with open(jp, "w", encoding="utf-8") as f:
+                        json.dump(payload, f, ensure_ascii=False, indent=1)
                     print("[diar] 已写 %s（前置判断跳过分离）" % jp, flush=True)
                     L = ["# 说话人分离（前置判断：跳过）", "",
                          "来源：`%s`" % args.source,
                          "时长：%.1f 秒" % dur, "",
-                         "> ⚠ 前置判断认为这段**不值得**跑分离：", "",
+                         "> ⚠ 前置判断跳过分离：没有运行分人，这不是「只有一个人」的证据。", "",
                          "> " + pre["basis"], "",
                          "> 如果明确知道这段有多人，传 `speakers: N` 强制重跑。", ""]
                     mp = os.path.join(args.outdir, "diarization.md")
-                    open(mp, "w", encoding="utf-8").write("\n".join(L))
+                    with open(mp, "w", encoding="utf-8") as f:
+                        f.write("\n".join(L))
                     print("[diar] 已写 %s" % mp, flush=True)
                     print("[diar] done (skipped)", flush=True)
                     return
@@ -511,6 +541,8 @@ def run_pyannote_backend(args):
         })
 
     caveats = []
+    if os.environ.get("XIYOUNG_RESULT_VERIFICATION") == "diarize-v1":
+        caveats.append("分组数与候选归属未经人工核验，不能当作真实人数或发言人名单；判断两个指定声音请用 speaker_compare。")
     if (min_spk or max_spk) and num_spk is None:
         caveats.append(
             "按范围约束（%s）跑：sherpa 只支持固定簇数，所以是按上限切分后"
@@ -552,15 +584,20 @@ def run_pyannote_backend(args):
             % (len(small), ", ".join("S%d" % (sp + 1) for sp in small))
         )
 
+    exact_source = ("call" if getattr(args, "speakers", None) == num_spk else
+                    "config" if num_spk and os.environ.get("XIYOUNG_RESULT_VERIFICATION") == "diarize-v1" else "unverified")
+    count_constraint = {"backend": "pyannote", "kind": "exact" if num_spk else ("max" if max_spk else "auto"),
+                        "value": num_spk, "min": min_spk, "max": max_spk, "countSource": exact_source}
+    review = publishability("pyannote", "ok" if trustworthy else "over_split", trustworthy=trustworthy, segments=segments,
+                            constraint=count_constraint, duration=dur)
     payload = {
         "source": args.source,
+        "nativeStatus": "ok" if trustworthy else "over_split", "speakerConstraint": count_constraint,
         "duration": round(dur, 2),
         "window": None,
         "backend": "pyannote",
         "backendNote": note,
         "speakerCount": len(speakers),
-        # 过分割时 speakerCount 不可信（2026-12-02）：
-        # effectiveSpeakerCount 只数占比 >=3% 的，供快速判断真实人数。
         "trustworthy": trustworthy,
         "effectiveSpeakerCount": len(major),
         "overSplit": over_split,
@@ -575,10 +612,23 @@ def run_pyannote_backend(args):
         "windows": [],
     }
     jp = os.path.join(args.outdir, "diarization.json")
-    json.dump(payload, open(jp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    payload["resultStatus"] = review
+    if os.environ.get("XIYOUNG_RESULT_VERIFICATION") != "diarize-v1":
+        payload["resultStatus"] = dict(review, status="unverified", reason="unsupported", trustworthy=False)
+    if review["reason"] != "raw_candidate":
+        for field in ("speakerCount", "effectiveSpeakerCount", "groups", "segments", "windows"):
+            payload.pop(field, None)
+        payload.update(trustworthy=False, overSplit=False, caveats=list(dict.fromkeys(review["caution"] + caveats)))
+    with open(jp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=1)
+    if review["reason"] == "raw_candidate":
+        raw_dir = os.path.join(args.outdir, "_candidate")
+        os.makedirs(raw_dir, exist_ok=True)
+        with open(os.path.join(raw_dir, "diarization.json"), "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=1)
     print("[diar] 已写 %s" % jp, flush=True)
 
-    L = ["# 说话人分离（pyannote）", "",
+    L = ["# 说话人分离（实验性候选，不是核实的最终归属；pyannote）", "",
          "来源：`%s`" % args.source,
          "时长：%.1f 秒" % dur,
          "后端：%s" % note, ""]
@@ -893,6 +943,9 @@ def main():
 
     payload = {
         "source": args.source,
+        "backend": "resemblyzer",
+        "speakerConstraint": {"backend": "resemblyzer", "kind": "auto", "value": None},
+        "nativeStatus": "ok",
         "duration": round(len(y) / sr, 2),
         "window": args.window,
         "speakerCount": len(groups),
@@ -918,14 +971,19 @@ def main():
         ],
     }
     jp = os.path.join(args.outdir, "diarization.json")
-    json.dump(payload, open(jp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    review = publishability("resemblyzer", "ok")
+    payload["resultStatus"] = review
+    # The primary file is the diagnostic archive, not a usable speaker roster.
+    with open(jp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=1)
     print("[diar] 已写 %s" % jp, flush=True)
 
     # markdown
-    L = ["# 说话人分离", "",
+    L = ["# 说话人分离（未核实；不是发言人名单）", "",
+         "本次未得到可作最终归属的分组；以下文件是诊断记录。核对两条明确音频请用 `speaker_compare`。", "",
          "来源：`%s`" % args.source,
          "时长：%.1f 秒，窗长 %.1f 秒（非重叠）" % (payload["duration"], args.window),
-         "", "共分出 **%d** 个声音。" % len(groups), "",
+         "", "实验分簇记录 **%d** 组（不是核实人数）；说话人标签仅供人工核对。" % len(groups), "",
          "> 这不是「这是谁」——没有身份库，只是按声音相似度分组。",
          "> 声音相近的人可能被并成一个；说话人切换点附近会有误差（窗长 %.1f 秒）。" % args.window,
          "", "## 时间轴", ""]
@@ -942,9 +1000,10 @@ def main():
             g["speaker"] + 1, g["windows"], g["seconds"], coh))
     L.append("")
     mp = os.path.join(args.outdir, "diarization.md")
-    open(mp, "w", encoding="utf-8").write("\n".join(L))
+    with open(mp, "w", encoding="utf-8") as f:
+        f.write("\n".join(L))
     print("[diar] 已写 %s" % mp, flush=True)
-    print("[diar] done", flush=True)
+    print("[diar] 诊断记录已写入；不是可核实的发言人归属。", flush=True)
 
 
 if __name__ == "__main__":

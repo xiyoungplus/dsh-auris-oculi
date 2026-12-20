@@ -6352,29 +6352,33 @@ function startDiarize(source, options = {}) {
   pruneMap(diarizeJobs)
   writeDiarizeMeta(job)
 
+  const resolvedBackend = String(options.backend || cfg('speaker', 'diarizeBackend', '') || 'resemblyzer').trim().toLowerCase()
   const args = [DIARIZE_SCRIPT, source, '--outdir', outDir]
   const window = Number(options.window)
   if (Number.isFinite(window) && window > 0) args.push('--window', String(window))
   // 2026-12-01：后端可选。不传就用环境变量里的 speaker.diarizeBackend，
   // 默认 resemblyzer——老行为完全不变。
-  const backend = String(options.backend || cfg('speaker', 'diarizeBackend', '') || '').trim()
-  if (backend) args.push('--backend', backend)
+  if (resolvedBackend) args.push('--backend', resolvedBackend)
   // 已知说话人数：调用参数优先，其次读配置，0/不填 = 自动估计。
   // pyannote 后端对人数提示很敏感：自动估计会严重过分割。
   const nspk = Number(options.speakers) || Number(cfg('speaker', 'diarizeSpeakers', 0) || 0)
   if (Number.isFinite(nspk) && nspk > 0) {
     args.push('--speakers', String(nspk))
+    job.speakerConstraint = { backend: resolvedBackend, kind: 'exact', value: nspk,
+      countSource: options.speakers != null ? 'call' : 'config' }
   } else {
     // 没有确切人数时看范围（pyannote 官方推荐的第二种约束方式）。
     const minSpk = Number(options.minSpeakers) || Number(cfg('speaker', 'diarizeMinSpeakers', 0) || 0)
     const maxSpk = Number(options.maxSpeakers) || Number(cfg('speaker', 'diarizeMaxSpeakers', 0) || 0)
     if (Number.isFinite(minSpk) && minSpk > 0) args.push('--min-speakers', String(minSpk))
     if (Number.isFinite(maxSpk) && maxSpk > 0) args.push('--max-speakers', String(maxSpk))
+    job.speakerConstraint = { backend: resolvedBackend, kind: 'config_hint', value: null,
+      min: minSpk || null, max: maxSpk || null, countSource: 'unverified_config_or_auto' }
   }
 
   const child = spawn(PYTHON, args, {
     cwd: DIARIZE_ROOT,
-    env: pythonEnv(),
+    env: pythonEnv({ XIYOUNG_SPEAKER_DIARIZE_BACKEND: resolvedBackend, XIYOUNG_RESULT_VERIFICATION: 'diarize-v1' }),
     windowsHide: true
   })
   job.child = child
@@ -6402,7 +6406,8 @@ function finishDiarize(job, code) {
     payload = null
   }
   if (payload) {
-    job.status = 'done'
+    const precision = payload.resultStatus?.version === 'diarize-v1' && payload.resultStatus?.reason === 'raw_candidate'
+    job.status = precision ? 'done' : 'unverified'
     job.stage = '已完成'
     job.speakerCount = payload.speakerCount || 0
   } else {
@@ -6442,35 +6447,94 @@ async function waitForDiarize(job, timeoutMs) {
   return job
 }
 
+function diarizeReview(payload, nativeStatus) {
+  const constraint = payload?.speakerConstraint
+  const raw = payload?.segments
+  const limit = constraint?.value
+  const status = payload?.resultStatus
+  const durationOK = Number.isFinite(payload?.duration) && payload.duration > 0
+    && Array.isArray(raw) && raw.every(s => Number.isFinite(s?.start) && Number.isFinite(s?.end)
+      && s.start >= 0 && s.end >= s.start && s.end <= payload.duration)
+  const verified = durationOK && payload?.backend === 'pyannote' && status?.version === 'diarize-v1'
+    && status?.reason === 'raw_candidate' && status?.trustworthy === true
+    && constraint?.backend === 'pyannote' && constraint?.kind === 'exact' && constraint?.countSource === 'call'
+    && Number.isInteger(limit) && limit > 0 && limit <= 20 && !payload.skippedByPrecheck
+    && Array.isArray(payload.groups) && raw.length > 0
+    && raw.every(s => Number.isInteger(s.speaker) && s.speaker >= 0 && s.speaker < limit)
+  const common = { version: 'diarize-v1', genericUsable: false, nativeStatus, nativeBackend: payload?.backend || null,
+    autoCountUnreliable: true, entryAction: 'compare_audio' }
+  if (verified) {
+    return { ...common, status: 'needs_review', reason: 'raw_candidate', trustworthy: true, enteredWithExactConstraint: true,
+      caution: ['实验性候选分组；不是已核对的发言人名单。要比较两个指定的声音，用 speaker_compare。'],
+      text: '已返回实验性分组候选，不能当作最终归属或人数结论；请人工核对。' }
+  }
+  const priorRefusal = payload?.nativeStatus === 'precheck_skipped'
+  return { ...common, status: 'unverified', reason: priorRefusal ? 'precheck_skipped' : 'raw_not_verified', trustworthy: false,
+    caution: ['⚠ 原始文件未通过核对；不公开或确认分人标签。比较两条明确的音频请用 speaker_compare。'],
+    text: priorRefusal
+      ? '⚠ 前置判断跳过了分组，没有做真正的分人；相关原始文件标为诊断。已知人数且想尝试，重新调用 speakers:N。'
+      : '⚠ 没有得到用于实际分人的候选数据。保留原文和音频，人工复核；要判断两条明确音频是否同一人，请用 speaker_compare。' }
+}
+
+function publicDiarizeResult(payload) {
+  if (!payload || typeof payload !== 'object') return payload
+  const verdict = diarizeReview(payload, payload.nativeStatus || 'ok')
+  const candidateMode = verdict.reason === 'raw_candidate'
+  const view = { ...payload, resultStatus: verdict.status, resultGuidance: verdict, alternativeTool: 'speaker_compare' }
+  view.groups = candidateMode && Array.isArray(payload.groups) ? payload.groups : []
+  view.segments = candidateMode && Array.isArray(payload.segments) ? payload.segments : []
+  view.speakerCount = null
+  view.effectiveSpeakerCount = null
+  view.trustworthy = candidateMode
+  view.overSplit = false
+  view.note = verdict.text
+  view.windows = candidateMode && Array.isArray(payload.windows) ? payload.windows : []
+  // 诊断接口也需要保留原始状态，但此处即使不给分段，也绝不给身份确认。
+  return view
+}
+
 function diarizeToolResult(job) {
   const payload = readDiarizePayload(job)
+  const verdict = job.status === 'error' && !payload
+    ? { status: 'error', nativeStatus: 'error', text: '分离失败，没有可用分人结果：' + String(job.error || '') }
+    : job.status === 'error' && !payload?.resultStatus?.reason
+      ? { status: 'error', nativeStatus: 'error', text: '分离失败，没有可用分人结果：' + String(job.error || payload?.error || '没有生成分离结果') }
+      : diarizeReview(payload, job.status)
+  const diagnostic = verdict.reason === 'raw_candidate'
+  const failed = verdict.status === 'error'
+  const waiting = job.status === 'running' || job.status === 'queued'
+  const resultStatus = waiting ? 'running' : verdict.status
   return {
-    ok: job.status === 'done',
+    ok: job.status === 'done' && existsSync(path.join(job.outDir, 'diarization.json')) && verdict.status === 'needs_review' && verdict.reason === 'raw_candidate',
     diarizeId: job.id,
     status: job.status,
     stage: job.stage || null,
     source: job.source,
     duration: payload ? payload.duration : null,
-    speakerCount: payload ? payload.speakerCount : job.speakerCount,
-    groups: payload ? payload.groups : [],
-    segments: payload ? payload.segments : [],
+    speakerCount: null, // 不把原始分组数当成核实人数。
+    groups: diagnostic && payload ? payload.groups : [],
+    segments: diagnostic && payload ? payload.segments : [],
     // 可信度信号（2026-12-01 补）：python 侧算了 caveats / contrast / pairSpan，
     // 这里之前没捞出来，于是 speakerCount: 1 看起来像「真的只有一个人」。
-    caveats: payload ? (payload.caveats || []) : [],
+    caveats: payload ? [...new Set([...(verdict.caution || []), ...(payload.caveats || [])])] : verdict.caution || [],
     // pyannote 后端的过分割信号（2026-12-02）：
     // 自动估计分出 87 个说话人时，speakerCount 不可信，
     // effectiveSpeakerCount（占比 >=3% 的）才是可用的参考。
-    trustworthy: payload ? (payload.trustworthy !== undefined ? payload.trustworthy : true) : null,
-    effectiveSpeakerCount: payload ? (payload.effectiveSpeakerCount || null) : null,
-    overSplit: payload ? Boolean(payload.overSplit) : false,
+    trustworthy: diagnostic ? true : null,
+    effectiveSpeakerCount: null,
+    overSplit: false,
     diarizeBackend: payload ? (payload.backend || null) : null,
     minCohesion: payload ? payload.minCohesion : null,
     contrast: payload ? payload.contrast : null,
     pairSpan: payload ? payload.pairSpan : null,
     outDir: job.outDir,
     reportPath: path.join(job.outDir, 'diarization.md'),
-    error: job.error || null,
-    note: job.status === 'done' ? null : '分离仍在运行；用 toolbox_job({ id }) 查询。',
+    error: job.error || failed ? (job.error || verdict.text) : null,
+    resultStatus,
+    resultGuidance: verdict,
+    nativeStatus: job.status,
+    alternativeTool: waiting ? null : 'speaker_compare',
+    note: waiting ? '分离仍在运行；用 toolbox_job({ id }) 查询。' : verdict.text || verdict.note || job.error || null,
     log: job.log.slice(-15)
   }
 }
@@ -6478,20 +6542,12 @@ function diarizeToolResult(job) {
 const speakerDiarizeTool = {
   name: 'speaker_diarize',
   description:
-    '要回答「这段录音里有几个人、各说了哪段」时用，但**真实多人录音上分不开人，主要用途是证明做不到**；要判断两段是不是同一个人，用 speaker_compare（那个可靠）。把一条音频里的说话人分开。'
-    + '⛔ 主要用途是「证明做不到」，不是「回答问题」——请先读这段再决定要不要调用：'
-    + '真实多人录音（播客/会议）上这个工具分不开人。'
-    + '2026-12-01 用 10 分钟多人讨论实测：552 句里 502 句被并成同一个人，'
-    + '换成更准的 CAM++ 后同样失败（句子两两相似度中位数 0.266，正好是「不同人」的基准），'
-    + '四组聚类阈值全部落在「90%+ 句子一簇」。'
-    + '根因不是参数：两个嵌入模型都是在干净单人短句上训练的，'
-    + '真实录音的背景声、麦克风差异、语速变化把同一个人的向量打散了。'
-    + '⚠️ 因此 speakerCount 几乎不能当作「有几个人」的答案，必看 caveats/contrast/pairSpan。'
-    + '用 Resemblyzer 按 2 秒非重叠窗算嵌入，再聚类，最后合并相邻同簇的窗成段。'
-    + '局限：窗长 2 秒，说话人切换点有 ±1 秒误差；'
-    + '音频短于 10 秒时窗太少，可能把相邻两段合并或把一段拆开；'
-    + '这不做身份识别，只说「有几个人、哪几段」，不说「这是谁」。'
-    + '需要可靠地区分说话人时，用 speaker_compare 分别比对两条指定音频。',
+    '⛔ 默认不要调用它来回答「这段真实会议/播客有几个人、这句是谁」。它不是可核对的发言人名单。'
+    + '真实多人录音上默认 Resemblyzer 常合并或误分；返回无分组的信息不能证明只有一个说话人。'
+    + '**要判断两条明确音频是不是同一个人，用 speaker_compare。** '
+    + '只有用户明确要求尝试试验性分组且已知人数时，才可尝试 pyannote。'
+    + '失败后不要反复猜人数重试，不把磁盘报告当成核验结论。'
+    + 'resultStatus / resultGuidance 说明结果是否可以作为需复核的实验性候选；toolbox_job 使用相同状态。',
   parameters: {
     type: 'object',
     properties: {
@@ -6500,32 +6556,26 @@ const speakerDiarizeTool = {
       backend: {
         type: 'string',
         enum: ['resemblyzer', 'pyannote'],
-        description: '分离后端。resemblyzer（默认）在真实多人录音上分不开人，'
-          + '只能证明「做不到」；pyannote 是业界验证配方（pyannote 分段 + ERes2Net 声纹），'
-          + '同一段 10 分钟播客能分出 140 段 / 2 个说话人。需要两个 ONNX 模型，CPU 约 3 倍实时。'
+        description: '试验性分组后端。默认 resemblyzer 在真实多人录音上分不开人；'
+          + 'pyannote 需要两个 ONNX 模型，固定人数仅约束候选，不能保证正确。'
       },
       speakers: {
         type: 'integer',
         minimum: 1,
         maximum: 20,
-        description: '已知说话人数（pyannote 后端用）。业界实测固定人数明显比自动估计准——'
-          + 'pyannote 官方原话："the count is only estimated when you don’t provide it"，'
-          + '这是流程里最便宜的精度提升。'
+        description: '仅供 pyannote 试验的已知说话人数假设；不能把猜测当成核实，也不保证分组正确。'
       },
       minSpeakers: {
         type: 'integer',
         minimum: 1,
         maximum: 20,
-        description: '说话人数下限。不知道确切人数、但知道"至少几个人"时用（和 maxSpeakers 配合）。'
-          + '给了 speakers 时本项忽略。'
+        description: '试验的已知说话人数下界，不是真实范围约束；给了 speakers 时忽略。'
       },
       maxSpeakers: {
         type: 'integer',
         minimum: 1,
         maximum: 20,
-        description: '说话人数上限。不知道确切人数、但知道"最多几个人"时用。'
-          + '注意：底层只支持固定簇数，所以是"按上限切分后按占比判断主要说话人"，'
-          + '不是真正的范围约束。'
+        description: '试验的说话人数上限假设；pyannote 按上限切分、占比筛选，不保证结果在该范围内。'
       },
       waitSeconds: { type: 'integer', minimum: 10, maximum: 1800, description: '最多等多少秒，默认 300。' }
     },
@@ -6542,13 +6592,17 @@ const speakerDiarizeTool = {
         stage: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         source: { type: 'string' },
         duration: { oneOf: [{ type: 'number' }, { type: 'null' }] },
-        speakerCount: { type: 'number' },
+        speakerCount: { oneOf: [{ type: 'number' }, { type: 'null' }] },
         groups: { type: 'array' },
         segments: { type: 'array' },
         // 2026-12-01 补：之前 schema 没写这些字段，宿主校验会剥掉它们
         caveats: { type: 'array' },
+        resultStatus: { type: 'string' },
+        resultGuidance: { oneOf: [{ type: 'object' }, { type: 'null' }] },
+        nativeStatus: { type: 'string' },
+        alternativeTool: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         trustworthy: { oneOf: [{ type: 'boolean' }, { type: 'null' }] },
-        effectiveSpeakerCount: { oneOf: [{ type: 'integer' }, { type: 'null' }] },
+        effectiveSpeakerCount: { oneOf: [{ type: 'number' }, { type: 'null' }] },
         overSplit: { type: 'boolean' },
         diarizeBackend: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         minCohesion: { oneOf: [{ type: 'number' }, { type: 'null' }] },
@@ -6563,36 +6617,25 @@ const speakerDiarizeTool = {
     },
     render: (_args, value) => {
       if (!value || !value.ok) {
-        return [{ type: 'text', text: '说话人分离未完成（' + String((value && value.status) || '') + '）：' + String((value && (value.error || value.note)) || '') }]
+        const hint = value && value.resultGuidance
+        const why = String((value && (value.error || value.note)) || '')
+        return [{ type: 'text', text: '说话人分离无可用最终结果：' + why + (hint?.entryAction === 'compare_audio' ? '\n替代工具：speaker_compare（比较两条明确音频是否同一人）。' : '') }]
       }
-      // 过分割时不能只印 speakerCount（2026-12-02）：
-      // 自动估计可能分出 87 个，直接印出来会被当成「真的有 87 个人」。
-      const lines = []
-      if (value.overSplit) {
-        lines.push('说话人分离完成，但**人数不可信**：时长 ' + (value.duration || 0).toFixed(1)
-          + ' 秒，自动估计分出 ' + value.speakerCount + ' 个说话人（过分割）。')
-        if (value.effectiveSpeakerCount) {
-          lines.push('按占比 >=3% 算，真正主要的只有 ' + value.effectiveSpeakerCount + ' 个。')
-        }
-        lines.push('请指定人数（speakers=N）重跑，结果会干净得多。')
-      } else {
-        lines.push('说话人分离完成：' + (value.duration || 0).toFixed(1) + ' 秒，分出 '
-          + value.speakerCount + ' 个声音')
-      }
+      const lines = ['实验性候选分组（非最终归属，非核实人数）', value.resultGuidance?.text || '']
       lines.push('')
       // 2026-12-01：caveats 必须进渲染正文。之前它们只在 description 里，
       // 结果出来之后读的人只看得到 speakerCount，看不到「可能分不出来」。
       if (value.caveats && value.caveats.length) {
-        lines.push('⚠ 这些信号说明上面的数字可能不可靠：')
+        lines.push('⚠ 解释与限制（不要据此确认真实人数）：')
         for (const c of value.caveats) lines.push('  · ' + c)
         lines.push('')
       }
       for (const seg of value.segments || []) {
-        lines.push('  ' + seg.start.toFixed(2) + 's – ' + seg.end.toFixed(2) + 's  说话人 ' + (seg.speaker + 1))
+        lines.push('  ' + seg.start.toFixed(2) + 's – ' + seg.end.toFixed(2) + 's  候选组 ' + (seg.speaker + 1))
       }
       lines.push('')
-      lines.push('注意：窗长 2 秒，切换点有 ±1 秒误差；短音频可能合并或拆开。')
-      lines.push('报告：' + value.reportPath)
+      lines.push('候选时间边界和人数须人工核对，不是确定的说话人名单；要比较两条明确音频，用 speaker_compare。')
+      lines.push('原始诊断文件：' + value.reportPath + '（不构成核验结论）')
       return [{ type: 'text', text: lines.join('\n') }]
     }
   },
@@ -6611,6 +6654,8 @@ const speakerDiarizeTool = {
       window: args && args.window,
       backend: args && args.backend,
       speakers: args && args.speakers,
+      minSpeakers: args && args.minSpeakers,
+      maxSpeakers: args && args.maxSpeakers,
     })
     const finished = await waitForDiarize(job, waitSeconds * 1000)
     return diarizeToolResult(finished)
@@ -8249,6 +8294,8 @@ const DOWNLOADABLE_MODELS = {
           window: body.window,
           backend: body.backend,
           speakers: body.speakers,
+          minSpeakers: body.minSpeakers,
+          maxSpeakers: body.maxSpeakers,
         })
         return sendJson(res, 200, { diarizeId: job.id })
       } catch (error) {
@@ -8265,7 +8312,7 @@ const DOWNLOADABLE_MODELS = {
 
   register('/xiyoungtools/diarizes', async (req, res) => {
     if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' })
-    const list = [...diarizeJobs.values()].map(publicDiarize).sort((a, b) => b.createdAt - a.createdAt)
+  const list = [...diarizeJobs.values()].map(publicDiarize).sort((a, b) => b.createdAt - a.createdAt)
     sendJson(res, 200, { diarizes: list })
   })
 
@@ -8276,7 +8323,7 @@ const DOWNLOADABLE_MODELS = {
     if (!job) return sendJson(res, 404, { error: 'diarize not found' })
     const payload = readDiarizePayload(job)
     if (!payload) return sendJson(res, 404, { error: '还没有结果' })
-    sendJson(res, 200, payload)
+    sendJson(res, 200, publicDiarizeResult(payload))
   })
 
 

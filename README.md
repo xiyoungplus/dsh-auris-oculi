@@ -179,7 +179,7 @@ CUDA 不可用时自动走 CPU，只是慢。
 | `media_clip` | 从视频/音频截一段 | 好 |
 | `prosody_analyze` | 客观数字 + 转写 + 锚点 + 变化点（+ 可选：语言特征、说话人） | 好（数字本身） |
 | `speaker_compare` | 两条音频像不像同一个人 | **好**（4 秒以上） |
-| `speaker_diarize` | 一段录音谁在第几秒说 | ⛔ **真实录音上分不开人**，见下 |
+| `speaker_diarize` | 显式尝试实验性分组（已知人数、pyannote） | ⛔ **不是可信发言人名单**：默认后端未核实的结果不返回 `segments`，要比较指定音频用 `speaker_compare` |
 | `toolbox_job` | 查任务进度（一个入口查所有任务） | 好 |
 | `toolbox_cache_clean` | 清理中间产物（含下载缓存） | 好 |
 | `toolbox_doctor` | 环境体检：依赖、可用性、磁盘占用 | 好 |
@@ -240,7 +240,7 @@ CUDA 不可用时自动走 CPU，只是慢。
 | [安装指南](docs/INSTALL.md) | 依赖清单、每个坑的解法、换机器 |
 | [工具手册](docs/TOOLS.md) | 8 个工具的参数和限制 |
 | [界面说明](docs/UI.md) | 四个标签页怎么用 |
-| [配置参考](docs/CONFIG.md) | 52 个配置项 |
+| [配置参考](docs/CONFIG.md) | 53 个配置项 |
 | [实现细节](docs/DETAIL.md) | 算法怎么做的、阈值怎么定的 |
 | [声纹可靠性实测](docs/speaker-reliability.md) | 24 说话人的完整数据 |
 | [情绪可行性实测](docs/emotion-findings.md) | 六套语料的测试结论 |
@@ -263,6 +263,8 @@ CUDA 不可用时自动走 CPU，只是慢。
   麦克风差异、语速变化会把同一个人的向量打散。工具会返回 `caveats` / `contrast` / `pairSpan`
   等信号，但 `speakerCount` 基本不能当作「有几个人」的答案。
   **需要分辨说话人时请用 `speaker_compare`**（两条指定音频，4 秒以上）。
+  工具显示的是 `needs_review` 候选或 `unverified` 无结果；`speakerCount: null` 是不结论，
+  不是「零人」。不要用原报告文件绕过此状态，也不要根据模型聚簇猜人数不断重跑。
   完整实验数据见 [声音研究第二阶段探针](docs/sound-phase2-probes.md)。
 - **OCR 可能读错字**：4B 视觉模型对中文画面不完美，小字正确率约 37%（同一水印 60 张读出 14 种）。
   大字字幕几乎全对。关键帧建议人工核对。

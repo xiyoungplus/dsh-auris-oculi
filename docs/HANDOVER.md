@@ -330,7 +330,9 @@ DSH 模型分角色：`dshTextModel`（语义）/ `dshVisionModel`（画面）�
 根因不是聚类算法，是 Resemblyzer 嵌入区分力不足：
 同人内部 0.79 / 不同人之间 0.75，只差 0.04。
 
-现在返回 `minCohesion` / `contrast` / `pairSpan` / `caveats`，
+回执用 `resultStatus` / `resultGuidance` 区分需复核的受控 pyannote 实验候选和
+没有可用归属结果的 `unverified`；未确认结果无 `segments`，`speakerCount: null`，引向
+`speaker_compare`。原始诊断文件仍有 `minCohesion` / `contrast` / `pairSpan` / `caveats`，
 不可信时明确说「这可能是分不出来，而不是真的只有一个人」。
 
 ### ⚠️ 音频长度对说话人嵌入是决定性的

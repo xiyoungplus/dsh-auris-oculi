@@ -198,10 +198,13 @@ pip install resemblyzer webrtcvad-wheels
 
 **说话人分离**（`speaker_diarize`）用同样的嵌入做聚类，但**结果不可靠**：
 实测同人内部 0.79、异人之间 0.75，只差 0.04，区分力不足。
+**这不是可核对的「谁在说话」入口**；要核对两条明确的音频，用 `speaker_compare`。
 
 真实场景里：真实 2 人对话可能被判成 1 人，单人录音可能被判成 2 人。
-所以结果会带 `minCohesion` / `contrast` / `pairSpan` 等可信度信号，
-不可信时 `caveats` 会逐条说原因。**`speakerCount: 1` 可能是「只有一个人」，也可能是「分不出来」。**
+原始诊断记录里还保留 `minCohesion` / `contrast` / `pairSpan` 等信号。
+工具回执以 `resultStatus` / `resultGuidance` 标明 `needs_review` 候选或 `unverified`；
+默认 Resemblyzer 的未确认分簇不返回 `segments`/`groups`，`speakerCount: null`，引向 `speaker_compare`。
+**一个簇不证明「只有一个人」；也不建议靠猜人数反复重跑来换取可信结论。**
 
 **它不能做什么**：不说「这是谁」（没有身份库），声音相近的人会被并到一起。
 CASIA 实测里 `liuchanhg` 与 `zhaoquanyin` 之间就有 0.717，比前者自己的内部下限 0.720 只低 0.003——这是模型上限，不是 bug。
