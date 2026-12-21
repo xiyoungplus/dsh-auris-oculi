@@ -12,6 +12,7 @@
 - `prosody_analyze` 默认复用同一条本地文件（内容未变）、同有效参数、同 `prosody.py` 脚本、同 Python/依赖版本与模型文件状态的已分析结果，不重跑 Python。键包含源文件/compare/baseline 的实际内容哈希、影响结果的参数与运行时指纹；换内容、参数、脚本或模型条件自动不命中。
 - 回执新增 `reused`/`reuseKey`/`reuseFromJob`（复用仍创建独立 `prosodyId` 目录），`reuse:false` 强制重算。索引位于 `$DSH_HOME/xiyoungtools/cache/prosody/reuse-index.json`，缓存清理会修剪已删任务的索引。
 - `toolbox_analyze` 声音侧也按相同键复用（本地源或下载后的实际文件），回执 `audioReused`/`audio.reused` 标出来源；不改测量算法、转写默认后端、配置项或 8 个工具。URL 文本不作为复用键。
+- 修复 P2 参数规范化的回归：未传的 `changes.*` 阈值被变成 `null` 后，`changesEnvOverrides` 把 `Number(null)=0` 当成显式阈值，导致默认路径把每一帧微小抖动报成“音高突变”。现在忽略 null/空值，保留配置默认；补回归测试（显式 0 仍生效）。
 
 ### P1：实验性分人不再以「已验证发言人」回执暴露
 

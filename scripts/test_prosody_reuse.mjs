@@ -1,8 +1,9 @@
 // 2026-12-20 · P2：内容级复用键的纯函数回归（不启动模型）。
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, rmSync, utimesSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, rmSync, utimesSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import vm from 'node:vm'
 import {
   buildProsodyReuseKey, clearFileFingerprintCache, fileFingerprint, stableJsonStringify,
 } from '../lib/prosody-reuse.mjs'
@@ -59,4 +60,17 @@ assert.equal((await fileFingerprint(a)).hash, after.hash)
 assert.equal(stableJsonStringify({ b: 1, a: 2 }), stableJsonStringify({ a: 2, b: 1 }))
 assert.equal(stableJsonStringify({ a: 2, b: undefined }), '{"a":2}')
 rmSync(dir, { recursive: true, force: true })
+
+// P2 规范化曾把未传的阈值写成 null；Number(null)=0 会把默认阈值覆盖成 0。
+const indexSource = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+const changesFn = indexSource.match(/^function changesEnvOverrides\(options = \{\}\) \{[\s\S]*?^\}$/m)
+assert(changesFn, '找不到 changesEnvOverrides 源码')
+const ctx = {}
+vm.createContext(ctx)
+vm.runInContext(changesFn[0] + '\nthis.fn = changesEnvOverrides', ctx)
+const envOf = (options) => JSON.parse(JSON.stringify(ctx.fn(options)))
+assert.deepEqual(envOf({ pitchJumpSemitone: null, minGapSec: null, loudnessFloorDb: undefined }),
+  {}, '未传的阈值不能变成 0 覆盖默认配置')
+assert.deepEqual(envOf({ pitchJumpSemitone: 6 }), { XIYOUNG_CHANGES_PITCH_JUMP_SEMITONE: '6' })
+assert.deepEqual(envOf({ minGapSec: 0 }), { XIYOUNG_CHANGES_MIN_GAP_SEC: '0' }, '显式 0 仍应生效')
 console.log('P2 prosody reuse key checks passed')

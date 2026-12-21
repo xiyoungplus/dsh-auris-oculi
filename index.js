@@ -1676,7 +1676,11 @@ function changesEnvOverrides(options = {}) {
     ['registerMaxSemitone', 'XIYOUNG_CHANGES_REGISTER_MAX_SEMITONE'],
   ]
   for (const [key, envName] of map) {
-    const v = Number(options[key])
+    const raw = options[key]
+    // P2 规范化会把未传的数字参数变成 null；Number(null)=0 会把默认阈值误覆盖成 0。
+    // 只有真正给了值才发环境覆盖，让 python 侧继续使用配置默认。
+    if (raw === undefined || raw === null || raw === '') continue
+    const v = Number(raw)
     if (Number.isFinite(v) && v >= 0) extra[envName] = String(v)
   }
   return extra
