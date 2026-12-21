@@ -19,6 +19,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { metricWarningsForSummary, metricWarningLines } from './lib/metric-guidance.mjs'
 import { buildProsodyReuseKey, stableJsonStringify } from './lib/prosody-reuse.mjs'
+import { buildPerceptionSummary, perceptionSummaryLines } from './lib/perception-summary.mjs'
 
 export const name = 'xiyoungtools'
 export const inject = ['webServer', 'tools']
@@ -2713,6 +2714,18 @@ function analyzeToolResult(job) {
     }
   }
 
+  const audioPerception = audio ? buildPerceptionSummary({
+    summary,
+    contentClass: audio.contentClass || (summary && summary.contentClass) || null,
+    suspectedNonSpeech: Boolean(audio.suspectedNonSpeech || (summary && summary.suspectedNonSpeech)),
+    transcript: audio.transcript || null,
+    transcriptStatus: audio.transcriptStatus || (summary && summary.transcriptStatus) || null,
+    transcriptPostprocess: audio.transcriptPostprocess || (summary && summary.transcriptPostprocess) || null,
+    segments: Array.isArray(audio.segments) ? audio.segments : [],
+    changes: Array.isArray(audio.changes) ? audio.changes : [],
+    changeSummary: audio.changeSummary || null,
+  }) : null
+
   return {
     ok: job.status === 'done',
     analyzeId: job.id,
@@ -2723,6 +2736,7 @@ function analyzeToolResult(job) {
     uploader,
     // 声音侧
     audio: audio ? {
+      perceptionSummary: audioPerception,
       transcript: audio.transcript || null,
       transcriptStatus: audio.transcriptStatus || (summary && summary.transcriptStatus) || null,
       segments: Array.isArray(audio.segments) ? audio.segments : [],
@@ -2944,7 +2958,9 @@ const analyzeTool = {
     + '图片按扩展名识别（png/jpg/webp/bmp/gif/tif 等），走单独的识图流水线，不抽帧、不跑音频。'
     + '两条流水线并行跑，声音通常更快出结果。'
     + '可以用 only 指定只做画面或只做声音；传图片时 only 无意义。'
-    + '声音侧默认复用同内容、同参数、同脚本/依赖条件的结果；audio.reused=true 会标明来源，传 reuse:false 强制重算。',
+    + '声音侧默认给 perceptionSummary（声音类型、转写是否可用、结构/变化、边界）和转写，不铺开全部数字；'
+    + '需要完整指标用 prosody_analyze({ source, detail:"full" })。声音侧默认复用同内容、同参数、同脚本/依赖条件的结果；'
+    + 'audio.reused=true 会标明来源，传 reuse:false 强制重算。',
   parameters: {
     type: 'object',
     properties: {
@@ -3070,19 +3086,23 @@ const analyzeTool = {
         lines.push('')
         lines.push('【声音】')
         if (a.reused) lines.push('  ♻ 复用已有声音结果（来源任务 ' + (a.reuseFromJob || '-') + '，key ' + (a.reuseKey || '-') + '）')
-        if (a.duration) lines.push('  时长 ' + Number(a.duration).toFixed(1) + ' 秒')
+        if (a.perceptionSummary) {
+          for (const line of perceptionSummaryLines(a.perceptionSummary)) lines.push('  ' + line)
+        } else {
+          if (a.duration) lines.push('  时长 ' + Number(a.duration).toFixed(1) + ' 秒')
+          if (a.contentClass && a.contentClass.kind !== 'speech') {
+            lines.push('  ⚠ ' + a.contentClass.kind + '：' + (a.contentClass.note || ''))
+          }
+          if (a.changeSummary && a.changeSummary.count > 0) {
+            lines.push('  ' + a.changeSummary.note)
+            for (const c of (a.changes || []).slice(0, 4)) lines.push('    ' + c.at.toFixed(2) + 's ' + c.note)
+          }
+        }
         if (a.transcript) {
     // 2026-11-28：不再截断到 200 字。
     // 使用者反馈「转写印一句就断了」——截断会让人误以为只说了这些。
-    lines.push('  文本：' + String(a.transcript))
-    lines.push('  （自动识别，同音字可能错，引用前请核对音频）')
-  }
-        if (a.contentClass && a.contentClass.kind !== 'speech') {
-          lines.push('  ⚠ ' + a.contentClass.kind + '：' + (a.contentClass.note || ''))
-        }
-        if (a.changeSummary && a.changeSummary.count > 0) {
-          lines.push('  ' + a.changeSummary.note)
-          for (const c of (a.changes || []).slice(0, 4)) lines.push('    ' + c.at.toFixed(2) + 's ' + c.note)
+          lines.push('  文本：' + String(a.transcript))
+          lines.push('  （自动识别，同音字可能错，引用前请核对音频）')
         }
       }
       const v = value.video
@@ -3214,6 +3234,11 @@ const toolboxJobTool = {
         type: 'boolean',
         description: '是否带完整细节（视频的完整报告、韵律的逐帧曲线），默认 true。',
       },
+      detail: {
+        type: 'string',
+        enum: ['brief', 'full'],
+        description: '只对 prosody 任务有效：brief 默认只看感知摘要；full 看完整指标。',
+      },
       list: { type: 'boolean', description: 'true 时列出最近的任务，不需要 id。' },
       kind: {
         type: 'string',
@@ -3308,7 +3333,8 @@ const toolboxJobTool = {
     const includeDetail = !(args && args.includeDetail === false)
     let detail = null
     try {
-      detail = found.spec.result(found.job, includeDetail)
+      detail = found.spec.result(found.job, includeDetail, 1, false,
+        args && args.detail === 'full' ? 'full' : 'brief')
     } catch (err) {
       detail = null
     }
@@ -5422,7 +5448,7 @@ function prosodyComparability() {
   }
 }
 
-function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker = false) {
+function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker = false, detail = 'brief') {
   const data = readProsodyCurves(job)
   const summary = (data && data.summary) || job.summary || null
   const rawCurves = includeCurves && data && data.curves ? data.curves : null
@@ -5468,6 +5494,18 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
     if (!caveats.some((x) => String(x).includes(note) || String(x).includes('后处理'))) caveats.push(note)
   }
 
+  const perceptionSummary = buildPerceptionSummary({
+    summary,
+    contentClass: (data && (data.contentClass || (data.summary && data.summary.contentClass))) || null,
+    suspectedNonSpeech: Boolean(summary && summary.suspectedNonSpeech),
+    transcript: data ? (data.transcript || null) : null,
+    transcriptStatus: (data && (data.transcriptStatus || (data.summary && data.summary.transcriptStatus))) || null,
+    transcriptPostprocess: postprocess,
+    segments: data && Array.isArray(data.segments) ? data.segments : [],
+    changes: data && Array.isArray(data.changes) ? data.changes : [],
+    changeSummary: data ? (data.changeSummary || null) : null,
+  })
+
   return {
     ok: job.status === 'done',
     prosodyId: job.id,
@@ -5476,6 +5514,8 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
     source: job.source,
     outDir: job.outDir,
     summary,
+    detail: detail === 'full' ? 'full' : 'brief',
+    perceptionSummary,
     // 指标口径随数走（功能缺口 #5）：每个数字的可比范围，工具注入、模型不参与
     comparability: prosodyComparability(),
     // P5：只列本次实际出现的测量字段的易误用红线；render 在数字前展示。
@@ -5608,7 +5648,9 @@ const prosodyAnalyzeTool = {
     + '以及 metricWarnings（只列本次实际返回字段的易误用边界，渲染时排在数字前）；先读边界再用数字。'
     + '工具直接给出，不由模型解释。'
     + '注意：这些数字够用来描述声音，但**不够用来判断情绪**——真实说话的 7 类情绪分类只有 34.3%（随机 14.3%），各类在特征空间里挤在一起。'
-    + 'source 支持本地路径、http(s) 直链、B 站链接。返回汇总和逐帧曲线（0.01 秒一帧）。'
+    + 'source 支持本地路径、http(s) 直链、B 站链接。detail:"full" 返回汇总和逐帧曲线（0.01 秒一帧）。'
+    + '默认 detail:"brief" 先返回 perceptionSummary（声音类型、转写是否可用、结构/变化和边界），不铺开全部数字；'
+    + '要完整声学指标传 detail:"full"。'
     + '同时用本机 SenseVoice / Whisper 转写语音，返回 transcript（全文）和 segments（每句的起止时间 + 那段的基频/半音/微颤），'
     + '默认做繁简归一和标点还原（audio.postprocess: false 可关）；后处理状态见 transcriptPostprocess，降级时保留原转写并给 caveat。'
     + '标点由文本模型预测，不是逐字校对或音频对齐，不保证准确；可用原始转写对照。'
@@ -5635,6 +5677,7 @@ const prosodyAnalyzeTool = {
         description: '语义分析最多处理几句，默认 24。长视频句子多，限制条数省 token。',
       },
       source: { type: 'string', description: '本地文件路径、直链，或 B 站链接 / BV 号。' },
+      detail: { type: 'string', enum: ['brief', 'full'], description: '默认 brief：只渲染 perceptionSummary + 转写；full：完整指标与 P5 边界。' },
       start: { type: 'number', description: '从第几秒开始分析，默认从头。' },
       duration: { type: 'number', description: '分析多长，默认整段。' },
       includeCurves: { type: 'boolean', description: '是否返回逐帧曲线。默认 false——原数据 0.01 秒一帧，10 分钟音频约 3.2 MB，会撑爆上下文。需要看趋势时再开，并配 curveStep 降采样。' },
@@ -5670,6 +5713,8 @@ const prosodyAnalyzeTool = {
         source: { type: 'string' },
         outDir: { type: 'string' },
         summary: { oneOf: [{ type: 'object' }, { type: 'null' }] },
+        detail: { type: 'string' },
+        perceptionSummary: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         metricWarnings: { type: 'array' },
         caveats: { type: 'array' },
         suspectedNonSpeech: { type: 'boolean' },
@@ -5723,6 +5768,32 @@ const prosodyAnalyzeTool = {
     render: (_args, value) => {
       const s = value && value.summary
       if (!s) return [{ type: 'text', text: '韵律分析未完成：' + String((value && (value.error || value.note)) || '') }]
+      if (value.detail !== 'full') {
+        const brief = []
+        if (value.suspectedNonSpeech) {
+          brief.push('⚠ 疑似非人声——以下只是诊断摘要，不能当人声数据用')
+          for (const r of value.nonSpeechReasons || []) brief.push('  · ' + r)
+          brief.push('')
+        }
+        brief.push('韵律分析完成（' + value.prosodyId + '）：' + (s.duration || 0).toFixed(2) + ' 秒')
+        if (value.reused) {
+          brief.push('♻ 本次结果由同内容、同条件的已分析结果复用（key：' + (value.reuseKey || '-') + '，来源任务：' + (value.reuseFromJob || '-') + '）')
+        }
+        brief.push(...perceptionSummaryLines(value.perceptionSummary))
+        if (value.transcript) {
+          brief.push('', '【转写】', String(value.transcript))
+          brief.push('  ⚠️ ' + (value.transcriptCaveat
+            || '转写为自动识别，同音字、人名、专有名词可能错。引用前请核对原始音频。'))
+        } else if (value.transcriptStatus && value.transcriptStatus !== 'ok') {
+          brief.push('', '转写状态：' + value.transcriptStatus)
+        }
+        if (value.speakerCompare) {
+          const sc = value.speakerCompare
+          brief.push('', '说话人相似度：' + Number(sc.similarity || 0).toFixed(4) + '（' + (sc.verdict || '') + '）')
+        }
+        brief.push('', '需要完整声学指标时传 detail:"full"（或查看同任务的完整报告）。')
+        return [{ type: 'text', text: brief.join('\n') }]
+      }
       const lines = []
       // 疑似非人声时，警告必须在数字前面
       if (value.suspectedNonSpeech) {
@@ -5733,6 +5804,9 @@ const prosodyAnalyzeTool = {
       lines.push('韵律分析完成（' + value.prosodyId + '）：' + (s.duration || 0).toFixed(2) + ' 秒')
       if (value.reused) {
         lines.push('♻ 本次结果由同内容、同条件的已分析结果复用（key：' + (value.reuseKey || '-') + '，来源任务：' + (value.reuseFromJob || '-') + '）')
+      }
+      if (value.perceptionSummary) {
+        lines.push(...perceptionSummaryLines(value.perceptionSummary))
       }
       lines.push(...metricWarningLines(value.metricWarnings))
     // 2026-11-28：一句话概览放最前。
@@ -6045,11 +6119,15 @@ const prosodyAnalyzeTool = {
       reuse: args && args.reuse !== false
     })
     const finished = await waitForProsody(job, 180000)
+    const detail = (args && args.detail === 'brief') ? 'brief'
+      : ((args && args.detail === 'full') || (args && (args.semantic === true || args.compare
+        || args.includeCurves === true || args.rawSpeaker === true || args.baseline))) ? 'full' : 'brief'
     const result = prosodyToolResult(
       finished,
       args && args.includeCurves === true,      // 默认不带曲线：3MB 的回执对模型没用
       Number(args && args.curveStep) || 10,     // 带的时候也默认降采样到 0.1 秒一帧
-      args && args.rawSpeaker === true
+      args && args.rawSpeaker === true,
+      detail
     )
 
     // 语义分析（2026-11-29）。

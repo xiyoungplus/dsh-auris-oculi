@@ -7,6 +7,12 @@
 
 ## 未发布
 
+### 感知摘要层（perceptionSummary）
+
+- `prosody_analyze` 默认 `detail:"brief"`：渲染先给 `perceptionSummary`（声音类型、转写是否可用、转写分段/变化点、本段语速/静音占比、边界）和转写，不再默认铺开全部数字；传 `detail:"full"` 获取完整指标、`comparability` 和 `metricWarnings`。完整模式也在数字前带摘要。
+- `toolbox_analyze` 声音侧加入同一 `perceptionSummary`，`toolbox_job({id, detail:"full"})` 可看 prosody 完整结果。摘要只从现有字段派生，不改测量算法、不新增工具或配置；`perceptionSummaryLines` 避免把语速/静音占比直接写成“快慢/质量”结论。
+- 用 4 条真实 QQ 语音重新验证：默认摘要约 470–540 字符（完整数字回执约 1.8–2.2k），本地模型仍能拒绝情绪/身份判断；摘要加入“静音占比不等于录音质量差或背景噪音多”的边界后，上一轮的无依据结论减少。验证脚本与报告在 `auris-validation-20261221/`。
+
 ### P2：本地结果复用（内容级安全键）
 
 - `prosody_analyze` 默认复用同一条本地文件（内容未变）、同有效参数、同 `prosody.py` 脚本、同 Python/依赖版本与模型文件状态的已分析结果，不重跑 Python。键包含源文件/compare/baseline 的实际内容哈希、影响结果的参数与运行时指纹；换内容、参数、脚本或模型条件自动不命中。

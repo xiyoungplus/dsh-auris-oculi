@@ -58,7 +58,7 @@ vm.createContext(sandbox)
 vm.runInContext(source.slice(start, end) + '\nthis.tool = prosodyAnalyzeTool', sandbox)
 const { tool } = sandbox
 const sample = {
-  prosodyId: 'p5-fixture', status: 'done', transcriptStatus: 'ok',
+  prosodyId: 'p5-fixture', status: 'done', detail: 'full', transcriptStatus: 'ok',
   metricWarnings: metricWarningsForSummary({ ...full, duration: 6 }),
   caveats: [],
   summary: {
@@ -77,8 +77,8 @@ assert.match(rendered, /pitchOscillationMedian\/P90[\s\S]*Praat／MDVP 的 jitte
 assert.match(rendered, /f0Median[\s\S]*ref_hz[\s\S]*semitoneRange/)
 assert.match(rendered, /麦克风、环境[\s\S]*跨设备.*未验证/)
 // 未完成的摘要不伪造测量警告；旧摘要仍按字段给边界，无需重算录音。
-const empty = tool.output.render({}, { prosodyId: 'empty', summary: { duration: 1 }, metricWarnings: [] })[0].text
+const empty = tool.output.render({}, { prosodyId: 'empty', detail: 'full', summary: { duration: 1 }, metricWarnings: [] })[0].text
 assert.doesNotMatch(empty, /⚠ 读数字前看边界/)
-const legacy = { prosodyId: 'legacy', summary: { dbRange: 9.2, duration: 2, voicedRatio: 0, unvoicedRatio: 0, silenceRatio: 1 } }
+const legacy = { prosodyId: 'legacy', detail: 'full', summary: { dbRange: 9.2, duration: 2, voicedRatio: 0, unvoicedRatio: 0, silenceRatio: 1 } }
 assert.match(tool.output.render({}, { ...legacy, metricWarnings: metricWarningsForSummary(legacy.summary) })[0].text, /dbRange[\s\S]*跨录音/)
 console.log('P5 metric guidance checks passed')

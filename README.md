@@ -175,9 +175,9 @@ CUDA 不可用时自动走 CPU，只是慢。
 
 | 工具 | 做什么 | 可靠性 |
 |---|---|---|
-| `toolbox_analyze` | 一条视频/音频/图片：视频画面+声音同时看（直接吃 B 站链接），回执带 crossCheck 和锚点；**图片直接识别** | 好 |
+| `toolbox_analyze` | 一条视频/音频/图片：视频画面+声音同时看（直接吃 B 站链接），声音侧默认给 perceptionSummary + 转写，回执带 crossCheck 和锚点；**图片直接识别** | 好 |
 | `media_clip` | 从视频/音频截一段 | 好 |
-| `prosody_analyze` | 客观数字 + 转写 + 锚点 + 变化点（+ 可选：语言特征、说话人） | 好（数字本身） |
+| `prosody_analyze` | 默认给 perceptionSummary（声音类型、转写、结构/变化、边界）+ 转写；`detail:"full"` 看完整数字 | 好（数字本身） |
 | `speaker_compare` | 两条音频像不像同一个人 | **好**（4 秒以上） |
 | `speaker_diarize` | 显式尝试实验性分组（已知人数、pyannote） | ⛔ **不是可信发言人名单**：默认后端未核实的结果不返回 `segments`，要比较指定音频用 `speaker_compare` |
 | `toolbox_job` | 查任务进度（一个入口查所有任务） | 好 |
@@ -186,6 +186,7 @@ CUDA 不可用时自动走 CPU，只是慢。
 
 声音结果默认按**同一条本地文件的内容哈希 + 有效参数 + 脚本/依赖/模型状态**复用（`prosody_analyze` 与 `toolbox_analyze` 声音侧），
 回执用 `reused`/`reuseFromJob` 标明来源，`reuse: false` 可强制重算；换内容或条件自动失效。详见[工具手册](docs/TOOLS.md)。
+`prosody_analyze` 默认只渲染 `perceptionSummary` 和转写，不铺开全部数字；需要完整声学指标传 `detail: "full"`。
 
 **每个工具的参数、返回字段、实测限制** → [工具手册](docs/TOOLS.md)
 
