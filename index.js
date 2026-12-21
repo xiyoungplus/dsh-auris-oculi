@@ -19,7 +19,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { metricWarningsForSummary, metricWarningLines } from './lib/metric-guidance.mjs'
 import { buildProsodyReuseKey, stableJsonStringify } from './lib/prosody-reuse.mjs'
-import { buildPerceptionSummary, perceptionSummaryLines } from './lib/perception-summary.mjs'
+import { buildPerceptionSummary, perceptionSummaryLines, transcriptStatusLabel } from './lib/perception-summary.mjs'
 
 export const name = 'xiyoungtools'
 export const inject = ['webServer', 'tools']
@@ -5785,11 +5785,18 @@ const prosodyAnalyzeTool = {
           brief.push('  ⚠️ ' + (value.transcriptCaveat
             || '转写为自动识别，同音字、人名、专有名词可能错。引用前请核对原始音频。'))
         } else if (value.transcriptStatus && value.transcriptStatus !== 'ok') {
-          brief.push('', '转写状态：' + value.transcriptStatus)
+          brief.push('', '转写状态：' + (transcriptStatusLabel(value.transcriptStatus) || value.transcriptStatus))
         }
         if (value.speakerCompare) {
           const sc = value.speakerCompare
           brief.push('', '说话人相似度：' + Number(sc.similarity || 0).toFixed(4) + '（' + (sc.verdict || '') + '）')
+        }
+        const caveats = (value.caveats || []).filter((c) => !(
+          value.suspectedNonSpeech && /疑似不是人声/.test(String(c))
+        ))
+        if (caveats.length) {
+          brief.push('', '⚠ 还要知道：')
+          for (const c of caveats) brief.push('  · ' + c)
         }
         brief.push('', '需要完整声学指标时传 detail:"full"（或查看同任务的完整报告）。')
         return [{ type: 'text', text: brief.join('\n') }]

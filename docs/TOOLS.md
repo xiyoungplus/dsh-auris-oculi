@@ -128,7 +128,7 @@ prosody_analyze({ source: "a.wav", semantic: true })   // 加语言特征
 
 完整速查与对照见 [指标使用指南](metrics-guide.md)。`metricWarnings` 只有摘要有对应数值时才出现；疑似非人声等数据可靠性警告仍看 `caveats`。
 
-**perceptionSummary（默认 brief）**：`kind` / `kindLabel`（speech、singing、music、nonSpeech、nonverbal、mixed、unknown）、`transcript`（status、usable、postprocessStatus）、`transcriptSegments`、`changes`（count、byKind、first）、`speechRateCharsPerSec`、`silenceRatio`、`limits`。这些字段只从现有 prosody 结果派生，不新增测量算法；没有数值就不编造。`detail:"full"` 的完整回执也会在数字前带这份摘要，并保留 `comparability` / `metricWarnings`。
+**perceptionSummary（默认 brief）**：`kind` / `kindLabel`（speech、singing、music、nonSpeech、nonverbal、mixed、unknown）、`transcript`（status、statusLabel、usable、postprocessStatus、postprocessStatusLabel）、`transcriptSegments`、`changes`（count、byKind、first）、`speechRateCharsPerSec`、`silenceRatio`、`limits`。这些字段只从现有 prosody 结果派生，不新增测量算法；没有数值就不编造。`detail:"full"` 的完整回执也会在数字前带这份摘要，并保留 `comparability` / `metricWarnings`。brief 也会显示 `caveats`；停顿说明只写“停顿 X 秒”，不推测换人。
 
 **结果复用（P2）**：默认对**同一条本地文件（同路径、内容未变）、同一组有效参数、同一 `prosody.py` 脚本、同一 Python/依赖版本与模型文件状态**的结果做复用，不重跑 Python；回执 `reused: true` 并带 `reuseKey`（内容安全键）和 `reuseFromJob`（来源任务）。`reuse: false` 强制重新分析；换文件内容、区间/语言/f0/变化阈值、compare/baseline、脚本或模型条件会自动失效。compare/baseline 没有本地内容指纹时宁可不复用。`semantic:true` 的语言模型分析是独立步骤，仍按需执行。复用仍创建新的 `prosodyId` 目录，复制 `prosody.json`/`prosody.md`/`transcript.raw.json`/`anchors.json`，不把旧 id 冒充当新任务。索引在 `$DSH_HOME/xiyoungtools/cache/prosody/reuse-index.json`（`XIYOUNG_PROSODY_CACHE_DIR` 可改），旧任务被 `toolbox_cache_clean` 删除后失效条目会被修剪。`prosody_analyze` 的直链/ B 站链接不按 URL 文本复用（先下载到本地）；`toolbox_analyze` 下载后的实际文件可按内容命中声音侧复用，回执 `audioReused`/`audio.reused` 标出来源。换模型或参数若指纹未覆盖，仍可显式 `reuse:false` 强制重算。
 

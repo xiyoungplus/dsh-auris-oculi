@@ -12,6 +12,7 @@
 - `prosody_analyze` 默认 `detail:"brief"`：渲染先给 `perceptionSummary`（声音类型、转写是否可用、转写分段/变化点、本段语速/静音占比、边界）和转写，不再默认铺开全部数字；传 `detail:"full"` 获取完整指标、`comparability` 和 `metricWarnings`。完整模式也在数字前带摘要。
 - `toolbox_analyze` 声音侧加入同一 `perceptionSummary`，`toolbox_job({id, detail:"full"})` 可看 prosody 完整结果。摘要只从现有字段派生，不改测量算法、不新增工具或配置；`perceptionSummaryLines` 避免把语速/静音占比直接写成“快慢/质量”结论。
 - 用 4 条真实 QQ 语音重新验证：默认摘要约 470–540 字符（完整数字回执约 1.8–2.2k），本地模型仍能拒绝情绪/身份判断；摘要加入“静音占比不等于录音质量差或背景噪音多”的边界后，上一轮的无依据结论减少。验证脚本与报告在 `auris-validation-20261221/`。
+- 措辞小修：brief 的转写状态/后处理状态翻成中文（`punct`→“只有标点或语气词”、`applied`→“已完成”等）；去掉“需要转写”的冗余说明；brief 也渲染 `caveats`；停顿说明不再推测“可能是换段、换人或换气”，改为中性的“停顿 X 秒”（疑似非人声样本也不再暗示换人）。
 
 ### P2：本地结果复用（内容级安全键）
 
