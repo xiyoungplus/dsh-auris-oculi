@@ -290,7 +290,7 @@ CUDA 不可用时自动走 CPU，只是慢。
 
 ## 版本与安装方式
 
-当前版本 **0.31.0**。完整历史见 [CHANGELOG.md](CHANGELOG.md)。
+当前版本 **0.32.0**。完整历史见 [CHANGELOG.md](CHANGELOG.md)。
 
 ### 三种装法
 
