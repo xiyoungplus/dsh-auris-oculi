@@ -5798,7 +5798,6 @@ const prosodyAnalyzeTool = {
           brief.push('', '⚠ 还要知道：')
           for (const c of caveats) brief.push('  · ' + c)
         }
-        brief.push('', '需要完整声学指标时传 detail:"full"（或查看同任务的完整报告）。')
         return [{ type: 'text', text: brief.join('\n') }]
       }
       const lines = []
