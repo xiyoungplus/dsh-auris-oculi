@@ -7,6 +7,12 @@
 
 ## 未发布
 
+### P2：本地结果复用（内容级安全键）
+
+- `prosody_analyze` 默认复用同一条本地文件（内容未变）、同有效参数、同 `prosody.py` 脚本、同 Python/依赖版本与模型文件状态的已分析结果，不重跑 Python。键包含源文件/compare/baseline 的实际内容哈希、影响结果的参数与运行时指纹；换内容、参数、脚本或模型条件自动不命中。
+- 回执新增 `reused`/`reuseKey`/`reuseFromJob`（复用仍创建独立 `prosodyId` 目录），`reuse:false` 强制重算。索引位于 `$DSH_HOME/xiyoungtools/cache/prosody/reuse-index.json`，缓存清理会修剪已删任务的索引。
+- `toolbox_analyze` 声音侧也按相同键复用（本地源或下载后的实际文件），回执 `audioReused`/`audio.reused` 标出来源；不改测量算法、转写默认后端、配置项或 8 个工具。URL 文本不作为复用键。
+
 ### P1：实验性分人不再以「已验证发言人」回执暴露
 
 - 默认后端仍为 `resemblyzer`，仍保留 8 个独立工具。`speaker_diarize` 的描述、入口指引与

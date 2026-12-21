@@ -58,6 +58,8 @@ toolbox_analyze({ source: "table.png", prompt: "第三行是什么" })  // 带�
 
 视频走「抽帧拼图 + 视觉模型」，音频走「韵律 + 转写」，两条流水线并行。
 `only` 可以只要其中一路。**B 站链接直接吃，不需要先单独下载。**
+声音侧默认复用同一条本地文件（内容未变）、同参数、同脚本/依赖条件的结果（`audio.reused` / `audioReuseKey` / `audioReuseFromJob`），
+`reuse: false` 可强制重算；本地源、下载后的实际文件按内容键，不按 URL 文本。
 声音侧回执只暴露 `f0Median`/`voicedRatio` 等摘要时，`audio.metricWarnings` 附带与这些字段对应的参考基准边界；
 要读 dB、频谱、微颤详细数值请用 `prosody_analyze`，它的完整回执按实际字段给边界。
 
@@ -124,6 +126,8 @@ prosody_analyze({ source: "a.wav", semantic: true })   // 加语言特征
 | `f0Median` / `semitoneRange` / 频谱与 `hnr*` | 以本段 `ref_hz` 为基准描述；频谱/HNR 仅在本次麦克风和环境条件下描述 | 不看基准跨录音横比基频；套文献音域或把跨设备频谱、HNR 当医学结论 |
 
 完整速查与对照见 [指标使用指南](metrics-guide.md)。`metricWarnings` 只有摘要有对应数值时才出现；疑似非人声等数据可靠性警告仍看 `caveats`。
+
+**结果复用（P2）**：默认对**同一条本地文件（同路径、内容未变）、同一组有效参数、同一 `prosody.py` 脚本、同一 Python/依赖版本与模型文件状态**的结果做复用，不重跑 Python；回执 `reused: true` 并带 `reuseKey`（内容安全键）和 `reuseFromJob`（来源任务）。`reuse: false` 强制重新分析；换文件内容、区间/语言/f0/变化阈值、compare/baseline、脚本或模型条件会自动失效。compare/baseline 没有本地内容指纹时宁可不复用。`semantic:true` 的语言模型分析是独立步骤，仍按需执行。复用仍创建新的 `prosodyId` 目录，复制 `prosody.json`/`prosody.md`/`transcript.raw.json`/`anchors.json`，不把旧 id 冒充当新任务。索引在 `$DSH_HOME/xiyoungtools/cache/prosody/reuse-index.json`（`XIYOUNG_PROSODY_CACHE_DIR` 可改），旧任务被 `toolbox_cache_clean` 删除后失效条目会被修剪。`prosody_analyze` 的直链/ B 站链接不按 URL 文本复用（先下载到本地）；`toolbox_analyze` 下载后的实际文件可按内容命中声音侧复用，回执 `audioReused`/`audio.reused` 标出来源。换模型或参数若指纹未覆盖，仍可显式 `reuse:false` 强制重算。
 
 **同时会做**：转写（SenseVoice）、变化点检测、内容类型判断（含非言语）、说话人嵌入。
 

@@ -184,6 +184,9 @@ CUDA 不可用时自动走 CPU，只是慢。
 | `toolbox_cache_clean` | 清理中间产物（含下载缓存） | 好 |
 | `toolbox_doctor` | 环境体检：依赖、可用性、磁盘占用 | 好 |
 
+声音结果默认按**同一条本地文件的内容哈希 + 有效参数 + 脚本/依赖/模型状态**复用（`prosody_analyze` 与 `toolbox_analyze` 声音侧），
+回执用 `reused`/`reuseFromJob` 标明来源，`reuse: false` 可强制重算；换内容或条件自动失效。详见[工具手册](docs/TOOLS.md)。
+
 **每个工具的参数、返回字段、实测限制** → [工具手册](docs/TOOLS.md)
 
 ---

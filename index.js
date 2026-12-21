@@ -13,11 +13,12 @@
 
 import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID, createHash } from 'node:crypto'
-import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createWriteStream, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { metricWarningsForSummary, metricWarningLines } from './lib/metric-guidance.mjs'
+import { buildProsodyReuseKey, stableJsonStringify } from './lib/prosody-reuse.mjs'
 
 export const name = 'xiyoungtools'
 export const inject = ['webServer', 'tools']
@@ -2132,6 +2133,9 @@ function publicAnalyze(job) {
       video: job.videoState || null,
       audio: job.audioState || null,
     },
+    audioReused: Boolean(job.audioReused),
+    audioReuseKey: job.audioReused ? job.audioReuseKey || null : null,
+    audioReuseFromJob: job.audioReused ? job.audioReuseFromJob || null : null,
     outDir: job.outDir,
     log: job.log.slice(-120),
   }
@@ -2219,6 +2223,9 @@ async function startAnalyze(source, options = {}) {
     finalized: false,
     videoSkipped: options.video === false,
     audioSkipped: options.audio === false,
+    audioReused: false,
+    audioReuseKey: null,
+    audioReuseFromJob: null,
     // 2026-12-07：图片走单独的识图流水线，两条原有流水线都不跑
     isImage: options.isImage === true,
   }
@@ -2396,28 +2403,68 @@ async function startAnalyze(source, options = {}) {
 
   // ---- 音频流水线 ----
   if (!job.audioSkipped) {
-    const audioArgs = [PROSODY_SCRIPT, actualSource, '--outdir', audioDir]
-    if (options.start) audioArgs.push('--start', String(options.start))
-    if (options.duration) audioArgs.push('--duration', String(options.duration))
-    if (options.noTranscribe) audioArgs.push('--no-transcribe')
-    const child = spawn(PYTHON, audioArgs, {
-      cwd: ANALYZE_ROOT,
-      env: pythonEnv(modelEnvOverrides(options)),
-      windowsHide: true,
+    const audioOptions = canonicalProsodyOptions({
+      start: options.start,
+      duration: options.duration,
+      noTranscribe: options.noTranscribe === true,
     })
-    job.children.push(child)
-    child.stdout.setEncoding('utf8')
-    child.stderr.setEncoding('utf8')
-    child.stdout.on('data', (chunk) => appendAnalyzeLog(job, chunk))
-    child.stderr.on('data', (chunk) => appendAnalyzeLog(job, chunk))
-    child.on('error', (error) => {
-      job.audioError = String(error && error.message ? error.message : error)
-      appendAnalyzeLog(job, '[analyze] 音频流水线启动失败：' + job.audioError)
+    const found = await findProsodyReuse({
+      sourcePath: actualSource,
+      options: audioOptions,
+      allowHit: options.reuse !== false,
     })
-    child.on('close', () => {
-      job.audioDone = true
-      checkAnalyzeDone(job)
-    })
+    job.audioReuseKeyCandidate = found.key
+    let audioReused = false
+    if (found.reuse) {
+      try {
+        const copied = prosodyReuseFiles(found.reuse.outDir, audioDir)
+        const copiedData = JSON.parse(readFileSync(path.join(audioDir, 'prosody.json'), 'utf8'))
+        if (!copiedData || !copiedData.summary) throw new Error('复用结果没有 summary')
+        job.audioReused = true
+        job.audioReuseKey = found.key
+        job.audioReuseFromJob = found.reuse.job.id || found.reuse.job.outDir || null
+        job.audioDone = true
+        job.audioState = '复用结果'
+        audioReused = true
+        appendAnalyzeLog(job, '[analyze] 声音复用已有结果（key ' + found.key + '，复制 ' + copied + ' 个文件）')
+      } catch (error) {
+        appendAnalyzeLog(job, '[analyze] 声音复用失败，改跑真实分析：' + String(error && error.message ? error.message : error))
+        clearProsodyResultFiles(audioDir)
+        job.audioReused = false
+        job.audioReuseKey = null
+        job.audioReuseFromJob = null
+      }
+    }
+    if (!audioReused) {
+      const audioArgs = [PROSODY_SCRIPT, actualSource, '--outdir', audioDir]
+      if (audioOptions.start !== null) audioArgs.push('--start', String(audioOptions.start))
+      if (audioOptions.duration !== null) audioArgs.push('--duration', String(audioOptions.duration))
+      if (audioOptions.noTranscribe) audioArgs.push('--no-transcribe')
+      const child = spawn(PYTHON, audioArgs, {
+        cwd: ANALYZE_ROOT,
+        env: pythonEnv(modelEnvOverrides(options)),
+        windowsHide: true,
+      })
+      job.children.push(child)
+      child.stdout.setEncoding('utf8')
+      child.stderr.setEncoding('utf8')
+      child.stdout.on('data', (chunk) => appendAnalyzeLog(job, chunk))
+      child.stderr.on('data', (chunk) => appendAnalyzeLog(job, chunk))
+      child.on('error', (error) => {
+        job.audioError = String(error && error.message ? error.message : error)
+        appendAnalyzeLog(job, '[analyze] 音频流水线启动失败：' + job.audioError)
+      })
+      child.on('close', () => {
+        job.audioDone = true
+        try {
+          const data = JSON.parse(readFileSync(path.join(audioDir, 'prosody.json'), 'utf8'))
+          if (data && data.summary && job.audioReuseKeyCandidate && !job.audioReused) {
+            registerProsodyReuse(job.audioReuseKeyCandidate, { id: job.id }, audioDir, job.source)
+          }
+        } catch { /* 没有成功结果就不入索引 */ }
+        checkAnalyzeDone(job)
+      })
+    }
   } else {
     job.audioDone = true
   }
@@ -2470,6 +2517,8 @@ async function startAnalyze(source, options = {}) {
   } else {
     job.videoDone = true
   }
+  // 声音复用命中且只做声音时没有子进程 close 事件来收尾，需要主动完成。
+  if (job.audioReused && job.videoDone) checkAnalyzeDone(job)
 
   return job
 }
@@ -2683,6 +2732,9 @@ function analyzeToolResult(job) {
       voicedRatio: summary ? summary.voicedRatio : null,
       singingLike: audio.singingLike || (summary && summary.singingLike) || null,
       musicLike: audio.musicLike || (summary && summary.musicLike) || null,
+      reused: Boolean(job.audioReused),
+      reuseKey: job.audioReused ? job.audioReuseKey || null : null,
+      reuseFromJob: job.audioReused ? job.audioReuseFromJob || null : null,
     } : null,
     // 画面侧
     video: videoReport ? {
@@ -2720,6 +2772,9 @@ function analyzeToolResult(job) {
     log: job.log.slice(-20),
     error: job.error || null,
     note: job.status === 'done' ? null : '分析仍在运行；用 toolbox_job({ id }) 查询。',
+    audioReused: Boolean(job.audioReused),
+    audioReuseKey: job.audioReused ? job.audioReuseKey || null : null,
+    audioReuseFromJob: job.audioReused ? job.audioReuseFromJob || null : null,
   }
 }
 
@@ -2884,7 +2939,8 @@ const analyzeTool = {
     + 'source 支持本地路径、file://、直链，以及 B 站链接（会先自动下载）。'
     + '图片按扩展名识别（png/jpg/webp/bmp/gif/tif 等），走单独的识图流水线，不抽帧、不跑音频。'
     + '两条流水线并行跑，声音通常更快出结果。'
-    + '可以用 only 指定只做画面或只做声音；传图片时 only 无意义。',
+    + '可以用 only 指定只做画面或只做声音；传图片时 only 无意义。'
+    + '声音侧默认复用同内容、同参数、同脚本/依赖条件的结果；audio.reused=true 会标明来源，传 reuse:false 强制重算。',
   parameters: {
     type: 'object',
     properties: {
@@ -2937,6 +2993,7 @@ const analyzeTool = {
       timeoutSec: { type: 'integer', minimum: 30, maximum: 7200, description: '单次模型调用超时秒数，默认取配置（600）。' },
       summary: { type: 'boolean', description: '画面是否让模型写摘要，默认 true。' },
       waitSeconds: { type: 'integer', minimum: 30, maximum: 3600, description: '最多等多少秒，默认 900。' },
+      reuse: { type: 'boolean', description: '默认 true：同一条本地内容、同一组参数/脚本/模型条件可复用声音侧已有结果；传 false 强制重新分析声音。' },
     },
     required: ['source'],
   },
@@ -3008,6 +3065,7 @@ const analyzeTool = {
       if (a) {
         lines.push('')
         lines.push('【声音】')
+        if (a.reused) lines.push('  ♻ 复用已有声音结果（来源任务 ' + (a.reuseFromJob || '-') + '，key ' + (a.reuseKey || '-') + '）')
         if (a.duration) lines.push('  时长 ' + Number(a.duration).toFixed(1) + ' 秒')
         if (a.transcript) {
     // 2026-11-28：不再截断到 200 字。
@@ -3128,6 +3186,7 @@ const analyzeTool = {
       numPredict: args && args.numPredict,
       timeoutSec: args && args.timeoutSec,
       concurrency: args && args.concurrency,
+      reuse: args && args.reuse !== false,
     })
     const waitSeconds = Math.max(30, Math.min(3600, Number(args && args.waitSeconds) || 900))
     const finished = await waitForAnalyze(job, waitSeconds * 1000)
@@ -4259,6 +4318,272 @@ function prepareClipRequest(body) {
 
 const PROSODY_ROOT = process.env.XIYOUNG_PROSODY_ROOT || path.join(TOOLBOX_HOME, 'prosody')
 const PROSODY_SCRIPT = fileURLToPath(new URL('./lib/prosody.py', import.meta.url))
+// P2：韵律结果复用索引。任务输出目录单独按内容哈希映射，索引本身只存小元数据。
+const PROSODY_CACHE_ROOT = process.env.XIYOUNG_PROSODY_CACHE_DIR
+  ? path.resolve(String(process.env.XIYOUNG_PROSODY_CACHE_DIR))
+  : path.join(TOOLBOX_HOME, 'cache', 'prosody')
+const PROSODY_REUSE_INDEX_PATH = path.join(PROSODY_CACHE_ROOT, 'reuse-index.json')
+const PROSODY_REUSE_MAX_ENTRIES = 500
+
+/** 固定脚本内容哈希：改算法或修复即让所有历史缓存失效。 */
+function prosodyScriptHash() {
+  try {
+    return createHash('sha256').update(readFileSync(PROSODY_SCRIPT)).digest('hex')
+  } catch {
+    return null
+  }
+}
+
+let _prosodyRuntimeInfoCache = { at: 0, value: null }
+
+/**
+ * 运行时与依赖版本（60 秒缓存）：换 Python/依赖会让结果 key 改变。
+ * 用一次 Python 子进程同时取版本，避免每个包各起一次进程。
+ */
+function prosodyRuntimeInfo() {
+  const now = Date.now()
+  if (_prosodyRuntimeInfoCache.value && now - _prosodyRuntimeInfoCache.at < 60000) {
+    return _prosodyRuntimeInfoCache.value
+  }
+  const code = [
+    'import sys, json, importlib.metadata as m',
+    'mods = ["numpy", "librosa", "soundfile", "scipy", "sherpa_onnx", "zhconv", "onnxruntime", "webrtcvad", "silero_vad"]',
+    'out = {}',
+    'for name in mods:',
+    '    try: out[name] = m.version(name)',
+    '    except Exception:',
+    '        try: out[name] = getattr(__import__(name), "__version__", None)',
+    '        except Exception: out[name] = None',
+    'print(json.dumps({"python": sys.version.split()[0], "executable": sys.executable, "packages": out}, sort_keys=True))',
+  ].join('\n')
+  let value = null
+  try {
+    const r = spawnSync(PYTHON, ['-c', code], {
+      timeout: 20000, windowsHide: true, encoding: 'utf8', env: pythonEnv(),
+    })
+    if (r.status === 0) value = String(r.stdout || '').trim() || null
+  } catch {
+    value = null
+  }
+  _prosodyRuntimeInfoCache = { at: now, value }
+  return value
+}
+
+function prosodyModelFileState(env) {
+  const out = []
+  const add = (file) => {
+    if (!file) return
+    try {
+      const st = statSync(file)
+      out.push({ file, size: st.size, mtimeMs: Math.round(st.mtimeMs) })
+    } catch {
+      out.push({ file, missing: true })
+    }
+  }
+  const senseDir = env.XIYOUNG_SENSEVOICE_DIR
+    || path.join(homedir(), '.dsh', 'speech-to-text', 'sensevoice', 'models', 'sensevoice-onnx')
+  add(path.join(senseDir, 'model.int8.onnx'))
+  add(path.join(senseDir, 'tokens.txt'))
+  const punctDirs = [env.XIYOUNG_PUNCTUATION_DIR, path.join(TOOLBOX_HOME, 'models', 'punct-ct-transformer')]
+    .filter(Boolean)
+  for (const dir of [...new Set(punctDirs)]) {
+    add(path.join(dir, 'model.onnx'))
+    add(path.join(dir, 'tokens.json'))
+  }
+  if (env.XIYOUNG_SPEAKER_MODEL) add(env.XIYOUNG_SPEAKER_MODEL)
+  return out
+}
+
+/**
+ * 运行时/依赖/模型指纹。只取会影响韵律计算的 XIYOUNG_* 环境项，
+ * 不把 API Key 等无关秘密写进指纹；换 Python、依赖版本、模型路径或
+ * 已找到的本地模型文件状态都会改变 key。Whisper 只记录模型名（文件由运行时自己解析）。
+ */
+function prosodyRuntimeFingerprint(extraEnv = {}) {
+  const env = pythonEnv(extraEnv)
+  const relevant = /^XIYOUNG_(AUDIO_|CHANGES_|SPEAKER_(BACKEND|MODEL)$|WHISPER_|SENSEVOICE_|PUNCTUATION_|SKIP_TRANSCRIBE_ON_SILENCE$|FFMPEG$|FFPROBE$)/
+  const picked = Object.fromEntries(
+    Object.entries(env).filter(([key]) => relevant.test(key)).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
+  )
+  const runtime = {
+    runtime: prosodyRuntimeInfo(),
+    env: picked,
+    models: prosodyModelFileState(env),
+  }
+  return createHash('sha256').update(stableJsonStringify(runtime)).digest('hex')
+}
+
+function loadProsodyReuseIndex() {
+  try {
+    const raw = JSON.parse(readFileSync(PROSODY_REUSE_INDEX_PATH, 'utf8'))
+    const entries = raw && raw.entries && typeof raw.entries === 'object' ? raw.entries : {}
+    const clean = {}
+    for (const [key, value] of Object.entries(entries)) {
+      if (!value || typeof value.id !== 'string' || typeof value.outDir !== 'string') continue
+      const resultPath = path.join(value.outDir, 'prosody.json')
+      if (!existsSync(resultPath)) continue
+      clean[key] = {
+        id: value.id,
+        outDir: value.outDir,
+        source: value.source || null,
+        createdAt: Number(value.createdAt) || Date.now(),
+      }
+    }
+    return clean
+  } catch {
+    return {}
+  }
+}
+
+function saveProsodyReuseIndex(entries) {
+  try {
+    mkdirSync(PROSODY_CACHE_ROOT, { recursive: true })
+    writeFileSync(PROSODY_REUSE_INDEX_PATH, JSON.stringify({
+      version: 'prosody-reuse-v1',
+      entries,
+    }, null, 2), 'utf8')
+  } catch {
+    /* best effort：索引不可写只影响复用，不影响真实分析 */
+  }
+}
+
+function pruneProsodyReuseIndex() {
+  try {
+    if (!existsSync(PROSODY_REUSE_INDEX_PATH)) return
+    saveProsodyReuseIndex(loadProsodyReuseIndex())
+  } catch {
+    /* best effort */
+  }
+}
+
+function registerProsodyReuse(key, sourceJob, sourceOutDir, source) {
+  if (!key || !sourceJob || !sourceOutDir) return
+  try {
+    mkdirSync(PROSODY_CACHE_ROOT, { recursive: true })
+    const entries = loadProsodyReuseIndex()
+    entries[key] = {
+      id: sourceJob.id,
+      outDir: sourceOutDir,
+      source: source || null,
+      createdAt: Date.now(),
+    }
+    const ordered = Object.entries(entries)
+      .sort((a, b) => (b[1].createdAt || 0) - (a[1].createdAt || 0))
+      .slice(0, PROSODY_REUSE_MAX_ENTRIES)
+    saveProsodyReuseIndex(Object.fromEntries(ordered))
+  } catch {
+    /* best effort */
+  }
+}
+
+function prosodyReuseFiles(fromDir, toDir) {
+  mkdirSync(toDir, { recursive: true })
+  let copied = 0
+  for (const name of ['prosody.json', 'prosody.md', 'transcript.raw.json', 'anchors.json']) {
+    const src = path.join(fromDir, name)
+    if (existsSync(src)) {
+      copyFileSync(src, path.join(toDir, name))
+      copied += 1
+    }
+  }
+  return copied
+}
+
+function clearProsodyResultFiles(outDir) {
+  for (const name of ['prosody.json', 'prosody.md', 'transcript.raw.json', 'anchors.json']) {
+    try { unlinkSync(path.join(outDir, name)) } catch { /* 不存在或无权限时保留原状 */ }
+  }
+}
+
+/**
+ * 把一次调用的参数收成稳定形状。只包含会影响 prosody.py 的字段；
+ * 语义分析、曲线采样、是否返回原始 speaker 都不影响底层测量，不进入 key。
+ */
+function canonicalProsodyOptions(options = {}) {
+  const out = {}
+  const numeric = ['start', 'duration', 'f0Min', 'f0Max', 'hop', 'minPauseSec',
+    'loudnessFloorDb', 'loudnessCeilDb', 'minGapSec', 'pitchJumpSemitone', 'registerMaxSemitone']
+  for (const key of numeric) {
+    const raw = options[key]
+    if (raw === undefined || raw === null || raw === '') { out[key] = null; continue }
+    const n = Number(raw)
+    out[key] = Number.isFinite(n) ? n : String(raw)
+  }
+  out.noSpeaker = options.noSpeaker === true
+  out.noTranscribe = options.noTranscribe === true
+  out.language = options.language ? String(options.language) : null
+  return out
+}
+
+/**
+ * 返回 { key, reuse }。本地输入才有 key；没有命中时 key 仍返回，供真实分析成功后入索引。
+ * URL / B 站链接由调用方下载到本地后传实际文件，不能凭 URL 文本命中。
+ * allowHit=false 用于显式强制重算：仍然算 key，重算结果会替换旧条目。
+ */
+async function findProsodyReuse({ sourcePath, options, comparePath = null, baselinePath = null, allowHit = true }) {
+  const canonical = canonicalProsodyOptions(options)
+  const extraEnv = Object.assign({}, modelEnvOverrides(options), changesEnvOverrides(options))
+  const key = await buildProsodyReuseKey({
+    sourcePath,
+    options: canonical,
+    comparePath,
+    baselinePath,
+    scriptHash: prosodyScriptHash(),
+    runtimeFingerprint: prosodyRuntimeFingerprint(extraEnv),
+  })
+  if (!key) return { key: null, reuse: null }
+  if (!allowHit) return { key, reuse: null }
+  const entry = loadProsodyReuseIndex()[key]
+  if (!entry) return { key, reuse: null }
+  const job = prosodies.get(entry.id)
+  if (!job) {
+    try {
+      let meta = {}
+      try {
+        meta = JSON.parse(readFileSync(path.join(entry.outDir, 'job.json'), 'utf8'))
+      } catch { /* toolbox_analyze 的声音结果目录没有 job.json，从 entry 取来源 */ }
+      const summary = JSON.parse(readFileSync(path.join(entry.outDir, 'prosody.json'), 'utf8')).summary
+      if (!summary) return { key, reuse: null }
+      return {
+        key, reuse: {
+          job: {
+            id: meta.id || entry.id,
+            source: meta.source || entry.source || null,
+            outDir: entry.outDir,
+            summary,
+            status: 'done',
+          },
+          outDir: entry.outDir,
+        },
+      }
+    } catch {
+      return { key, reuse: null }
+    }
+  }
+  if (job.status !== 'done') return { key, reuse: null }
+  return { key, reuse: { job, outDir: entry.outDir } }
+}
+
+/** 工具与 HTTP 路由共用：先查复用，再把命中的只读副本交给 startProsody。 */
+async function startProsodyWithReuse(sourcePath, options = {}) {
+  const canonical = canonicalProsodyOptions(options)
+  const found = await findProsodyReuse({
+    sourcePath,
+    options: canonical,
+    comparePath: options.compare || null,
+    baselinePath: options.baseline || null,
+    allowHit: options.reuse !== false,
+  })
+  // 查复用期间会 await；必须在真正入队前复查，避免两个调用同时启动。
+  const running = activeProsody()
+  if (running) throw new Error('已有韵律分析在运行（' + running.id + '），请用 toolbox_job({ id }) 查询')
+  return startProsody(sourcePath, {
+    ...options,
+    ...canonical,
+    reuseMatch: found.reuse,
+    reuseKey: found.key,
+  })
+}
 
 /** @type {Map<string, any>} */
 const prosodies = new Map()
@@ -4278,6 +4603,9 @@ function publicProsody(job) {
     endedAt: job.endedAt || null,
     error: job.error || null,
     summary: job.summary || null,
+    reused: Boolean(job.reused),
+    reuseKey: job.reused ? job.reuseKey || null : null,
+    reuseFromJob: job.reused ? job.reuseFromJob || null : null,
     outDir: job.outDir,
     log: job.log.slice(-120)
   }
@@ -4327,10 +4655,47 @@ function startProsody(source, options = {}) {
     log: [],
     child: null,
     logStream,
-    finalized: false
+    finalized: false,
+    reused: false,
+    reuseKey: null,
+    reuseKeyCandidate: options.reuseKey || null,
+    reuseFromJob: null
   }
   prosodies.set(id, job)
   pruneMap(prosodies)
+
+  // P2：命中复用时不重跑 Python，直接把同键结果复制到新任务目录。
+  if (options.reuseMatch && options.reuseMatch.job && options.reuseMatch.outDir) {
+    try {
+      const copied = prosodyReuseFiles(options.reuseMatch.outDir, outDir)
+      const copiedData = JSON.parse(readFileSync(path.join(outDir, 'prosody.json'), 'utf8'))
+      if (!copiedData || !copiedData.summary) throw new Error('复用结果没有 summary')
+      job.summary = copiedData.summary
+      job.reused = true
+      job.reuseKey = options.reuseKey || null
+      job.reuseFromJob = options.reuseMatch.job.id || options.reuseMatch.job.outDir || null
+      job.status = 'done'
+      job.stage = '复用结果'
+      job.endedAt = Date.now()
+      job.finalized = true
+      appendProsodyLog(job, '[prosody] 复用结果（key ' + (job.reuseKey || '-') + '，复制 ' + copied + ' 个文件）')
+      if (job.logStream) {
+        try { job.logStream.end() } catch { /* closed */ }
+        job.logStream = null
+      }
+      writeProsodyMeta(job)
+      return job
+    } catch (error) {
+      // 索引可能过期或复制失败：回退真实分析，绝不把半份缓存当结果。
+      appendProsodyLog(job, '[prosody] 复用失败，改跑真实分析：' + String(error && error.message ? error.message : error))
+      clearProsodyResultFiles(outDir)
+      job.reused = false
+      job.reuseKey = null
+      job.reuseFromJob = null
+      job.summary = null
+    }
+  }
+
   writeProsodyMeta(job)
 
   const args = [PROSODY_SCRIPT, source, '--outdir', outDir]
@@ -4383,6 +4748,10 @@ function finishProsody(job, code) {
     }
   } catch {
     job.summary = null
+  }
+  if (job.summary && !job.reused && job.reuseKeyCandidate) {
+    // 只有完整成功的结果进入复用索引；失败或旧脚本不污染后续命中。
+    registerProsodyReuse(job.reuseKeyCandidate, job, job.outDir, job.source)
   }
   if (job.summary) {
     job.status = 'done'
@@ -4452,6 +4821,9 @@ function loadProsodies() {
         endedAt: meta.endedAt || null,
         error: summary ? null : (meta.error || '上次运行被中断'),
         summary,
+        reused: meta.reused === true,
+        reuseKey: meta.reused === true ? (meta.reuseKey || null) : null,
+        reuseFromJob: meta.reused === true ? (meta.reuseFromJob || null) : null,
         log: [],
         child: null,
         logStream: null,
@@ -4515,6 +4887,9 @@ function loadAnalyzes() {
         error: ok ? null : (meta.error || '上次运行被中断'),
         audioState: null,
         videoState: null,
+        audioReused: meta.audioReused === true,
+        audioReuseKey: meta.audioReused === true ? (meta.audioReuseKey || null) : null,
+        audioReuseFromJob: meta.audioReused === true ? (meta.audioReuseFromJob || null) : null,
         log,
         children: [],
         child: null,
@@ -5202,6 +5577,10 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
       : '未返回逐帧曲线；需要时传 includeCurves: true（可配 curveStep 降采样），或读 ' + path.join(job.outDir, 'prosody.json'),
     error: job.error || null,
     note: job.status === 'done' ? null : '任务仍在运行；用 toolbox_job({ id }) 查询。',
+    // P2：复用结果也要明确标出，不能伪装成新分析。
+    reused: Boolean(job.reused),
+    reuseKey: job.reused ? (job.reuseKey || null) : null,
+    reuseFromJob: job.reused ? (job.reuseFromJob || null) : null,
     log: job.log.slice(-12)
   }
 }
@@ -5230,6 +5609,8 @@ const prosodyAnalyzeTool = {
     + '默认做繁简归一和标点还原（audio.postprocess: false 可关）；后处理状态见 transcriptPostprocess，降级时保留原转写并给 caveat。'
     + '标点由文本模型预测，不是逐字校对或音频对齐，不保证准确；可用原始转写对照。'
     + '这样文本和"抖"能对上。没有 SenseVoice 模型时会跳过转写，不影响分析。'
+    + '默认对同一条本地内容、同一组参数、同一脚本/依赖/模型条件的结果做复用；'
+    + '回执 reused=true 会标明来源任务和 key，传 reuse:false 可强制重新分析。'
     + '另外会算说话人嵌入（默认 auto：有 CAM++ 用 CAM++，否则 Resemblyzer）：传 compare 参数（另一段音频）就返回两者的余弦相似度，'
     + '用来判断是不是同一个人。判据按后端分开（不能混用）：campplus 同人 ≥0.70、异人 <0.50；'
     + 'resemblyzer 同人 ≥0.78、异人 <0.62；4 秒以下判「不像」不可信，看 caveats。'
@@ -5268,7 +5649,8 @@ const prosodyAnalyzeTool = {
       registerMaxSemitone: { type: 'number', minimum: 2, maximum: 36, description: '换腔判定的最大偏移半音，默认取配置（12.0）。' },
       noSpeaker: { type: 'boolean', description: '跳过说话人嵌入（默认装了 resemblyzer 就算）。' },
       baseline: { type: 'string', description: '基线文件路径（labels.json 或 batch.json）。给了就算相对量：z 分数和分位数，而不是绝对 Hz。' },
-      allowDirectUrl: { type: 'boolean', description: '下载白名单开关：默认只允许 B 站链接；其它 http/https 直链需显式传 true 才下载。' }
+      allowDirectUrl: { type: 'boolean', description: '下载白名单开关：默认只允许 B 站链接；其它 http/https 直链需显式传 true 才下载。' },
+      reuse: { type: 'boolean', description: '默认 true：同一条本地文件内容、同一组参数/脚本/模型条件可复用已有结果。传 false 强制重新分析。' }
     },
     required: ['source']
   },
@@ -5328,6 +5710,9 @@ const prosodyAnalyzeTool = {
         curves: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         error: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         note: { oneOf: [{ type: 'string' }, { type: 'null' }] },
+        reused: { type: 'boolean' },
+        reuseKey: { oneOf: [{ type: 'string' }, { type: 'null' }] },
+        reuseFromJob: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         log: { type: 'array' }
       }
     },
@@ -5342,6 +5727,9 @@ const prosodyAnalyzeTool = {
         lines.push('')
       }
       lines.push('韵律分析完成（' + value.prosodyId + '）：' + (s.duration || 0).toFixed(2) + ' 秒')
+      if (value.reused) {
+        lines.push('♻ 本次结果由同内容、同条件的已分析结果复用（key：' + (value.reuseKey || '-') + '，来源任务：' + (value.reuseFromJob || '-') + '）')
+      }
       lines.push(...metricWarningLines(value.metricWarnings))
     // 2026-11-28：一句话概览放最前。
     // 使用者反馈「27 个数字一个没看，只看四五个，但没人告诉我该看哪几个」。
@@ -5633,7 +6021,7 @@ const prosodyAnalyzeTool = {
       if (parsedCompare && parsedCompare.kind === 'local') comparePath = parsedCompare.path
       else if (parsedCompare && parsedCompare.kind === 'url') comparePath = parsedCompare.url
     }
-    const job = startProsody(parsed.kind === 'local' ? parsed.path : parsed.url, {
+    const job = await startProsodyWithReuse(parsed.kind === 'local' ? parsed.path : parsed.url, {
       start: args && args.start,
       duration: args && args.duration,
       compare: comparePath,
@@ -5649,7 +6037,8 @@ const prosodyAnalyzeTool = {
       pitchJumpSemitone: args && args.pitchJumpSemitone,
       registerMaxSemitone: args && args.registerMaxSemitone,
       baseline: args && args.baseline ? String(args.baseline).trim().replace(/^"(.*)"$/, '$1').trim() : null,
-      allowDirectUrl: args && args.allowDirectUrl === true
+      allowDirectUrl: args && args.allowDirectUrl === true,
+      reuse: args && args.reuse !== false
     })
     const finished = await waitForProsody(job, 180000)
     const result = prosodyToolResult(
@@ -5984,6 +6373,8 @@ function cleanKind(kind, options = {}) {
     }
   }
 
+  // 结果被清理后同步去掉失效索引，避免日后查复用命中已删任务。
+  if ((kind === 'prosody' || kind === 'analyze') && removedJobs > 0) pruneProsodyReuseIndex()
   return { ok: true, kind, freedBytes: freed, touched, removedJobs }
 }
 
@@ -7806,9 +8197,10 @@ const DOWNLOADABLE_MODELS = {
         }
         const running = activeProsody()
         if (running) return sendJson(res, 409, { error: '已有分析在跑，请等它结束', prosodyId: running.id })
-        const job = startProsody(parsed.kind === 'local' ? parsed.path : parsed.url, {
+        const job = await startProsodyWithReuse(parsed.kind === 'local' ? parsed.path : parsed.url, {
           start: body.start,
-          duration: body.duration
+          duration: body.duration,
+          reuse: body.reuse !== false
         })
         return sendJson(res, 200, { prosodyId: job.id })
       } catch (error) {
@@ -8371,6 +8763,7 @@ const DOWNLOADABLE_MODELS = {
           duration: body.duration,
           maxSheets: body.maxSheets,
           concurrency: body.concurrency,
+          reuse: body.reuse !== false,
         })
         return sendJson(res, 200, { analyzeId: job.id })
       } catch (error) {
