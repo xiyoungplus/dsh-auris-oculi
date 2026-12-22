@@ -1,7 +1,10 @@
 # Auris Oculi 感知工具箱 · 项目交接书
 
+> **历史交接资料（最后对应 0.26.0 / semantic-first，2026-11-29）。**
+> 当前 0.32.0 的行为以 [README](../README.md)、[TOOLS](TOOLS.md)、[CONFIG](CONFIG.md)、[CHANGELOG](../CHANGELOG.md) 为准；本文只保留当时的实现与失败记录。
+>
 > 交接日期：2026-11-29
-> 当前版本：**0.26.0**（semantic-first 分支）
+> 当时版本：**0.26.0**（semantic-first 分支）
 > 上一位负责人：lead（AI agent）
 > 交接目的：方向大改（语义优先），更新文档，准备合并
 
@@ -17,7 +20,7 @@
 
 这不是技术不够，是信噪比到头了。详见「四、已知的失败结论」。
 
-**当前方向（semantic-first，2026-11-29 定稿）**：语义为主（带原文依据的语言特征），
+**当时方向（semantic-first，2026-11-29 定稿）**：语义为主（带原文依据的语言特征），
 声学降为佐证和客观测量。已砍掉 5 个为「训练情绪模型」而建的工具，
 工具数从 13 降到 8。详见 [CHANGELOG](../CHANGELOG.md) 的「未发布」条目。
 
@@ -212,7 +215,7 @@ sys.path.insert(0, HERE)   # import prosody
 
 ---
 
-## 三、当前交付状态（0.26.0，semantic-first 分支）
+## 三、当时交付状态（0.26.0，semantic-first 分支）
 
 ### 工具（8 个，semantic-first 后）
 

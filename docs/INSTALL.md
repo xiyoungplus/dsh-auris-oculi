@@ -13,14 +13,14 @@
 ### A. 从 npm（推荐）
 
 ```bash
-npm install -g dsh-auris-oculi
+dsh plugin --profile web add dsh-auris-oculi
 ```
 
-然后在 DSH 的 Plugins 面板里启用。
+然后在 DSH 的插件面板里启用；配置与诊断在 **设置 → Auris Oculi 感知工具箱**。
 
 ### B. DSH 界面
 
-DSH → **Plugins → Add plugin** → 选插件文件夹。
+DSH 插件面板的添加插件入口（以当前宿主版本界面为准）。
 
 ### C. 手动 link（开发用，改代码立刻生效）
 
@@ -380,46 +380,30 @@ npm view dsh-auris-oculi version
 ## 2.2 发布前自检
 
 ```bash
-# 1) 语法
-node --check index.js
-node --check client.js
-
-# 2) Python 脚本语法
-python -c "import ast; [ast.parse(open(p,encoding='utf-8').read()) for p in ['prosody.py','batch_import.py','video_watch.py']]; print('ok')"
-
-# 3) 看会打包哪些文件（这一步不会真的发布）
+npm test
+npm run audit:market
 npm pack --dry-run
 ```
 
-`npm pack --dry-run` 会列出所有会进包的文件和总大小。确认清单对，再发。
+`npm test` 是默认回归门槛；`audit:market` 核对实际 npm dry-run 清单和发布声明。`npm pack --dry-run` 只列文件，不会发布。
 
 ## 2.3 发布
 
-```bash
-# 打一个真实的 tarball 先看看（可选）
-npm pack
-tar -tzf dsh-auris-oculi-0.2.0.tgz
+统一走 **npm staged package → 用户审核 2FA → 核实公开 → GitHub Release**：
 
-# 正式发
-npm publish
-```
-
-发布成功后会打印：
-
-```text
-+ dsh-auris-oculi@0.2.0
-```
+1. 助手先 `npm stage publish --tag latest --access public`，用 `npm stage list --json` 确认 `status: staged` 并记录 stage ID。
+2. 由维护者在 npm 的 Staged Packages 页面审核，或自行执行 `npm stage approve <stage-id>` 完成 2FA。助手不直接 `npm publish`、不代审、不接触长期 token。
+3. 审核公开后，用 `npm view dsh-auris-oculi version dist-tags.latest gitHead` 核实；再创建正式 GitHub Release，tag 指向对应提交。
+4. 只有 npm 已公开才说“已发布”；npm 暂存成功不等于已上线。`scripts/release.mjs` 的完整路径会调用 `npm publish`，不要直接运行它。
 
 ## 2.4 之后每次更新
 
 ```bash
-npm version patch     # 0.1.0 → 0.1.1（修 bug）
-npm version minor     # 0.1.0 → 0.2.0（加功能）
-npm version major     # 0.1.0 → 1.0.0（不兼容改动）
-npm publish
+# 更新版本号与 CHANGELOG → npm test / npm run audit:market → 提交并推送 → 打 tag
+# → npm stage publish → 用户审核 2FA → 核实公开版本 → GitHub Release
 ```
 
-`npm version` 会自动改 `package.json` 并打 git tag。
+不要直接 `npm publish`，也不要让 npm 与 GitHub Release 出现版本错位。
 
 ## 2.5 常见问题
 

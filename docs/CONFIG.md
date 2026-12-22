@@ -58,7 +58,7 @@ OpenAI 兼容 / DSH 会离开本机；语义语言特征（`prosody_analyze` 的
 3. 如果一定要改 `config.json`：`dshProvider` 只能填配置页下拉框里出现过的值，
    验证方法是 `/xiyoungtools/health` 返回的 `dshModels[].provider` 里能找到它。
 
-相关故障的修复记录见 [CHANGELOG](CHANGELOG.md) 的 a4a082b 一条。
+相关故障的修复记录见 [CHANGELOG](../CHANGELOG.md) 的 a4a082b 一条。
 
 实测本机：
 
@@ -163,7 +163,7 @@ POST /xiyoungtools/config { reset: true }
 
 ---
 
-### 完整清单（51 项）
+### 完整清单（53 项）
 
 分组顺序与配置页一致。括号里是内置默认值。
 
@@ -201,7 +201,7 @@ POST /xiyoungtools/config { reset: true }
 
 - `download.allowDirectUrl` = `false`
 
-**audio**（11 项）
+**audio**（12 项）
 
 - `audio.chunkSec` = `8.0`
 - `audio.overlapSec` = `0.5`

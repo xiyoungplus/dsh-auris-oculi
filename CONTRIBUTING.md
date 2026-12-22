@@ -49,8 +49,7 @@
 | `qwen3-vl:4b` 返回空 | 已知 | 请用 `qwen3.5:4b` |
 | `webrtcvad` 装不上 | 已知 | 必须用 `webrtcvad-wheels` |
 
-完整清单见 `docs/HANDOVER.md` 的「四、已知的失败结论」，
-以及 `docs/` 下的两份实测报告。
+完整历史实验见 [docs 文档索引](docs/README.md) 的「研究、验证与历史快照」。
 
 ---
 
@@ -74,17 +73,18 @@ New-Item -ItemType Junction -Path "$prof\node_modules\dsh-auris-oculi" `
 
 ### 跑测试
 
-**改完代码必须跑这四条**：
+**默认回归先跑 `npm test`**（当前包含 smoke、Host、配置审计、P1 分人契约、P5 指标边界、P2 复用和 perceptionSummary 测试）。涉及 Python、真实模型或发布时再补：
 
 ```powershell
-node scripts/test-host.mjs                      # 路由/配置/清理/编码/多后端
-node scripts/smoke.mjs                          # client.js 真渲染
-node scripts/audit-config.mjs                   # 配置项三处齐检查
+npm test
+npm run audit:market                            # 实际 npm dry-run 清单与发布声明
 python scripts/test_requirements.py             # 需求回归（语义/非言语/探测等）
+python scripts/test_oscillation.py              # 音高振荡 / 滑移
+python scripts/test_postprocess.py              # 转写后处理回归
 python scripts/regression_content_class.py      # nonverbal 分类（需要 testdata/）
-python scripts/test_oscillation.py              # 音高振荡 / 滑移（六条合成音频，自包含）
-node scripts/test-envcard.mjs                   # 安装卡片：状态分支、严格判 true、后端契约
-node scripts/mutate-envcard.mjs                 # 变异测试：故意改坏 7 处，确认会红
+node scripts/test-envcard.mjs                   # 安装卡片
+node scripts/mutate-envcard.mjs                 # 变异测试
+npm run test:reuse-e2e                          # 可选，需要带 librosa 的 Python，约 50 秒
 ```
 
 `regression_content_class.py` 依赖 `testdata/`（44 MB 测试音频），
