@@ -81,6 +81,7 @@ npm run audit:market                            # 实际 npm dry-run 清单与�
 python scripts/test_requirements.py             # 需求回归（语义/非言语/探测等）
 python scripts/test_oscillation.py              # 音高振荡 / 滑移
 python scripts/test_postprocess.py              # 转写后处理回归
+python scripts/test_sound_map.py                # 2 秒声音地图字段/CSV
 python scripts/regression_content_class.py      # nonverbal 分类（需要 testdata/）
 node scripts/test-envcard.mjs                   # 安装卡片
 node scripts/mutate-envcard.mjs                 # 变异测试

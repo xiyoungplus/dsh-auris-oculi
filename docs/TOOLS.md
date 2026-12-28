@@ -104,7 +104,11 @@ media_clip({ source: "audio.mp3", start: 83.5, end: 120 })
 prosody_analyze({ source: "a.wav" })
 prosody_analyze({ source: "BV1xx411c7mD", start: 60, duration: 120 })
 prosody_analyze({ source: "a.wav", semantic: true })   // 加语言特征
+prosody_analyze({ source: "movie.mp4", soundMap: true }) // 整片 2 秒声音地图；跳过转写/声纹/MFCC
+toolbox_analyze({ source: "movie.mp4", only: "audio", soundMap: true })
 ```
+
+**全片声音地图（soundMap）**：`soundMap:true` 是给两小时影片先找歌/找人声的便宜第一遍。按 **2 秒/格** 输出 `soundMap.bins[]`：`start`/`end`、`dbFS`（本格 RMS dBFS）、`voiceRatio`（VAD 非静音帧占比）、`hasVoice`、`f0Median`（有基频帧的中位数，没有就 null）、`singingLike`。同时落一份 `sound-map.csv`（路径在 `soundMap.csvFile`）；`soundMap.singingRuns` 是连续 >=2 格（至少 4 秒）的疑似唱段。`singingLike` 是保守规则粗筛，不是概率；短促唱句可能漏掉，单格只用于定位，不能替代细听或完整分析。地图模式不会生成转写、声纹或 MFCC；挑中后用 `start`/`duration` 再跑正常 `prosody_analyze`。
 
 默认 `detail:"brief"` 先返回 `perceptionSummary` + 转写，不铺开全部数字。需要完整声学指标时传 `detail:"full"`；此时仍返回下面四组：
 
@@ -133,6 +137,8 @@ prosody_analyze({ source: "a.wav", semantic: true })   // 加语言特征
 **结果复用（P2）**：默认对**同一条本地文件（同路径、内容未变）、同一组有效参数、同一 `prosody.py` 脚本、同一 Python/依赖版本与模型文件状态**的结果做复用，不重跑 Python；回执 `reused: true` 并带 `reuseKey`（内容安全键）和 `reuseFromJob`（来源任务）。`reuse: false` 强制重新分析；换文件内容、区间/语言/f0/变化阈值、compare/baseline、脚本或模型条件会自动失效。compare/baseline 没有本地内容指纹时宁可不复用。`semantic:true` 的语言模型分析是独立步骤，仍按需执行。复用仍创建新的 `prosodyId` 目录，复制 `prosody.json`/`prosody.md`/`transcript.raw.json`/`anchors.json`，不把旧 id 冒充当新任务。索引在 `$DSH_HOME/xiyoungtools/cache/prosody/reuse-index.json`（`XIYOUNG_PROSODY_CACHE_DIR` 可改），旧任务被 `toolbox_cache_clean` 删除后失效条目会被修剪。`prosody_analyze` 的直链/ B 站链接不按 URL 文本复用（先下载到本地）；`toolbox_analyze` 下载后的实际文件可按内容命中声音侧复用，回执 `audioReused`/`audio.reused` 标出来源。换模型或参数若指纹未覆盖，仍可显式 `reuse:false` 强制重算。
 
 **同时会做**：转写（SenseVoice）、变化点检测、内容类型判断（含非言语）、说话人嵌入。
+
+**句级唱歌提示**：正常转写时 `segments[]` 每句增加 `voicedRatio`、`switchPerSec`、`singingLike`（高浊音、低切换、有微颤；整段判成 singing 时也会补上）。回执会单列“疑似在唱的句子”，提醒**不要当台词引用**；它不是歌词语音校对，引用前仍要核对原音频。`prosody_analyze` 与 `toolbox_analyze` 声音侧都会显示这个提示。
 
 ---
 

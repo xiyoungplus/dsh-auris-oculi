@@ -1412,6 +1412,23 @@ def transcribe_sensevoice(wav_path, model, tokens, language="zh"):
     return final_text, [_shrink_to_chars(s) for s in cleaned], status
 
 
+def _is_singing_like(voiced_ratio, switch_per_sec, jitter_med, duration, min_duration=1.0,
+                     voiced_min=0.90, switch_max=0.8, jitter_min=0.15):
+    """短窗也能用的“像在唱”规则提示。
+
+    沿用 detect_singing 的三个实测信号：高浊音、低状态切换、仍有微颤。
+    这里不是概率分类，只用于给句/2 秒格加一个可复核的提示；单格太短，
+    不能拿它替代完整细听。
+    """
+    return bool(
+        duration >= min_duration
+        and voiced_ratio >= voiced_min
+        and switch_per_sec < switch_max
+        and jitter_med is not None
+        and jitter_med >= jitter_min
+    )
+
+
 def attach_segments(segments, a, times):
     """给每个转写分段补上那段时间的韵律数字，让文本和"抖"对得上。"""
     if not segments:
@@ -1420,6 +1437,7 @@ def attach_segments(segments, a, times):
     st = a["semitone"]
     jt = a["pitchOscillation"]
     db = a["db"]
+    state = a["state"]
     out = []
     for seg in segments:
         lo, hi = seg["start"], seg["end"]
@@ -1437,6 +1455,20 @@ def attach_segments(segments, a, times):
             item["pitchOscillationMedian"] = round(float(np.median(seg_jt)), 3) if len(seg_jt) else None
             item["pitchOscillationMax"] = round(float(np.max(seg_jt)), 3) if len(seg_jt) else None
             item["dbMedian"] = round(float(np.median(db[m])), 1) if m.any() else None
+            seg_state = state[m]
+            seg_dur = max(0.0, hi - lo)
+            if len(seg_state):
+                voiced_ratio = float(np.mean(seg_state == "voiced"))
+                switches = sum(1 for k in range(1, len(seg_state)) if seg_state[k] != seg_state[k - 1])
+                switch_per_sec = switches / max(0.001, seg_dur)
+                jitter_med = item.get("pitchOscillationMedian")
+                item["voicedRatio"] = round(voiced_ratio, 3)
+                item["switchPerSec"] = round(switch_per_sec, 2)
+                item["singingLike"] = _is_singing_like(
+                    voiced_ratio, switch_per_sec, jitter_med, seg_dur
+                )
+            else:
+                item["singingLike"] = False
         out.append(item)
     return out
 
@@ -2364,14 +2396,23 @@ def speaking_rate(segments, duration):
     }
 
 
-def analyze(y, sr, hop_s=0.01, fmin=75.0, fmax=400.0):
+def analyze(y, sr, hop_s=0.01, fmin=75.0, fmax=400.0, fast_pitch=False):
     """返回逐帧的曲线表。帧率由 hop_s 决定（默认 100 帧/秒）。"""
     import librosa
 
     hop = max(1, int(round(sr * hop_s)))
     n_fft = 2048
 
-    f0, voiced_prob = track_pitch(y, sr, hop, n_fft, fmin, fmax)
+    if fast_pitch:
+        # 声音地图只需要稳定的基频中位数，不值得跑 pyin 的 Viterbi 解码；
+        # YIN 在 20 帧/秒下是毫秒级，2 小时音频也能做便宜的第一遍。
+        fy = librosa.yin(y, fmin=fmin, fmax=fmax, sr=sr,
+                         frame_length=n_fft, hop_length=hop)
+        fy = np.asarray(fy, dtype=float)
+        f0 = np.where((fy >= fmin) & (fy <= fmax), fy, np.nan)
+        voiced_prob = None
+    else:
+        f0, voiced_prob = track_pitch(y, sr, hop, n_fft, fmin, fmax)
     times = librosa.times_like(f0, sr=sr, hop_length=hop)
 
     rms = librosa.feature.rms(y=y, frame_length=n_fft, hop_length=hop)[0]
@@ -2540,6 +2581,9 @@ def analyze(y, sr, hop_s=0.01, fmin=75.0, fmax=400.0):
         _med = float(np.median(_voiced_vals))
         if _range_st < 3.0 and _med <= _fmin * 1.15:
             _osc_disabled = True
+    if fast_pitch:
+        # 地图用逐 2 秒格的小窗估计 singing 信号，不在整条音频上逐帧做带通。
+        _osc_disabled = True
 
     # 预先算半音序列（相对全片中位）
     st_seq = np.full(len(f0), np.nan)
@@ -3628,6 +3672,162 @@ def detect_singing(a, summary):
                         "拿它当说话的语气样本会污染数据。" % (voiced_ratio * 100)),
         }
     return None
+
+
+def _bin_pitch_jitter(f0, times, lo, hi, hop_s, ref_hz):
+    """2 秒格内的轻量音高振荡估计；只用于 singingLike 的粗筛。"""
+    import numpy as _np
+    if ref_hz <= 0 or hop_s <= 0:
+        return None
+    m = (times >= lo) & (times < hi)
+    vals = _np.asarray(f0[m], dtype=float)
+    if len(vals) < 10:
+        return None
+    valid = ~_np.isnan(vals)
+    if int(valid.sum()) < max(8, int(0.8 * len(vals))):
+        return None
+    try:
+        _sp = _scipy_signal()
+        if _sp is None:
+            return None
+        x = _np.arange(len(vals), dtype=float)
+        st = 12.0 * _np.log2(vals[valid] / ref_hz)
+        yi = _np.interp(x, x[valid], st)
+        yi = yi - float(_np.mean(yi))
+        fs = 1.0 / float(hop_s)
+        lo_hz = 3.0
+        hi_hz = min(9.0, fs * 0.45)
+        if hi_hz <= lo_hz * 1.2:
+            return None
+        sos = _sp.butter(2, [lo_hz / (fs / 2), hi_hz / (fs / 2)],
+                         btype="band", output="sos")
+        f = _sp.sosfiltfilt(sos, yi)
+        return round(float(_np.sqrt(_np.mean(f ** 2))), 3)
+    except Exception:
+        return None
+
+
+def build_sound_map(y, sr, a, summary, offset_sec=0.0, bin_sec=2.0):
+    """整条音频的 2 秒级声音地图（便宜的第一遍，不替代细听）。
+
+    只用已经算好的逐帧 state/f0/pitchOscillation 和原始波形能量，
+    不跑转写、声纹、MFCC、变化点。字段故意保持少：响度、有没有人声、
+    基频中位数、像不像在唱。
+    """
+    import numpy as _np
+
+    duration = len(y) / float(sr) if sr else 0.0
+    raw_times = a.get("times")
+    times = _np.asarray(raw_times if raw_times is not None else [], dtype=float)
+    state = a.get("state")
+    f0 = a.get("f0")
+    if state is None or f0 is None or len(times) == 0:
+        return {
+            "version": "sound-map-v1",
+            "binSec": float(bin_sec),
+            "durationSec": round(duration, 2),
+            "offsetSec": round(float(offset_sec or 0.0), 2),
+            "bins": [],
+            "singingRuns": [],
+            "note": "声音地图没有可用的逐帧分析，未生成。",
+        }
+
+    bins = []
+    n_bins = int(_np.ceil(duration / float(bin_sec))) if duration > 0 else 0
+    for i in range(n_bins):
+        lo = i * float(bin_sec)
+        hi = min(duration, lo + float(bin_sec))
+        m = (times >= lo) & (times < hi)
+        st = state[m]
+        f0v = f0[m]
+        f0v = f0v[~_np.isnan(f0v)]
+        voice_ratio = float(_np.mean(st != "silence")) if len(st) else 0.0
+        voiced_ratio = float(_np.mean(st == "voiced")) if len(st) else 0.0
+        switches = sum(1 for k in range(1, len(st)) if st[k] != st[k - 1])
+        switch_per_sec = switches / max(0.001, hi - lo)
+        f0_med = round(float(_np.median(f0v)), 1) if len(f0v) else None
+        jitter_med = _bin_pitch_jitter(
+            f0, times, lo, hi,
+            float(a.get("hop_s") or 0.0),
+            float(a.get("ref_hz") or 0.0),
+        )
+
+        i0 = max(0, int(round(lo * sr)))
+        i1 = min(len(y), int(round(hi * sr)))
+        chunk = y[i0:i1]
+        if len(chunk):
+            rms = float(_np.sqrt(_np.mean(_np.asarray(chunk, dtype=float) ** 2)))
+            db_fs = round(float(_np.clip(20.0 * _np.log10(max(rms, 1e-6)), -80.0, 0.0)), 1)
+        else:
+            db_fs = -80.0
+
+        # 地图版的 singingLike 是粗筛：阈值故意比完整分析保守，
+        # 宁可漏掉短促的唱句，也少把连续说话误标成唱歌。
+        singing = _is_singing_like(
+            voiced_ratio, switch_per_sec, jitter_med, hi - lo,
+            min_duration=1.8, voiced_min=0.97, switch_max=0.3, jitter_min=0.55,
+        )
+        bins.append({
+            "start": round(lo + float(offset_sec or 0.0), 2),
+            "end": round(hi + float(offset_sec or 0.0), 2),
+            "dbFS": db_fs,
+            "voiceRatio": round(voice_ratio, 3),
+            "hasVoice": bool(voice_ratio >= 0.05),
+            "f0Median": f0_med,
+            "singingLike": bool(singing),
+        })
+
+    runs = []
+    cur = None
+    for b in bins:
+        if b["singingLike"]:
+            if cur is None:
+                cur = {"start": b["start"], "end": b["end"], "bins": 1}
+            else:
+                cur["end"] = b["end"]
+                cur["bins"] += 1
+        elif cur is not None:
+            runs.append(cur)
+            cur = None
+    if cur is not None:
+        runs.append(cur)
+
+    # 单个 2 秒格的规则信号在连续说话上会误报；地图只把连续 >=2 格
+    # （至少 4 秒）的粗筛结果标成 singingLike。短促唱句可能漏掉，
+    # 这符合“便宜第一遍”的定位，完整分析仍由整段 singingLike 负责。
+    short = [r for r in runs if r.get("bins", 0) < 2]
+    if short:
+        for b in bins:
+            if any(r["start"] <= b["start"] and b["end"] <= r["end"] for r in short):
+                b["singingLike"] = False
+        runs = [r for r in runs if r.get("bins", 0) >= 2]
+
+    return {
+        "version": "sound-map-v1",
+        "binSec": float(bin_sec),
+        "analysisHopSec": round(float(a.get("hop_s") or a.get("hop") or 0.0), 3),
+        "durationSec": round(duration, 2),
+        "offsetSec": round(float(offset_sec or 0.0), 2),
+        "bins": bins,
+        "singingRuns": runs,
+        "note": (
+            "2 秒一格。dbFS 是本格 RMS 的 dBFS；voiceRatio 是 VAD 非静音帧占比；"
+            "f0Median 只统计有基频的帧；singingLike 是保守规则提示（高浊音、低切换、有微颤，"
+            "且至少连续 2 格/4 秒），不是概率。单格只用于定位，不能替代细听或完整分析。"
+        ),
+    }
+
+
+def write_sound_map_csv(path, sound_map):
+    import csv
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["start", "end", "dbFS", "voiceRatio", "hasVoice", "f0Median", "singingLike"])
+        for b in sound_map.get("bins") or []:
+            w.writerow([
+                b.get("start"), b.get("end"), b.get("dbFS"), b.get("voiceRatio"),
+                b.get("hasVoice"), b.get("f0Median"), b.get("singingLike"),
+            ])
 
 
 def _music_diagnose(a, summary):
@@ -5161,6 +5361,8 @@ def main():
                     help="跳过说话人嵌入（默认装了 resemblyzer 就算）")
     ap.add_argument("--no-mfcc", action="store_true",
                     help="跳过 MFCC 声纹特征")
+    ap.add_argument("--sound-map", action="store_true",
+                    help="只生成整条音频的 2 秒声音地图：跳过转写、声纹、MFCC，输出 sound-map.csv")
     ap.add_argument("--baseline", default=None,
                     help="基线文件（labels.json 或 batch.json），给了就算相对量")
     ap.add_argument("--compare", default=None,
@@ -5199,7 +5401,9 @@ def main():
     print("[prosody] 时长 %.2f 秒，采样率 %d" % (len(y) / sr, sr), flush=True)
 
     LONG_AUDIO_SEC = 300.0
-    if args.hop is not None:
+    if args.sound_map and args.hop is None:
+        args.hop = 0.05                         # 地图模式默认 20 帧/秒，便宜第一遍
+    elif args.hop is not None:
         pass                                    # 调用方显式指定，照用
     else:
         _cfg_hop = cfg_num("XIYOUNG_AUDIO_HOP", 0.01)
@@ -5214,7 +5418,39 @@ def main():
             args.hop = 0.01
 
     print("[prosody] 追踪基频（帧长 %.0fms）" % (args.hop * 1000), flush=True)
-    a = analyze(y, sr, hop_s=args.hop, fmin=args.fmin, fmax=args.fmax)
+    a = analyze(y, sr, hop_s=args.hop, fmin=args.fmin, fmax=args.fmax,
+                fast_pitch=bool(args.sound_map))
+
+    if args.sound_map:
+        print("[prosody] 全片声音地图（2 秒/格；跳过转写、声纹、MFCC）", flush=True)
+        summary = segment_summary(a, a["times"])
+        sm = build_sound_map(
+            y, sr, a, summary,
+            offset_sec=(args.start or 0.0),
+            bin_sec=2.0,
+        )
+        csv_path = os.path.join(args.outdir, "sound-map.csv")
+        sm["csvFile"] = csv_path
+        write_sound_map_csv(csv_path, sm)
+        summary["soundMap"] = sm
+        summary["analysisMode"] = "soundMap"
+        summary["transcriptStatus"] = "skipped"
+        payload = {
+            "source": args.source,
+            "decoded": wav,
+            "sampleRate": sr,
+            "hop": a.get("hop_s"),
+            "refHz": a.get("ref_hz"),
+            "summary": summary,
+            "soundMap": sm,
+            "curves": None,
+        }
+        json_path = os.path.join(args.outdir, "prosody.json")
+        with open(json_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=1)
+        print("[prosody] 已写 %s；声音地图 %d 格，疑似在唱 %d 段" % (
+            json_path, len(sm.get("bins") or []), len(sm.get("singingRuns") or [])), flush=True)
+        return
 
     print("[prosody] 汇总", flush=True)
     summary = segment_summary(a, a["times"])
@@ -5429,6 +5665,10 @@ def main():
     summary["highlights"] = pick_highlights(summary, 4)
 
     summary["contentClass"] = _classify_content(summary, transcript=transcript, transcript_status=transcript_status)
+    if segments and (summary.get("contentClass") or {}).get("kind") == "singing":
+        # 整段已判成唱时，句级也补上提示；逐句规则仍负责混合片里只标局部。
+        for _seg in segments:
+            _seg["singingLike"] = True
 
     # 背景音 / 人声 的时间定位。
     # 交接书原话是"能识别但无法分离"——分离要源分离模型，这里不装新依赖；

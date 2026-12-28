@@ -7,6 +7,12 @@
 
 ## 未发布
 
+### 全片声音地图与句级唱歌提示
+
+- `prosody_analyze({ soundMap: true })` / `toolbox_analyze({ only: "audio", soundMap: true })`：整条音频按 2 秒/格输出 `dbFS`、`voiceRatio`/`hasVoice`、`f0Median`、`singingLike`，跳过转写、声纹、MFCC，另落 `sound-map.csv`；适合长片先找歌/找人声，再传 `start`/`duration` 细查。
+- 正常转写的 `segments[]` 增加 `voicedRatio`、`switchPerSec`、`singingLike`；回执单列“疑似在唱的句子”，提示不要当台词引用。整段 singing 时逐句补标记。
+- 声音地图的 `singingLike` 是保守规则粗筛（至少连续 2 格/4 秒），不是概率；不替代细听。保留现有数字、边界和提醒。
+
 ### 文档整理
 
 - 根 README 从长篇说明精简为入口页（定位、安装、8 个工具、核心边界、文档导航）；细节留在 docs。

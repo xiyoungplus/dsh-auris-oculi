@@ -11,6 +11,7 @@ A local audio/video perception layer for DeepSeek Harness agents: verifiable tra
 
 - **Transcription** — SenseVoice or Whisper, local, with timestamps and default punctuation/simplified-Chinese postprocessing.
 - **Measurements** — pitch, loudness, spectrum, speaking rate, with per-field scope warnings.
+- **Full-length sound map** — `soundMap:true` gives a 2-second grid of loudness, voice presence, median pitch, and likely singing, so a two-hour film can be located before detailed listening.
 - **Anchors** — every text unit points back to seconds in the original audio.
 - **Vision** — video contact sheets, local/remote vision descriptions, OCR; audio/transcript cross-check annotations are not verdicts.
 - **Speaker comparison** — `speaker_compare` compares two explicit audio clips. `speaker_diarize` is an unreliable experimental grouping tool, not a trusted speaker roster.

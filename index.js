@@ -2412,6 +2412,7 @@ async function startAnalyze(source, options = {}) {
       start: options.start,
       duration: options.duration,
       noTranscribe: options.noTranscribe === true,
+      soundMap: options.soundMap === true,
     })
     const found = await findProsodyReuse({
       sourcePath: actualSource,
@@ -2445,6 +2446,7 @@ async function startAnalyze(source, options = {}) {
       if (audioOptions.start !== null) audioArgs.push('--start', String(audioOptions.start))
       if (audioOptions.duration !== null) audioArgs.push('--duration', String(audioOptions.duration))
       if (audioOptions.noTranscribe) audioArgs.push('--no-transcribe')
+      if (audioOptions.soundMap) audioArgs.push('--sound-map')
       const child = spawn(PYTHON, audioArgs, {
         cwd: ANALYZE_ROOT,
         env: pythonEnv(modelEnvOverrides(options)),
@@ -2714,7 +2716,7 @@ function analyzeToolResult(job) {
     }
   }
 
-  const audioPerception = audio ? buildPerceptionSummary({
+  const audioPerception = audio && !(summary && summary.soundMap) ? buildPerceptionSummary({
     summary,
     contentClass: audio.contentClass || (summary && summary.contentClass) || null,
     suspectedNonSpeech: Boolean(audio.suspectedNonSpeech || (summary && summary.suspectedNonSpeech)),
@@ -2737,6 +2739,7 @@ function analyzeToolResult(job) {
     // 声音侧
     audio: audio ? {
       perceptionSummary: audioPerception,
+      soundMap: (summary && summary.soundMap) || null,
       transcript: audio.transcript || null,
       transcriptStatus: audio.transcriptStatus || (summary && summary.transcriptStatus) || null,
       segments: Array.isArray(audio.segments) ? audio.segments : [],
@@ -2958,6 +2961,7 @@ const analyzeTool = {
     + '图片按扩展名识别（png/jpg/webp/bmp/gif/tif 等），走单独的识图流水线，不抽帧、不跑音频。'
     + '两条流水线并行跑，声音通常更快出结果。'
     + '可以用 only 指定只做画面或只做声音；传图片时 only 无意义。'
+    + '要整片先找歌/找人声可用 only:"audio", soundMap:true（2 秒/格，跳过转写）。'
     + '声音侧默认给 perceptionSummary（声音类型、转写是否可用、结构/变化、边界）和转写，不铺开全部数字；'
     + '需要完整指标用 prosody_analyze({ source, detail:"full" })。声音侧默认复用同内容、同参数、同脚本/依赖条件的结果；'
     + 'audio.reused=true 会标明来源，传 reuse:false 强制重算。',
@@ -2978,6 +2982,10 @@ const analyzeTool = {
         type: 'string',
         enum: ['both', 'video', 'audio'],
         description: '只做哪一路，默认 both。传图片时此项无意义。',
+      },
+      soundMap: {
+        type: 'boolean',
+        description: '只做整条音频的 2 秒声音地图（跳过转写、声纹、MFCC），适合两小时影片先找歌/找人声；配合 only:"audio" 使用。',
       },
       // 2026-12-02：去掉写死的 enum ['qwen3.5:4b']。
       // 之前 agent 没法选别的已装视觉模型（用户本机装了 Qwen3-vl:8b-instruct，
@@ -3086,7 +3094,9 @@ const analyzeTool = {
         lines.push('')
         lines.push('【声音】')
         if (a.reused) lines.push('  ♻ 复用已有声音结果（来源任务 ' + (a.reuseFromJob || '-') + '，key ' + (a.reuseKey || '-') + '）')
-        if (a.perceptionSummary) {
+        if (a.soundMap) {
+          for (const line of soundMapLines(a.soundMap)) lines.push('  ' + line)
+        } else if (a.perceptionSummary) {
           for (const line of perceptionSummaryLines(a.perceptionSummary)) lines.push('  ' + line)
         } else {
           if (a.duration) lines.push('  时长 ' + Number(a.duration).toFixed(1) + ' 秒')
@@ -3103,6 +3113,11 @@ const analyzeTool = {
     // 使用者反馈「转写印一句就断了」——截断会让人误以为只说了这些。
           lines.push('  文本：' + String(a.transcript))
           lines.push('  （自动识别，同音字可能错，引用前请核对音频）')
+        }
+        {
+          const singLines = (Array.isArray(a.segments) && a.segments.some((s) => s && s.singingLike === true))
+            ? singingSegmentLines(a.segments) : []
+          if (singLines.length) lines.push('', ...singLines)
         }
       }
       const v = value.video
@@ -3210,6 +3225,7 @@ const analyzeTool = {
       numPredict: args && args.numPredict,
       timeoutSec: args && args.timeoutSec,
       concurrency: args && args.concurrency,
+      soundMap: args && args.soundMap === true,
       reuse: args && args.reuse !== false,
     })
     const waitSeconds = Math.max(30, Math.min(3600, Number(args && args.waitSeconds) || 900))
@@ -4509,7 +4525,7 @@ function registerProsodyReuse(key, sourceJob, sourceOutDir, source) {
 function prosodyReuseFiles(fromDir, toDir) {
   mkdirSync(toDir, { recursive: true })
   let copied = 0
-  for (const name of ['prosody.json', 'prosody.md', 'transcript.raw.json', 'anchors.json']) {
+  for (const name of ['prosody.json', 'prosody.md', 'transcript.raw.json', 'anchors.json', 'sound-map.csv']) {
     const src = path.join(fromDir, name)
     if (existsSync(src)) {
       copyFileSync(src, path.join(toDir, name))
@@ -4520,7 +4536,7 @@ function prosodyReuseFiles(fromDir, toDir) {
 }
 
 function clearProsodyResultFiles(outDir) {
-  for (const name of ['prosody.json', 'prosody.md', 'transcript.raw.json', 'anchors.json']) {
+  for (const name of ['prosody.json', 'prosody.md', 'transcript.raw.json', 'anchors.json', 'sound-map.csv']) {
     try { unlinkSync(path.join(outDir, name)) } catch { /* 不存在或无权限时保留原状 */ }
   }
 }
@@ -4541,6 +4557,7 @@ function canonicalProsodyOptions(options = {}) {
   }
   out.noSpeaker = options.noSpeaker === true
   out.noTranscribe = options.noTranscribe === true
+  out.soundMap = options.soundMap === true
   out.language = options.language ? String(options.language) : null
   return out
 }
@@ -4735,6 +4752,7 @@ function startProsody(source, options = {}) {
   if (Number.isFinite(duration) && duration > 0) args.push('--duration', String(duration))
   if (options.compare) args.push('--compare', String(options.compare))
   if (options.noSpeaker) args.push('--no-speaker')
+  if (options.soundMap) args.push('--sound-map')
   // 基频范围 / 转写语言 / hop：配置里有，但 agent 调用以前改不了。
   // prosody.py 本来就接受 --fmin / --fmax / --lang / --hop，这里只是补上传递。
   const fmin = Number(options.f0Min)
@@ -5448,6 +5466,67 @@ function prosodyComparability() {
   }
 }
 
+function soundMapClock(sec) {
+  const s = Math.max(0, Number(sec) || 0)
+  const m = Math.floor(s / 60)
+  const r = Math.floor(s % 60)
+  return String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0')
+}
+
+function soundMapMedian(values) {
+  const a = values.filter((x) => Number.isFinite(x)).sort((x, y) => x - y)
+  if (!a.length) return null
+  const mid = Math.floor(a.length / 2)
+  return a.length % 2 ? a[mid] : (a[mid - 1] + a[mid]) / 2
+}
+
+function soundMapLines(sm) {
+  if (!sm || !Array.isArray(sm.bins)) return []
+  const bins = sm.bins
+  const runs = Array.isArray(sm.singingRuns) ? sm.singingRuns : []
+  const lines = ['【全片声音地图】2 秒/格，共 ' + bins.length + ' 格；完整表在 soundMap.bins'
+    + (sm.csvFile ? '（CSV：' + sm.csvFile + '）' : '') + '。']
+  const voiceBins = bins.filter((b) => b.hasVoice).length
+  const db = bins.map((b) => b.dbFS)
+  const f0 = bins.map((b) => b.f0Median)
+  const dbMed = soundMapMedian(db)
+  const f0Med = soundMapMedian(f0)
+  lines.push('- 有人声：' + voiceBins + '/' + bins.length + ' 格'
+    + '；响度中位 ' + (dbMed === null ? '—' : dbMed.toFixed(1) + ' dBFS')
+    + '；基频中位 ' + (f0Med === null ? '—' : f0Med.toFixed(1) + ' Hz') + '。')
+  if (!runs.length) {
+    lines.push('- 疑似在唱：未发现符合规则的 2 秒格（不等于没有歌，先看完整表或细听候选段）。')
+  } else {
+    lines.push('- 疑似在唱：' + runs.length + ' 段'
+      + (runs.length > 12 ? '（先列前 12 段）' : '') + '：')
+    for (const run of runs.slice(0, 12)) {
+      const sub = bins.filter((b) => b.start >= run.start && b.end <= run.end)
+      const runDb = soundMapMedian(sub.map((b) => b.dbFS))
+      const runF0 = soundMapMedian(sub.map((b) => b.f0Median))
+      lines.push('  ' + soundMapClock(run.start) + '–' + soundMapClock(run.end)
+        + '（' + (run.bins || sub.length) + ' 格）'
+        + ' 响度 ' + (runDb === null ? '—' : runDb.toFixed(1) + ' dBFS')
+        + ' · 有人声 ' + sub.filter((b) => b.hasVoice).length + '/' + sub.length
+        + ' · 基频 ' + (runF0 === null ? '—' : runF0.toFixed(1) + ' Hz'))
+    }
+  }
+  lines.push('- 提示：' + (sm.note || 'singingLike 是规则提示，不是概率；单格只用于定位。'))
+  return lines
+}
+
+function singingSegmentLines(segments) {
+  const flagged = (Array.isArray(segments) ? segments : []).filter((s) => s && s.singingLike === true)
+  if (!flagged.length) return []
+  const lines = ['【疑似在唱的句子】']
+  for (const s of flagged.slice(0, 20)) {
+    lines.push('  ' + soundMapClock(s.start) + '–' + soundMapClock(s.end) + '  '
+      + String(s.text || '').trim() + '  ⚠ 可能是在唱，不要当台词引用')
+  }
+  if (flagged.length > 20) lines.push('  …还有 ' + (flagged.length - 20) + ' 句，见 segments')
+  lines.push('  提示：句级 singingLike 与整段 singingLike 是规则提示，不是概率；引用前核对原音频。')
+  return lines
+}
+
 function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker = false, detail = 'brief') {
   const data = readProsodyCurves(job)
   const summary = (data && data.summary) || job.summary || null
@@ -5494,17 +5573,18 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
     if (!caveats.some((x) => String(x).includes(note) || String(x).includes('后处理'))) caveats.push(note)
   }
 
-  const perceptionSummary = buildPerceptionSummary({
-    summary,
-    contentClass: (data && (data.contentClass || (data.summary && data.summary.contentClass))) || null,
-    suspectedNonSpeech: Boolean(summary && summary.suspectedNonSpeech),
-    transcript: data ? (data.transcript || null) : null,
-    transcriptStatus: (data && (data.transcriptStatus || (data.summary && data.summary.transcriptStatus))) || null,
-    transcriptPostprocess: postprocess,
-    segments: data && Array.isArray(data.segments) ? data.segments : [],
-    changes: data && Array.isArray(data.changes) ? data.changes : [],
-    changeSummary: data ? (data.changeSummary || null) : null,
-  })
+  const soundMap = (data && data.soundMap) || (summary && summary.soundMap) || null
+  const perceptionSummary = soundMap ? null : buildPerceptionSummary({
+      summary,
+      contentClass: (data && (data.contentClass || (data.summary && data.summary.contentClass))) || null,
+      suspectedNonSpeech: Boolean(summary && summary.suspectedNonSpeech),
+      transcript: data ? (data.transcript || null) : null,
+      transcriptStatus: (data && (data.transcriptStatus || (data.summary && data.summary.transcriptStatus))) || null,
+      transcriptPostprocess: postprocess,
+      segments: data && Array.isArray(data.segments) ? data.segments : [],
+      changes: data && Array.isArray(data.changes) ? data.changes : [],
+      changeSummary: data ? (data.changeSummary || null) : null,
+    })
 
   return {
     ok: job.status === 'done',
@@ -5516,6 +5596,7 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
     summary,
     detail: detail === 'full' ? 'full' : 'brief',
     perceptionSummary,
+    soundMap,
     // 指标口径随数走（功能缺口 #5）：每个数字的可比范围，工具注入、模型不参与
     comparability: prosodyComparability(),
     // P5：只列本次实际出现的测量字段的易误用红线；render 在数字前展示。
@@ -5651,6 +5732,7 @@ const prosodyAnalyzeTool = {
     + 'source 支持本地路径、http(s) 直链、B 站链接。detail:"full" 返回汇总和逐帧曲线（0.01 秒一帧）。'
     + '默认 detail:"brief" 先返回 perceptionSummary（声音类型、转写是否可用、结构/变化和边界），不铺开全部数字；'
     + '要完整声学指标传 detail:"full"。'
+    + '要整片先找歌/找人声用 soundMap:true（2 秒/格，跳过转写、声纹、MFCC）。'
     + '同时用本机 SenseVoice / Whisper 转写语音，返回 transcript（全文）和 segments（每句的起止时间 + 那段的基频/半音/微颤），'
     + '默认做繁简归一和标点还原（audio.postprocess: false 可关）；后处理状态见 transcriptPostprocess，降级时保留原转写并给 caveat。'
     + '标点由文本模型预测，不是逐字校对或音频对齐，不保证准确；可用原始转写对照。'
@@ -5678,6 +5760,10 @@ const prosodyAnalyzeTool = {
       },
       source: { type: 'string', description: '本地文件路径、直链，或 B 站链接 / BV 号。' },
       detail: { type: 'string', enum: ['brief', 'full'], description: '默认 brief：只渲染 perceptionSummary + 转写；full：完整指标与 P5 边界。' },
+      soundMap: {
+        type: 'boolean',
+        description: '整条音频的便宜第一遍：2 秒/格输出响度、有没有人声、基频中位数、像不像在唱；跳过转写/声纹/MFCC，并落 sound-map.csv。',
+      },
       start: { type: 'number', description: '从第几秒开始分析，默认从头。' },
       duration: { type: 'number', description: '分析多长，默认整段。' },
       includeCurves: { type: 'boolean', description: '是否返回逐帧曲线。默认 false——原数据 0.01 秒一帧，10 分钟音频约 3.2 MB，会撑爆上下文。需要看趋势时再开，并配 curveStep 降采样。' },
@@ -5715,6 +5801,7 @@ const prosodyAnalyzeTool = {
         summary: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         detail: { type: 'string' },
         perceptionSummary: { oneOf: [{ type: 'object' }, { type: 'null' }] },
+        soundMap: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         metricWarnings: { type: 'array' },
         caveats: { type: 'array' },
         suspectedNonSpeech: { type: 'boolean' },
@@ -5768,6 +5855,11 @@ const prosodyAnalyzeTool = {
     render: (_args, value) => {
       const s = value && value.summary
       if (!s) return [{ type: 'text', text: '韵律分析未完成：' + String((value && (value.error || value.note)) || '') }]
+      if (value.soundMap) {
+        const mapLines = soundMapLines(value.soundMap)
+        mapLines.push('', '要细听某段：用 prosody_analyze 传 start/duration（不要 soundMap:true），或 media_clip。')
+        return [{ type: 'text', text: mapLines.join('\n') }]
+      }
       if (value.detail !== 'full') {
         const brief = []
         if (value.suspectedNonSpeech) {
@@ -5786,6 +5878,11 @@ const prosodyAnalyzeTool = {
             || '转写为自动识别，同音字、人名、专有名词可能错。引用前请核对原始音频。'))
         } else if (value.transcriptStatus && value.transcriptStatus !== 'ok') {
           brief.push('', '转写状态：' + (transcriptStatusLabel(value.transcriptStatus) || value.transcriptStatus))
+        }
+        {
+          const singLines = (Array.isArray(value.segments) && value.segments.some((s) => s && s.singingLike === true))
+            ? singingSegmentLines(value.segments) : []
+          if (singLines.length) brief.push('', ...singLines)
         }
         if (value.speakerCompare) {
           const sc = value.speakerCompare
@@ -5879,6 +5976,15 @@ const prosodyAnalyzeTool = {
         || '转写为自动识别，同音字、人名、专有名词可能错。'
            + '不要当作可直接引用的原文——引用前请核对原始音频。'))
     }
+
+      {
+        const singLines = (Array.isArray(value.segments) && value.segments.some((s) => s && s.singingLike === true))
+          ? singingSegmentLines(value.segments) : []
+        if (singLines.length) {
+          lines.push('')
+          lines.push(...singLines)
+        }
+      }
 
       // 句级说话人标注（2026-12-05）。
       // 使用者要「每句话前面配上说话人标识」——这才是能直接读的形式。
@@ -6110,6 +6216,7 @@ const prosodyAnalyzeTool = {
       duration: args && args.duration,
       compare: comparePath,
       noSpeaker: args && args.noSpeaker === true,
+      soundMap: args && args.soundMap === true,
       f0Min: args && args.f0Min,
       f0Max: args && args.f0Max,
       language: args && args.language,
@@ -6124,7 +6231,7 @@ const prosodyAnalyzeTool = {
       allowDirectUrl: args && args.allowDirectUrl === true,
       reuse: args && args.reuse !== false
     })
-    const finished = await waitForProsody(job, 180000)
+    const finished = await waitForProsody(job, args && args.soundMap === true ? 900000 : 180000)
     const detail = (args && args.detail === 'brief') ? 'brief'
       : ((args && args.detail === 'full') || (args && (args.semantic === true || args.compare
         || args.includeCurves === true || args.rawSpeaker === true || args.baseline))) ? 'full' : 'brief'
