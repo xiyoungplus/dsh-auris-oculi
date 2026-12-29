@@ -3872,7 +3872,7 @@ def filter_sound_events(events, query):
     kind = str(query.get("kind") or "").strip().lower()
     if kind in ("all", ""):
         kind = ""
-    if kind and kind != "tone":
+    if kind and kind not in ("tone", "quiet"):
         return [], 0, False
     def num(key):
         try:
@@ -3903,6 +3903,50 @@ def filter_sound_events(events, query):
         out.append(e)
     total = len(out)
     return out[:limit], total, total > limit
+
+
+def detect_quiet_events(a, min_duration=0.3, max_db=-45.0):
+    """找连续的低电平/静音段（停顿、环境安静）。不判断原因或声源。"""
+    import numpy as _np
+    state = a.get("state")
+    db = a.get("db")
+    times = a.get("times")
+    if state is None or db is None or times is None:
+        return []
+    hop_s = float(a.get("hop_s") or 0.01)
+    groups = []
+    cur = None
+    for i in range(min(len(state), len(db), len(times))):
+        if state[i] == "silence" and float(db[i]) <= max_db:
+            if cur is None:
+                cur = {"first": float(times[i]), "last": float(times[i]), "db": [float(db[i])]}
+            else:
+                cur["last"] = float(times[i])
+                cur["db"].append(float(db[i]))
+        elif cur is not None:
+            groups.append(cur)
+            cur = None
+    if cur is not None:
+        groups.append(cur)
+    out = []
+    for g in groups:
+        dur = g["last"] - g["first"] + hop_s
+        if dur < min_duration:
+            continue
+        out.append({
+            "kind": "quiet",
+            "start": round(g["first"], 2),
+            "end": round(g["last"] + hop_s, 2),
+            "medianDb": round(float(_np.median(g["db"])), 1),
+            "note": "低电平/静音段；可能只是停顿或环境安静，不说明原因，也不等于录音质量差。",
+        })
+    return out
+
+
+def detect_sound_events(y, sr, a):
+    events = detect_tonal_events(y, sr, a) + detect_quiet_events(a)
+    events.sort(key=lambda e: (float(e.get("start") or 0), str(e.get("kind") or "")))
+    return events
 
 
 def build_sound_map(y, sr, a, summary, offset_sec=0.0, bin_sec=2.0):
@@ -5644,7 +5688,7 @@ def main():
             offset_sec=(args.start or 0.0),
             bin_sec=2.0,
         )
-        all_sound_events = detect_tonal_events(y, sr, a)
+        all_sound_events = detect_sound_events(y, sr, a)
         sound_events, sound_events_total, sound_events_truncated = filter_sound_events(
             all_sound_events, args.sound_event_query
         )
@@ -5686,7 +5730,7 @@ def main():
     print("[prosody] 汇总", flush=True)
     summary = segment_summary(a, a["times"])
     curves = to_jsonable(a)
-    all_sound_events = detect_tonal_events(y, sr, a)
+    all_sound_events = detect_sound_events(y, sr, a)
     sound_events, sound_events_total, sound_events_truncated = filter_sound_events(
         all_sound_events, args.sound_event_query
     )

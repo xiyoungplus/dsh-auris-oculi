@@ -2994,9 +2994,9 @@ const analyzeTool = {
       },
       soundEventQuery: {
         type: 'object',
-        description: '可选：只返回匹配的稳定音调事件。kind 当前支持 tone；minHz/maxHz 按频率过滤；start/end 秒按时间重叠过滤；limit 默认 50（上限 200）。结果仍是候选，不判断声源。',
+        description: '可选：只返回匹配的声音事件。kind 支持 tone（稳定音调）或 quiet（低电平/静音段）；minHz/maxHz 只过滤 tone；start/end 秒按时间重叠过滤；limit 默认 50（上限 200）。结果仍是候选，不判断声源。',
         properties: {
-          kind: { type: 'string', enum: ['tone'] },
+          kind: { type: 'string', enum: ['tone', 'quiet'] },
           minHz: { type: 'number' },
           maxHz: { type: 'number' },
           start: { type: 'number' },
@@ -5521,14 +5521,17 @@ function soundEventLines(events, meta = {}) {
   const list = Array.isArray(events) ? events : []
   const total = Number.isFinite(Number(meta.total)) ? Number(meta.total) : list.length
   if (!list.length) {
-    return [meta.query ? '- 稳定音调事件：没有匹配到过滤条件的事件。' : '- 稳定音调事件：未检测到。']
+    return [meta.query ? '- 声音事件：没有匹配到过滤条件的事件。' : '- 声音事件：未检测到。']
   }
-  const lines = ['- 稳定音调事件：' + list.length + (total > list.length ? ' / ' + total : '') + ' 处']
+  const lines = ['- 声音事件：' + list.length + (total > list.length ? ' / ' + total : '') + ' 处']
   for (const e of list.slice(0, 8)) {
-    lines.push('  ' + Number(e.start || 0).toFixed(2) + '–' + Number(e.end || 0).toFixed(2)
-      + 's ' + (Number(e.freqHz) ? Number(e.freqHz).toFixed(1) + ' Hz' : '频率未知')
-      + (Number.isFinite(Number(e.peakRatio)) ? '（峰占比 ' + Number(e.peakRatio).toFixed(2) + '）' : '')
-      + '  ' + (e.note || '可能是提示音或乐音，不能据此判断声源。'))
+    const kind = String(e.kind || 'event')
+    const detail = kind === 'quiet'
+      ? (Number.isFinite(Number(e.medianDb)) ? '（中位 ' + Number(e.medianDb).toFixed(1) + ' dBFS）' : '')
+      : (Number(e.freqHz) ? ' ' + Number(e.freqHz).toFixed(1) + ' Hz' : ' 频率未知')
+        + (Number.isFinite(Number(e.peakRatio)) ? '（峰占比 ' + Number(e.peakRatio).toFixed(2) + '）' : '')
+    lines.push('  [' + kind + '] ' + Number(e.start || 0).toFixed(2) + '–' + Number(e.end || 0).toFixed(2)
+      + 's' + detail + '  ' + (e.note || '可能是候选事件，不能据此判断声源。'))
   }
   if (total > list.length || meta.truncated) lines.push('  …已截断：共 ' + total + ' 处，可加过滤条件或用 limit。')
   else if (list.length > 8) lines.push('  …还有 ' + (list.length - 8) + ' 处，见 soundEvents。')
@@ -5830,9 +5833,9 @@ const prosodyAnalyzeTool = {
       },
       soundEventQuery: {
         type: 'object',
-        description: '可选：只返回匹配的稳定音调事件。kind 当前支持 tone；minHz/maxHz 按频率过滤；start/end 秒按时间重叠过滤；limit 默认 50（上限 200）。事件仍是候选，不判断声源。',
+        description: '可选：只返回匹配的声音事件。kind 支持 tone（稳定音调）或 quiet（低电平/静音段）；minHz/maxHz 只过滤 tone；start/end 秒按时间重叠过滤；limit 默认 50（上限 200）。事件仍是候选，不判断声源。',
         properties: {
-          kind: { type: 'string', enum: ['tone'] },
+          kind: { type: 'string', enum: ['tone', 'quiet'] },
           minHz: { type: 'number' },
           maxHz: { type: 'number' },
           start: { type: 'number' },

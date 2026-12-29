@@ -46,6 +46,9 @@ def main():
     assert len(events) == 1, events
     assert abs(events[0]["freqHz"] - 880) < 30
     assert events[0]["start"] <= 1.05 and events[0]["end"] >= 1.45
+    quiet = prosody.detect_quiet_events(a)
+    assert any(e["kind"] == "quiet" and e["start"] <= 0.1 and e["end"] >= 0.9 for e in quiet), quiet
+    assert any(e["kind"] == "quiet" and e["start"] >= 1.5 for e in quiet), quiet
     fake = [
         {"kind": "tone", "start": 1.0, "end": 1.5, "freqHz": 880},
         {"kind": "tone", "start": 2.0, "end": 2.6, "freqHz": 440},
@@ -55,6 +58,9 @@ def main():
     assert len(got) == 1 and total == 2 and truncated is True, (got, total, truncated)
     got, total, truncated = prosody.filter_sound_events(fake, {"start": 1.8, "end": 2.8})
     assert len(got) == 1 and got[0]["freqHz"] == 440 and total == 1 and truncated is False
+    fake_quiet = [{"kind": "quiet", "start": 0.0, "end": 1.0, "medianDb": -80.0}]
+    got, total, truncated = prosody.filter_sound_events(fake_quiet, {"kind": "quiet"})
+    assert len(got) == 1 and total == 1 and truncated is False
     print("sound map checks passed")
 
 
