@@ -306,6 +306,8 @@ speaker_diarize({ source: "meeting.mp4" })
 `speakerCount`/`effectiveSpeakerCount` 仍不作为真实人数。候选仍需人工核对时间边界和归属。
 候选失败或过分割也不建议让用户猜人数反复试验。
 
+pyannote 候选成功时还会返回 `overlaps[]`（和 `overlapCount`）：不同匿名候选组在同一时段的相交区间，字段为 `start`/`end`/`duration`/`speakers`/`segmentIds`。它只表示“候选组在这段都有发言”，**不判断真实身份，也不判断谁打断谁**；没有重叠也不等于簇内没有混人。该字段不改变 `unverified` / `needs_review` 边界。
+
 实测：真实 2 人对话被判成 1 人（整段并成一段），单人录音被判成 2 人。
 根因不是聚类算法，是 Resemblyzer 嵌入在这类音频上区分力不足——
 同人内部 0.79、不同人之间 0.75，只差 0.04。

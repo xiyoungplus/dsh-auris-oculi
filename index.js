@@ -7183,6 +7183,7 @@ function publicDiarizeResult(payload) {
   view.overSplit = false
   view.note = verdict.text
   view.windows = candidateMode && Array.isArray(payload.windows) ? payload.windows : []
+  view.overlaps = candidateMode && Array.isArray(payload.overlaps) ? payload.overlaps : []
   // 诊断接口也需要保留原始状态，但此处即使不给分段，也绝不给身份确认。
   return view
 }
@@ -7208,6 +7209,8 @@ function diarizeToolResult(job) {
     speakerCount: null, // 不把原始分组数当成核实人数。
     groups: diagnostic && payload ? payload.groups : [],
     segments: diagnostic && payload ? payload.segments : [],
+    overlaps: diagnostic && payload && Array.isArray(payload.overlaps) ? payload.overlaps : [],
+    overlapCount: diagnostic && payload && Array.isArray(payload.overlaps) ? payload.overlaps.length : 0,
     // 可信度信号（2026-12-01 补）：python 侧算了 caveats / contrast / pairSpan，
     // 这里之前没捞出来，于是 speakerCount: 1 看起来像「真的只有一个人」。
     caveats: payload ? [...new Set([...(verdict.caution || []), ...(payload.caveats || [])])] : verdict.caution || [],
@@ -7289,6 +7292,8 @@ const speakerDiarizeTool = {
         speakerCount: { oneOf: [{ type: 'number' }, { type: 'null' }] },
         groups: { type: 'array' },
         segments: { type: 'array' },
+        overlaps: { type: 'array' },
+        overlapCount: { type: 'integer' },
         // 2026-12-01 补：之前 schema 没写这些字段，宿主校验会剥掉它们
         caveats: { type: 'array' },
         resultStatus: { type: 'string' },
@@ -7326,6 +7331,15 @@ const speakerDiarizeTool = {
       }
       for (const seg of value.segments || []) {
         lines.push('  ' + seg.start.toFixed(2) + 's – ' + seg.end.toFixed(2) + 's  候选组 ' + (seg.speaker + 1))
+      }
+      if (value.overlaps && value.overlaps.length) {
+        lines.push('')
+        lines.push('重叠候选（只表示匿名候选组在同一时段有发言，不判断身份或谁打断谁）：')
+        for (const o of value.overlaps.slice(0, 12)) {
+          lines.push('  ' + Number(o.start || 0).toFixed(2) + 's – ' + Number(o.end || 0).toFixed(2)
+            + 's  候选组 ' + (o.speakers || []).map((x) => Number(x) + 1).join(' / '))
+        }
+        if (value.overlaps.length > 12) lines.push('  …还有 ' + (value.overlaps.length - 12) + ' 处，见 overlaps。')
       }
       lines.push('')
       lines.push('候选时间边界和人数须人工核对，不是确定的说话人名单；要比较两条明确音频，用 speaker_compare。')

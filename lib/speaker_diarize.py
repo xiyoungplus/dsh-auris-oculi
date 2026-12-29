@@ -54,6 +54,35 @@ def publishability(backend, status, *, trustworthy=False, constraint=None, segme
         "entryAction": "compare_audio",
     }
 
+
+def compute_overlaps(segments, min_sec=0.05):
+    """列出不同匿名候选组之间的重叠区间；不判断谁在说，也不把重叠当身份。"""
+    segs = sorted(
+        [s for s in (segments or []) if s.get("start") is not None and s.get("end") is not None],
+        key=lambda s: (float(s.get("start", 0)), float(s.get("end", 0)), int(s.get("speaker", 0))),
+    )
+    out = []
+    for i in range(len(segs)):
+        a = segs[i]
+        for j in range(i + 1, len(segs)):
+            b = segs[j]
+            if int(a.get("speaker", 0)) == int(b.get("speaker", 0)):
+                continue
+            start = max(float(a.get("start", 0)), float(b.get("start", 0)))
+            end = min(float(a.get("end", 0)), float(b.get("end", 0)))
+            if end - start < min_sec:
+                continue
+            out.append({
+                "start": round(start, 2),
+                "end": round(end, 2),
+                "duration": round(end - start, 2),
+                "speakers": sorted([int(a.get("speaker", 0)), int(b.get("speaker", 0))]),
+                "segmentIds": [i, j],
+                "note": "候选组重叠；只表示两个匿名候选组在同一时段有发言，不判断真实身份或谁打断谁。",
+            })
+    return out
+
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)  # lib/ 的上一级 = 插件根目录
 sys.path.insert(0, ROOT)
@@ -609,6 +638,7 @@ def run_pyannote_backend(args):
         "caveats": caveats,
         "groups": group_info,
         "segments": segments,
+        "overlaps": compute_overlaps(segments),
         "windows": [],
     }
     jp = os.path.join(args.outdir, "diarization.json")
@@ -616,7 +646,7 @@ def run_pyannote_backend(args):
     if os.environ.get("XIYOUNG_RESULT_VERIFICATION") != "diarize-v1":
         payload["resultStatus"] = dict(review, status="unverified", reason="unsupported", trustworthy=False)
     if review["reason"] != "raw_candidate":
-        for field in ("speakerCount", "effectiveSpeakerCount", "groups", "segments", "windows"):
+        for field in ("speakerCount", "effectiveSpeakerCount", "groups", "segments", "overlaps", "windows"):
             payload.pop(field, None)
         payload.update(trustworthy=False, overSplit=False, caveats=list(dict.fromkeys(review["caution"] + caveats)))
     with open(jp, "w", encoding="utf-8") as f:
@@ -658,6 +688,19 @@ def run_pyannote_backend(args):
     for s in segments:
         L.append("- **说话人 %d** %.2fs – %.2fs（%.1fs）" % (
             s["speaker"] + 1, s["start"], s["end"], s["end"] - s["start"]))
+    overlaps = payload.get("overlaps") or []
+    if overlaps:
+        L.append("")
+        L.append("## 重叠候选")
+        L.append("")
+        L.append("> 只表示两个匿名候选组在同一时段有发言；不判断真实身份，也不判断谁打断谁。")
+        L.append("")
+        for o in overlaps[:20]:
+            L.append("- %.2fs – %.2fs（%.2fs）：说话人 %s" % (
+                o["start"], o["end"], o["duration"],
+                " / ".join(str(x + 1) for x in o["speakers"])))
+        if len(overlaps) > 20:
+            L.append("- …还有 %d 处，见 diarization.json 的 overlaps。" % (len(overlaps) - 20))
     if caveats:
         L.append("")
         L.append("## 注意")
@@ -960,6 +1003,7 @@ def main():
         "caveats": caveats,
         "groups": group_info,
         "segments": segments,
+        "overlaps": compute_overlaps(segments),
         "windows": [
             {
                 "start": round(starts[i], 2),

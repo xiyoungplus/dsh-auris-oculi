@@ -106,9 +106,25 @@ def main():
             return "未通过候选核对的输出不应返回归属分段"
         return True
 
+    def t_overlap_intervals():
+        import speaker_diarize as D
+        segs = [
+            {"speaker": 0, "start": 0.0, "end": 2.0},
+            {"speaker": 1, "start": 1.0, "end": 3.0},
+            {"speaker": 0, "start": 2.5, "end": 4.0},
+            {"speaker": 1, "start": 1.5, "end": 1.6},
+        ]
+        got = D.compute_overlaps(segs, min_sec=0.2)
+        if not any(o["start"] == 1.0 and o["end"] == 2.0 and o["speakers"] == [0, 1] for o in got):
+            return got
+        if any(o["start"] == 1.5 and o["end"] == 1.6 for o in got):
+            return "重叠短于 min_sec 不应返回: %r" % got
+        return True
+
     check("默认后端仍是 resemblyzer（老行为不变）", t_default_is_old)
     check("未知后端被拒绝", t_bad_backend_rejected)
     check("pyannote 后端在真实语音上跑通并标 backend", t_pyannote_runs)
+    check("重叠区间只列不同匿名候选组且过滤短片段", t_overlap_intervals)
 
     print()
     if fails:
