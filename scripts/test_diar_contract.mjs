@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import vm from 'node:vm'
+import { waitForDiarize } from '../src/modules/speakers/jobs.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 // Host 已拆分：说话人相关实现位于 src/modules/speakers/（每个函数从所在模块原样提取）。
@@ -97,4 +98,10 @@ assert.equal(tool.parameters.properties.maxSpeakers.type, 'integer')
   assert.match(tool.output.render({}, noend)[0].text, /speaker_compare|无可用最终结果/)
 }
 rmSync(root, { recursive: true, force: true })
+{
+  const started = Date.now()
+  const done = await waitForDiarize({ status: 'unverified' }, 5000)
+  assert.equal(done.status, 'unverified')
+  assert.ok(Date.now() - started < 1000, 'unverified 是终态，waitForDiarize 不应等到超时')
+}
 console.log('P1 contract checks passed')

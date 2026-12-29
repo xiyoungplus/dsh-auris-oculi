@@ -13,6 +13,7 @@ import { jobs, loadHistory } from '../core/jobs.js'
 import { clips, loadClips } from '../modules/media-clip/index.js'
 import { prosodies, loadProsodies } from '../modules/prosody/index.js'
 import { analyzeJobs, loadAnalyzes } from '../modules/toolbox/index.js'
+import { diarizeJobs } from '../modules/speakers/index.js'
 import { registerConfigRoutes } from './routes/config.js'
 import { registerHealthRoutes } from './routes/health.js'
 import { registerJobsRoutes } from './routes/jobs.js'
@@ -137,7 +138,24 @@ export function apply(ctx) {
           /* already closed */
         }
       }
-      for (const job of batches.values()) {
+      // analyzeJobs 的子进程挂在 job.children 数组里（一站式分析同时跑
+      // 音频/视频两条流水线），不是单个 job.child，所以单独处理。
+      for (const job of analyzeJobs.values()) {
+        for (const child of Array.isArray(job.children) ? job.children : []) {
+          try {
+            if (child && typeof child.kill === 'function') child.kill()
+          } catch {
+            /* best effort */
+          }
+        }
+        try {
+          if (job.logStream) job.logStream.end()
+        } catch {
+          /* already closed */
+        }
+      }
+      // 说话人分离任务也是独立子进程，之前漏在清理之外。
+      for (const job of diarizeJobs.values()) {
         try {
           if (job.child && typeof job.child.kill === 'function') job.child.kill()
         } catch {

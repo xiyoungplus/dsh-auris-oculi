@@ -10,6 +10,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 
 function detectPython() {
@@ -58,12 +59,21 @@ function pythonHasLibrosa(pythonPath) {
   return ok
 }
 
-/** 这个解释器能不能 import resemblyzer。同步探测一次，结果缓存。 */
+/** 这个解释器能不能真正构造 Resemblyzer encoder。同步探测一次，结果缓存。 */
 let resemblyzerProbe = null
 function probeResemblyzer() {
   if (resemblyzerProbe !== null) return resemblyzerProbe
   try {
-    const res = spawnSync(PYTHON, ['-c', 'import resemblyzer'], { timeout: 15000, windowsHide: true, stdio: 'ignore', env: pythonEnv() })
+    // 只 import 会漏掉 torch.load 兼容性/权重文件缺失等问题；这里实际构造一次
+    // VoiceEncoder，保证 doctor 的「可用」和 speaker_compare/prosody 的真实路径一致。
+    const libDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'lib')
+    const code = [
+      'import sys',
+      'sys.path.insert(0, ' + JSON.stringify(libDir) + ')',
+      'from auris.speakers import load_speaker_encoder',
+      'raise SystemExit(0 if load_speaker_encoder() is not None else 1)',
+    ].join('; ')
+    const res = spawnSync(PYTHON, ['-c', code], { timeout: 30000, windowsHide: true, stdio: 'ignore', env: pythonEnv() })
     resemblyzerProbe = res.status === 0
   } catch {
     resemblyzerProbe = false

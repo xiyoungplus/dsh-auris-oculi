@@ -1,9 +1,10 @@
 # 集成方接口（给别的插件接「耳朵」用）
 
-> 更新：2026-12-16
+> 更新：2026-12-16；2026-12-29 文档审计更新源码位置（当前版本 0.32.5）
 > 适用：**dsh-auris-oculi** ≥ 0.30.1
 > 起因：有部署方反馈「集成时直接调 `lib/prosody.py`，能跑，但那是内部实现，
 > 插件一升级就可能断」。本文把**已有的稳定入口**写清楚——不需要你猜 CLI。
+> 说明：0.32.5 中 `lib/prosody.py` 只是兼容 facade + CLI，实现已拆到 `lib/auris/`；对外契约仍是下面的 HTTP 路由。
 
 ---
 
@@ -131,7 +132,7 @@ GET /xiyoungtools/prosody-curves?id=<prosodyId>
 | `comparability` | object | **每个数字的可比范围**（跨录音可比 / 仅本条内），见 §4 |
 | `summary` | object | 汇总数字（基频、语速、响度、频谱等） |
 
-> 完整字段定义见 `docs/metrics-guide.md` 和 `lib/prosody.py` 的 `build_anchor_table`。
+> 完整字段定义见 [metrics-guide.md](metrics-guide.md)；锚点表的 `build_anchor_table` 实现在 `lib/auris/anchors.py`（由 `lib/prosody.py` facade 重导出）。
 
 ### 2.4 取消
 
@@ -190,12 +191,12 @@ GET /xiyoungtools/job?id=<id>   # 单个视频任务
 | `semitoneRange` | ❌ 不能直接和文献「音域」比（定义不同） |
 
 **要跨录音比音量，只用 LUFS。** 其余数字只在同一条音频内部有意义。
-详见 `docs/metrics-guide.md`。
+详见 [metrics-guide.md](metrics-guide.md)。
 
 ### 4.2 转写是可选的
 
-`prosody_analyze` 的转写依赖 **SenseVoice 模型 + sherpa-onnx 包**。
-这两样缺一个，`transcript` / `segments` 就是空的，但**声学数字照常出**。
+`prosody_analyze` 的转写默认依赖 **SenseVoice 模型 + sherpa-onnx 包**；也可以配置 `audio.transcribeBackend: "whisper"` 使用 **openai-whisper + 模型**。
+这些依赖缺一个，`transcript` / `segments` 就可能是空的，但**声学数字照常出**。
 
 - 先用 `GET /xiyoungtools/health` 看 `modelFiles.sensevoice`
 - 或者调 `toolbox_doctor` 工具，它会明确告诉你缺什么、怎么装
@@ -209,7 +210,7 @@ GET /xiyoungtools/job?id=<id>   # 单个视频任务
 
 | | 直接调 `prosody.py` | 走 `/xiyoungtools/prosody` |
 |---|---|---|
-| 稳定性 | ❌ 内部实现，升级可能变 | ✅ 兼容层，明确「别动」 |
+| 稳定性 | ❌ 内部实现（0.32.5 起是兼容 facade + CLI），升级可能变 | ✅ 兼容层，明确「别动」 |
 | 参数 | 要自己拼 CLI（`--start` / `--outdir` …） | ✅ 固定 JSON 入参 |
 | 输出 | 要自己找 `prosody.json` 落哪 | ✅ `prosody-curves` 直接给 |
 | 任务管理 | 要自己管进程/并发 | ✅ 插件管（含 409 互斥） |
@@ -271,4 +272,4 @@ toolbox_job       # 查任务进度
 toolbox_doctor    # 体检（强烈建议保留，否则缺模型时要等报错才知道）
 ```
 
-详见 `docs/INSTALL.md` 的「只想要耳朵」一节。
+详见 [INSTALL.md](INSTALL.md) 的「只想要耳朵」一节。

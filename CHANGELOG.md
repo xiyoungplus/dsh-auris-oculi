@@ -16,6 +16,27 @@
 - `prosody-reuse` 的脚本指纹改为覆盖 `lib/prosody.py + lib/auris/**/*.py`，避免改内部模块后错误复用旧缓存。
 - 不改变测量算法、转写、工具参数、回执字段、配置键、路由或缓存语义。
 
+### 文档全量审计与测试入口
+
+- 新增 `docs/TESTING.md`：Host/Client/Python/E2E Bilibili 测试矩阵、`npm test` 组成、已知环境限制（缺 `testdata/` 时相应用例 SKIP、缺标点模型等）与诊断入口（诊断报告由对应诊断任务生成，不手写结果）。
+- `docs/architecture.md` / `docs/modules/README.md` 按实际目录重写：`src/contracts`、`src/core`、`src/modules`、`src/host`、`src/client`、`lib/auris`、`lib/*.mjs`、`scripts/`；明确 DLL 式导出表、单向依赖、实验层约定与当前已知依赖债务，删除不存在的 `src/routes`/`src/render`/`src/core/adapters`/`test/` 描述。
+- `docs/README.md` 重建索引：当前指南、实现参考、研究/历史快照分开；新增 TESTING/architecture/modules/client README 入口，补列声音方案。
+- `README.md` / `README.en.md` / `CONTRIBUTING.md` 更新测试与构建入口（`npm test` 含 client 构建检查；补 `node scripts/build-client.mjs`、`test-client-build.mjs`、`test-envcard.mjs`、Python 回归）；配置项三处改为 `src/contracts/config-schema.js`、`src/core/config.js`、`src/core/runtime.js`；修正 Python 语法检查范围。
+- `INSTALL.md`：包结构与开发流程按拆分后结构更新（`src/`、`lib/auris/`、`lib/*.mjs`、`scripts/build-client.mjs`）；数据目录改为实际的 `runs/clips/prosody/labels/diarize/analyze/anchors/cache`；修正「批量导入」与 `speaker_*` 工具数量表述；补 TESTING 链接。
+- `INTRO.md` / `UI.md` / `DETAIL.md` / `CONFIG.md` / `网络去向.md` / `声音方案.md` / `INTEGRATION.md` / `switch-mode.md`：修正把 `index.js`/`prosody.py`/`client.js` 当实现源码的旧表述，改为 `src/`、`lib/auris/`、`src/client/` 的正确位置；配置项分组改为 8 组；界面入口改为「设置 → 感知工具箱」；`video.maxSheets` 说明补 `maxSheetsHardCap` 默认 200；非言语覆盖数统一为 145/180（80.6%）。
+- 历史/研究文档（HANDOVER、0.30.2 体验报告、claims-validation、custom-metrics-audit、emotion-findings、diarization-landscape、sound-phase2-probes、video-path-audit）保留原文并加注历史快照边界；修复其中指向旧绝对路径的链接为仓库相对路径。
+- 不改代码、脚本、`package.json` 版本（仍 0.32.5）。
+
+### 重构后全量诊断修复
+
+- Bilibili 端到端诊断（`BV1Lc411n7vk`，30 秒素材）：21 步 **20 pass / 0 fail / 1 skip**；唯一 skip 是缺真实 CAM++ 模型。覆盖 `media_clip`、`prosody_analyze` brief/full/soundMap、`toolbox_analyze`、`speaker_compare`、`speaker_diarize`、`toolbox_job`、`toolbox_cache_clean`、`toolbox_doctor`、配置/health 与 client 构建。
+- 修复 `src/host/index.js` 清理 effect 引用未定义 `batches`（改用 `analyzeJobs`/`diarizeJobs`）。
+- 修复 `lib/auris/speakers.py` 拆包后 CAM++ 模型根目录少退一层，以及 `*.onnx` 通配会把 diarize 的 eres2net 误当 CAM++ 的问题；只匹配文件名含 `campplus` 的 ONNX。
+- 修复 Resemblyzer 在 torch ≥ 2.6 下 `torch.load` 默认 `weights_only=True` 导致的 `VoiceEncoder` 构造失败；仅在加载可信本地权重期间临时兼容。
+- 修复 `src/modules/speakers/jobs.js` 的 `waitForDiarize` 不识别 `unverified` 终态、导致自动估计等待到 `waitSeconds` 超时的问题。
+- `toolbox_doctor` 的 Resemblyzer 探测改为实际构造 encoder，避免只 import 造成的假阳性；修复 `check_after_restart.py`/`test_diar_backend.py` 的旧路径与 `test_requirements.py` 的 fixture/SKIP 处理。
+- 全量诊断报告：`scripts/e2e-diagnostic-report.json`、`scripts/code-diagnostic-report.json`、`scripts/python-diagnostic-report.json`；测试矩阵见 `docs/TESTING.md`。
+
 ## 0.32.5
 
 **声音地图、唱歌提示、文档整理，以及另一账户的 highlights 中性化和局部滑移提示。**

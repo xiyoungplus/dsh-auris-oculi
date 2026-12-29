@@ -53,7 +53,7 @@ node $pnpm install --dir $prof
 $py = "$env:USERPROFILE\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe"
 ```
 
-### 必装（没有它韵律和批量导入都跑不了）
+### 必装（没有它韵律分析跑不了）
 
 ```powershell
 & $py -m pip install librosa soundfile scipy numpy
@@ -72,7 +72,7 @@ $py = "$env:USERPROFILE\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pytho
 | 功能 | 装什么 | 不装的后果 |
 |---|---|---|
 | 语音转写 | `sherpa-onnx` + SenseVoice 模型 | 没有 `transcript`，语速四维缺省 |
-| 声纹（Resemblyzer） | `resemblyzer` `webrtcvad-wheels` | 三个 speaker_* 工具报「模型不可用」 |
+| 声纹（Resemblyzer） | `resemblyzer` `webrtcvad-wheels` | `speaker_compare` / `speaker_diarize` 报「模型不可用」 |
 | 声纹（CAM++，更准） | `sherpa-onnx` + `.onnx` 模型 | 只能退回 Resemblyzer |
 
 ```powershell
@@ -274,14 +274,17 @@ ollama list
 
 ## 1.4 带数据
 
-全部在 `%USERPROFILE%\.dsh\xiyoungtools\`：
+全部在 `%USERPROFILE%\.dsh\xiyoungtools\`（可用 `DSH_HOME` 改根目录）：
 
 ```text
 runs/      视频分析（报告、拼图）
 clips/     截取出的片段
 prosody/   韵律分析结果
 labels/    标注池 labels.json   ← 最值得带
-batches/   批量导入结果
+diarize/   说话人分离结果
+analyze/   一站式分析结果
+anchors/   used_flag 回填（哪几个锚点被用过）
+cache/     下载缓存（cache/video）与复用索引（cache/prosody/reuse-index.json）
 ```
 
 只想带标注池的话，拷一个文件就够：
@@ -294,7 +297,7 @@ batches/   批量导入结果
 
 重启后：
 
-1. 左侧栏出现 **Auris Oculi 感知工具箱**
+1. 在 **设置 → 感知工具箱** 出现 **Auris Oculi 感知工具箱** 入口（不再占左侧栏快捷位）
 2. 页面底部显示 `Python: 已检测 · ffmpeg: OK · yt-dlp: OK · Ollama: 在线`
 3. 新建会话，工具表里能看到 `toolbox_analyze`、`prosody_analyze` 等 8 个
 
@@ -385,7 +388,7 @@ npm run audit:market
 npm pack --dry-run
 ```
 
-`npm test` 是默认回归门槛；`audit:market` 核对实际 npm dry-run 清单和发布声明。`npm pack --dry-run` 只列文件，不会发布。
+`npm test` 是默认回归门槛（含 Host/Client 构建检查）；`audit:market` 核对实际 npm dry-run 清单和发布声明。`npm pack --dry-run` 只列文件，不会发布。完整测试矩阵与已知环境限制见 [TESTING.md](TESTING.md)。
 
 ## 2.3 发布
 
@@ -431,31 +434,39 @@ npm deprecate dsh-auris-oculi@0.1.0 "这个版本有问题，请用 0.1.1"
 
 # 三、包结构说明
 
-发布出去的包长这样：
+发布出去的包长这样（`package.json` 的 `files` 白名单）：
 
 ```text
 dsh-auris-oculi/
-├── index.js          Host 半边：8 个工具 + 39 条路由
-├── client.js         页面：4 个标签页（报告 / 运行 / 音频 / 配置）
+├── index.js          Host 薄入口：只 re-export src/host（name / inject / apply）
+├── client.js         页面构建产物（由 src/client 经 scripts/build-client.mjs 生成）
+├── src/
+│   ├── contracts/    契约：8 个工具名、39 条路由、53 个配置键与预设等
+│   ├── core/         配置、模型、运行时、任务、体检、标注、路径
+│   ├── modules/      业务域：prosody / toolbox / media-clip / speakers / maintenance
+│   ├── host/         装配入口、工具注册、routes/ 路由
+│   └── client/       浏览器源码（components/、pages/、api.js 等）
 ├── lib/
-│   ├── video_watch.py       视频逐帧观看
-│   ├── prosody.py           韵律分析 + 转写
-│   ├── image_watch.py       识图
-│   ├── speaker_compare.py   声纹比对
-│   ├── speaker_diarize.py   说话人分离
-│   └── list_models.py       模型列表
+│   ├── prosody.py            Python 兼容 facade + CLI（实现转发到 lib/auris/）
+│   ├── auris/                Python 实现包（analysis/features/transcription/…）
+│   ├── video_watch.py        视频逐帧观看
+│   ├── image_watch.py        识图
+│   ├── speaker_compare.py    声纹比对
+│   ├── speaker_diarize.py    说话人分离（实验性）
+│   ├── list_models.py        模型列表
+│   └── metric-guidance.mjs / perception-summary.mjs / prosody-reuse.mjs   Host 共用纯逻辑
+├── scripts/          构建、测试、审计、发布与运维脚本（含 build-client.mjs）
+├── docs/             全部文档（本文件在 docs/INSTALL.md）
+├── models/README.md  模型放置说明（模型文件本身不入包）
 ├── cordis.patch.yml  插件注册
 ├── package.json
 ├── icon.svg
-├── locale/
-│   ├── zh.json
-│   └── en.json
-├── docs/
-│   └── DETAIL.md
+├── locale/           zh.json / en.json
+├── assets/           探测图等资源
 ├── README.md         中文说明
 ├── README.en.md      英文说明
-├── INSTALL.md        本文件
 ├── CHANGELOG.md
+├── CONTRIBUTING.md
 └── LICENSE
 ```
 
@@ -463,12 +474,12 @@ dsh-auris-oculi/
 
 | 字段 | 作用 |
 |---|---|
-| `main` | Host 入口 |
-| `exports["./client"]` | 页面入口，DSH 靠它加载 |
+| `main` | Host 入口（根 `index.js`） |
+| `exports["./client"]` | 页面入口，DSH 靠它加载 `client.js` |
 | `exports["./cordis.patch.yml"]` | 插件注册文件 |
 | `dsh.bundle.patch` | 指向 cordis.patch.yml |
 | `dsh.client.platform` | `web` |
-| `files` | 发布白名单，**少列就少发** |
+| `files` | 发布白名单，**少列就少发**（含 `src`、`lib`、`scripts`、`docs`、`client.js`） |
 | `engines.dsh` | 兼容的 DSH 版本范围 |
 
 ---
@@ -477,16 +488,20 @@ dsh-auris-oculi/
 
 | 改什么 | 要重启吗 |
 |---|---|
-| `client.js`（页面） | 刷新页面即可（插件是 `link:` 装的） |
-| `index.js`（Host、工具） | 要重启 DSH |
-| `*.py`（分析脚本） | 不用，每次任务启动时重新调用 |
+| `src/client/**`（页面源码） | 先跑 `node scripts/build-client.mjs` 生成 `client.js`，刷新页面即可（插件是 `link:` 装的） |
+| `client.js` | 不要手改；它是 `src/client/` 的构建产物 |
+| `src/host/**`、`src/core/**`、`src/modules/**`、`src/contracts/**`（Host、工具） | 要重启 DSH |
+| `lib/**/*.py`（分析脚本） | 不用，每次任务启动时重新调用（改 `lib/auris/**` 会使旧 prosody 缓存失效） |
 
 改完想验证：
 
 ```bash
-node --check index.js
-node --check client.js
+npm run check                       # node --check index.js && node --check client.js
+node scripts/build-client.mjs       # 改过 src/client 后重新生成
+npm test                            # Host/Client 默认回归（含 client 构建检查）
 ```
+
+完整测试矩阵（Host/Client/Python/E2E）见 [TESTING.md](TESTING.md)。
 
 Host 改动的日志看：
 

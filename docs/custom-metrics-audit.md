@@ -2,6 +2,7 @@
 
 > 上一轮把 `pitchOscillation` / `ref_hz` / `dbSwing` / `dbJitter` 标为「未验证」。
 > 这一轮逐个查了行业标准，结论如下。
+> **性质：研究记录（2026-12-02 历史快照）。** 结论仍作为指标边界依据保留；当前接口/行为以 [metrics-guide](metrics-guide.md)、[CHANGELOG](../CHANGELOG.md) 为准。源码已拆分到 `lib/auris/`，下文链接指向 0.32.5 的实际位置。
 
 ## 一句话结论
 
@@ -13,7 +14,7 @@
 
 ### 2.1 `pitchOscillation`（音高振荡）—— 不是 jitter
 
-**我们的实现**（[prosody.py:1420-1436](E:\XiYoung\Documents\deepseek-harness\default-workspace\xiyoung-toolbox\lib\prosody.py#L1420-L1436)）：
+**我们的实现**（[lib/auris/analysis.py](../lib/auris/analysis.py#L171-L281) 的 `pitchOscillation`；旧 `prosody.py:1420-1436`）：
 - 3–12 Hz 带通后取 RMS
 - 窗口 0.5 秒
 - 单位：**半音**
@@ -91,7 +92,7 @@
 
 ### 2.5 更严重的问题：响度本身不是 LUFS
 
-**我们的实现**（[prosody.py:1348](E:\XiYoung\Documents\deepseek-harness\default-workspace\xiyoung-toolbox\lib\prosody.py#L1348)）：
+**我们的实现**（[lib/auris/analysis.py:46](../lib/auris/analysis.py#L46) 的相对峰值 dB；旧 `prosody.py:1348`）：
 ```python
 db = 20.0 * np.log10(np.maximum(rms, 1e-12) / peak)
 ```

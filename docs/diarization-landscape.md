@@ -1,6 +1,7 @@
 # 说话人分离：业界方案对比与我们的位置
 
 > 2026-12-02 调研。来源见文末。所有 DER 都标注了协议，不标注协议的不能横比。
+> **性质：研究记录（2026-12-02 历史快照）。** 当前接口/行为以 [TOOLS](TOOLS.md)、[speaker-reliability](speaker-reliability.md)、[CHANGELOG](../CHANGELOG.md) 为准。
 
 ## 一、结论先行
 

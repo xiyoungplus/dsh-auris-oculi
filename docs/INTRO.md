@@ -241,21 +241,21 @@ prosody: {
 | 项 | 数字 |
 |---|---|
 | 工具 | 8 个 |
-| 配置项 | 53 个（7 个分组，每个都有明确通路） |
-| 自动化测试 | `npm test` + 可选的真实依赖/端到端回归（见 CONTRIBUTING） |
+| 配置项 | 53 个（8 个分组，每个都有明确通路） |
+| 自动化测试 | `npm test`（含 Host/Client 构建检查）+ 可选的真实依赖/端到端回归（见 [TESTING.md](TESTING.md)） |
 
-**代码结构**：
+**代码结构**（0.32.5，详见 [架构说明](architecture.md) 与 [模块索引](modules/README.md)）：
 
 ```text
-index.js      Host 半：工具注册、路由、配置、任务调度
-client.js     浏览器半：手写，无构建步骤，无 JSX
-prosody.py    韵律 + 频谱 + 包络 + 语速 + 转写 + 多后端嵌入
-video_watch.py 抽帧 + 拼图 + 视觉模型
-speaker_*.py  比对 / 分离
+index.js       Host 薄入口：只 re-export src/host（name / inject / apply）
+src/           Host 实现：contracts（契约）/ core（服务）/ modules（业务域）/ host（装配与路由）
+src/client/    浏览器源码：components/、pages/、api.js 等
+client.js      由 src/client 经 scripts/build-client.mjs 生成的浏览器产物
+lib/prosody.py Python 兼容 facade + CLI；实现拆到 lib/auris/
+lib/video_watch.py / image_watch.py / speaker_compare.py / speaker_diarize.py  独立领域入口
 ```
 
-**没有构建步骤**——`client.js` 是手写的，用 `h()` 而不是 JSX，
-改完刷新就生效。这省掉了一整套工具链。
+**Client 源码是手写 JS，用 `h()` 而不是 JSX**；`scripts/build-client.mjs` 只做分层拼装、不做转译。改完 `src/client/` 后运行 `node scripts/build-client.mjs` 生成 `client.js`，不要直接手改 `client.js`。
 
 ---
 

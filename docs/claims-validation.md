@@ -2,6 +2,7 @@
 
 > 目的：拿外部资料核对项目里对外宣称的数字，看哪些站得住、哪些表述有问题。
 > 原则：每个数字必须标明它测的是什么、和谁可比。
+> **性质：研究记录（2026-12-02 历史快照）。** 结论仍作为边界依据保留；当前接口/行为以 [TOOLS](TOOLS.md)、[metrics-guide](metrics-guide.md)、[CHANGELOG](../CHANGELOG.md) 为准。源码已拆分，下文链接指向 0.32.5 的实际位置。
 
 ## 一、结论速览
 
@@ -44,7 +45,7 @@
 
 **我们说的**：「80.6%（145/180）能正确识别非言语声音」。
 
-**实际测的**（看 [regression_content_class.py:135](E:\XiYoung\Documents\deepseek-harness\default-workspace\xiyoung-toolbox\scripts\regression_content_class.py#L135)）：
+**实际测的**（看 [regression_content_class.py:135](../scripts/regression_content_class.py#L135)）：
 ```python
 def not_speech(counter):
     return sum(v for k, v in counter.items() if k != "speech")

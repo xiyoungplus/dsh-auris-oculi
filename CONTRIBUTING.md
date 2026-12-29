@@ -69,7 +69,7 @@ New-Item -ItemType Junction -Path "$prof\node_modules\dsh-auris-oculi" `
 # 3. 在 profile 的 dsh.profile.bundles 里加上 dsh-auris-oculi
 ```
 
-改 `src/client/` 后先运行 `node scripts/build-client.mjs` 生成 `client.js`，刷新页面生效；改 Host 代码（`index.js` 或 `src/host/`）需要重启 DSH。
+改 `src/client/` 后先运行 `node scripts/build-client.mjs` 生成 `client.js`，刷新页面生效；改 Host 代码（`src/` 下任一 Host 模块，根 `index.js` 只是薄入口）需要重启 DSH。
 
 ### 代码结构
 
@@ -83,16 +83,19 @@ New-Item -ItemType Junction -Path "$prof\node_modules\dsh-auris-oculi" `
 
 ### 跑测试
 
-**默认回归先跑 `npm test`**（当前包含 smoke、Host、配置审计、P1 分人契约、P5 指标边界、P2 复用和 perceptionSummary 测试）。涉及 Python、真实模型或发布时再补：
+**默认回归先跑 `npm test`**（当前包含 smoke、Host、配置审计、P1 分人契约、P5 指标边界、P2 复用、perceptionSummary 测试，以及 **client 构建检查**）。完整测试矩阵、已知环境限制和诊断入口见 [docs/TESTING.md](docs/TESTING.md)。涉及 Python、真实模型或发布时再补：
 
 ```powershell
 npm test
-npm run test:client                             # client 构建产物/loader/关键 UI 文案
+node scripts/build-client.mjs                   # 改 src/client 后生成 client.js（npm run build:client）
+node scripts/build-client.mjs --check           # 只校验 client.js 与源码一致
+node scripts/test-client-build.mjs              # 构建产物/loader/关键 UI 文案（已含于 npm test）
 npm run audit:market                            # 实际 npm dry-run 清单与发布声明
 python scripts/test_requirements.py             # 需求回归（语义/非言语/探测等）
 python scripts/test_oscillation.py              # 音高振荡 / 滑移
 python scripts/test_postprocess.py              # 转写后处理回归
 python scripts/test_sound_map.py                # 2 秒声音地图字段/CSV
+python scripts/test_diar_backend.py             # 说话人分离后端选择
 python scripts/regression_content_class.py      # nonverbal 分类（需要 testdata/）
 node scripts/test-envcard.mjs                   # 安装卡片
 node scripts/mutate-envcard.mjs                 # 变异测试
@@ -105,20 +108,19 @@ npm run test:reuse-e2e                          # 可选，需要带 librosa 的
 外加语法检查：
 
 ```powershell
-node --check index.js
-node --check client.js
-python -c "import ast,glob; [ast.parse(open(f,encoding='utf-8').read()) for f in glob.glob('*.py')]"
+npm run check                                    # node --check index.js && node --check client.js
+python -c "import ast,glob; [ast.parse(open(f,encoding='utf-8').read()) for f in glob.glob('lib/**/*.py', recursive=True)+glob.glob('scripts/*.py')]"
 ```
 
 ### 加配置项必须改三处
 
 这是最容易漏的地方，`audit-config.mjs` 会抓：
 
-1. `index.js` 的 `SPEC` 表（决定能读写、在哪一组）
-2. `BUILTIN_DEFAULTS`（默认值）
-3. `pythonEnv()`（注入到 python 子进程的环境变量）
+1. `src/contracts/config-schema.js` 的 `BUILTIN_DEFAULTS`（默认值、分组；预设见 `PRESETS`）
+2. `src/core/config.js` 的 `envOverrides()`（`XIYOUNG_*` 环境变量覆盖）
+3. `src/core/runtime.js` 的 `pythonEnv()`（注入到 python 子进程的环境变量）
 
-**只改前两处不会报错，但配置完全不生效。** 0.11.x 踩过这个坑。
+如果配置页也要能改，再同步 `src/client/components/ConfigCard.js` 并运行 `node scripts/build-client.mjs`。**只改前两处不会报错，但配置完全不生效。** 0.11.x 踩过这个坑。
 
 ---
 

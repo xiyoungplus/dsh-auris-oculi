@@ -56,7 +56,9 @@ See the [tool manual](docs/TOOLS.md) (Chinese) for parameters and output fields.
 
 ## Docs
 
-The full docs index is [docs/README.md](docs/README.md) (Chinese). Main guides: [installation](docs/INSTALL.md), [tools](docs/TOOLS.md), [UI](docs/UI.md), [configuration](docs/CONFIG.md), [metrics guide](docs/metrics-guide.md), [integration](docs/INTEGRATION.md), [contributing](CONTRIBUTING.md). Research and historical reports are listed separately in the index.
+The full docs index is [docs/README.md](docs/README.md) (Chinese). Main guides: [installation](docs/INSTALL.md), [tools](docs/TOOLS.md), [UI](docs/UI.md), [configuration](docs/CONFIG.md), [metrics guide](docs/metrics-guide.md), [integration](docs/INTEGRATION.md), [testing](docs/TESTING.md), [architecture](docs/architecture.md), [modules](docs/modules/README.md), [contributing](CONTRIBUTING.md). Research and historical reports are listed separately in the index.
+
+Run `npm test` before sending changes; it covers the Host/JS regressions and the client build check. `node scripts/build-client.mjs` regenerates `client.js` from `src/client/`. See [testing](docs/TESTING.md) for the full matrix and known environment limits.
 
 ## License
 

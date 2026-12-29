@@ -930,6 +930,65 @@ def t_speaker_label_threshold():
     return True
 
 
+def t_campplus_model_root():
+    """CAM++ 模型查找必须以插件根为基准（拆包到 lib/auris 后不能少退一层）。
+
+    回归（2026-12-29）：speakers.py 从 lib/prosody.py 拆到 lib/auris/speakers.py，
+    `_campplus_model_path()` 仍按 `root = dirname(dirname(__file__))` 推导，
+    结果 root 变成 lib/ 而不是插件根：<插件根>/models 找不到，auto 静默退回
+    Resemblyzer，强制 campplus 则误报「找不到 CAM++ 模型文件」。
+    """
+    import auris.speakers as S
+
+    plugin_root = os.path.join(tempfile.mkdtemp(prefix="campplus-root-"), "plugin")
+    fake_pkg = os.path.join(plugin_root, "lib", "auris")
+    os.makedirs(fake_pkg)
+    fake_script = os.path.join(fake_pkg, "speakers.py")
+    open(fake_script, "w", encoding="utf-8").close()
+    models_dir = os.path.join(plugin_root, "models")
+    os.makedirs(models_dir)
+    fake_model = os.path.join(models_dir, "fake_campplus_zh_cn.onnx")
+    with open(fake_model, "wb") as f:
+        f.write(b"fake")
+    # models/ 里同时有 diarize 用的 eres2net 时，不能把它误当 CAM++（否则套错阈值体系）。
+    with open(os.path.join(models_dir, "3dspeaker-eres2net-en.onnx"), "wb") as f:
+        f.write(b"fake-other")
+
+    saved = {
+        "__file__": S.__file__,
+        "backend": os.environ.pop("XIYOUNG_SPEAKER_BACKEND", None),
+        "model": os.environ.pop("XIYOUNG_SPEAKER_MODEL", None),
+    }
+    try:
+        # 让被查模块以为自己在临时插件布局的 lib/auris/ 下。
+        S.__file__ = fake_script
+        got = S._campplus_model_path()
+        if os.path.abspath(got or "") != os.path.abspath(fake_model):
+            return "root 推导不对：期望 %s，实际 %s" % (fake_model, got)
+
+        # auto：模型在就必须选 campplus，不能退回 resemblyzer。
+        os.environ["XIYOUNG_SPEAKER_BACKEND"] = "auto"
+        picked = S.resolve_speaker_backend()
+        if picked != "campplus":
+            return "auto 仍回退：%s" % picked
+
+        # 强制 campplus：不能再报「找不到模型」。
+        os.environ["XIYOUNG_SPEAKER_BACKEND"] = "campplus"
+        S._XIYOUNG_BACKEND_CACHE.clear()
+        _, err = S.load_campplus_extractor()
+        if err and "找不到 CAM++ 模型文件" in err:
+            return "强制 campplus 仍误报缺模型：" + err
+        return True
+    finally:
+        S.__file__ = saved["__file__"]
+        S._XIYOUNG_BACKEND_CACHE.clear()
+        if saved["backend"] is not None:
+            os.environ["XIYOUNG_SPEAKER_BACKEND"] = saved["backend"]
+        if saved["model"] is not None:
+            os.environ["XIYOUNG_SPEAKER_MODEL"] = saved["model"]
+        shutil.rmtree(os.path.dirname(plugin_root), ignore_errors=True)
+
+
 def t_speaker_label_in_receipt():
     """说话人标注要真的进回执正文（不只是算了）。
 
@@ -977,7 +1036,8 @@ def t_segments_not_compressed():
     # 用真实音频跑一次完整流程，看落盘的 prosody.json
     wavs = sorted(glob.glob(os.path.join(ROOT, "testdata", "**", "*.wav"), recursive=True))
     if not wavs:
-        return "没有测试音频，无法验证（跳过）"
+        # 按 check() 的约定：None = 条件不满足跳过（不是失败）。
+        return None
     out = tempfile.mkdtemp(prefix="c5-nc-")
     try:
         subprocess.run([sys.executable, os.path.join(ROOT, "lib", "prosody.py"),
@@ -1027,6 +1087,8 @@ def t_segments_keep_timestamps():
         "pitchOscillation": np.array([0.3] * 100),
         "db": np.array([-20.0] * 100),
         "times": np.linspace(0, 1.0, 100),
+        # attach_segments 还要读逐帧 state（voiced/unvoiced），夹具之前漏了它。
+        "state": np.array(["voiced"] * 100),
     }
     out = P.attach_segments([{"start": 0.0, "end": 1.0, "text": "测试"}], a, a["times"])
     if not out:
@@ -1457,6 +1519,7 @@ check("分段带 start/end", t_segments_keep_timestamps)
 check("分段拼接不丢内容", t_no_content_loss)
 check("句级说话人标注函数存在且接进主流程", t_speaker_label_fn)
 check("说话人标注行为正确（两组能分/单峰拒绝）", t_speaker_label_behavior)
+check("CAM++ 模型路径以插件根为基准（拆包到 lib/auris 后不少退一层）", t_campplus_model_root)
 check("说话人标注阈值在返回结构顶层（日志不恒为 0 Hz）", t_speaker_label_threshold)
 check("说话人标注真的进回执", t_speaker_label_in_receipt)
 check("没标点的转写会补分隔符", t_punct_added)

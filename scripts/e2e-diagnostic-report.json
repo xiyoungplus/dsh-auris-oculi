@@ -1,0 +1,1175 @@
+{
+  "meta": {
+    "task": "task-5 Bilibili 端到端功能诊断",
+    "startedAt": "2026-12-29T15:04:53.909Z",
+    "finishedAt": "2026-12-29T15:06:06.097Z",
+    "repo": "E:\\dsh-auris-oculi",
+    "baseline": null,
+    "gitHead": null,
+    "node": "v24.22.3",
+    "platform": "win32",
+    "tmpRoot": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp",
+    "bilibili": {
+      "bvid": "BV1Lc411n7vk",
+      "url": "https://www.bilibili.com/video/BV1Lc411n7vk"
+    },
+    "env": {
+      "DSH_HOME": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\dsh-home",
+      "XIYOUNG_CONFIG": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\config.json",
+      "XIYOUNG_PYTHON": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\Auris-Oculi-Handover-20261228\\.venv\\Scripts\\python.exe",
+      "XIYOUNG_FFMPEG": "C:\\Users\\Young\\.local\\bin\\ffmpeg.exe",
+      "XIYOUNG_YTDLP": "C:\\Users\\Young\\.dsh\\plugins-data\\xiyoung-tools\\bin\\yt-dlp.exe",
+      "XIYOUNG_SENSEVOICE_DIR": "C:\\Users\\Young\\.dsh\\speech-to-text\\sensevoice\\models\\sensevoice-onnx",
+      "XIYOUNG_ANCHOR_ROOT": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\anchors",
+      "XIYOUNG_LABEL_ROOT": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\labels"
+    },
+    "media": {
+      "segA": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\media\\seg_a.mp3",
+      "segB": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\media\\seg_b.mp3",
+      "segC": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\media\\seg_c.mp3"
+    },
+    "gitDirty": [],
+    "toolNames": [
+      "media_clip",
+      "prosody_analyze",
+      "speaker_compare",
+      "speaker_diarize",
+      "toolbox_analyze",
+      "toolbox_job",
+      "toolbox_cache_clean",
+      "toolbox_doctor"
+    ]
+  },
+  "steps": [
+    {
+      "name": "toolbox_doctor",
+      "status": "pass",
+      "ms": 4396,
+      "detail": {
+        "ok": true,
+        "dependencies": {
+          "ffmpeg": {
+            "ok": true,
+            "optional": false,
+            "value": "C:\\Users\\Young\\.local\\bin\\ffmpeg.exe"
+          },
+          "python": {
+            "ok": true,
+            "optional": false,
+            "value": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\Auris-Oculi-Handover-20261228\\.venv\\Scripts\\python.exe"
+          },
+          "librosa": {
+            "ok": true,
+            "optional": false,
+            "value": "可 import"
+          },
+          "ytdlp": {
+            "ok": true,
+            "optional": false,
+            "value": "C:\\Users\\Young\\.dsh\\plugins-data\\xiyoung-tools\\bin\\yt-dlp.exe"
+          },
+          "ollama": {
+            "ok": true,
+            "optional": true,
+            "value": "http://127.0.0.1:11434"
+          },
+          "dshModel": {
+            "ok": false,
+            "optional": true,
+            "value": null
+          },
+          "visionModel": {
+            "ok": true,
+            "optional": true,
+            "value": "Qwen3-vl:8b-instruct, Qwen3-vl:8b"
+          },
+          "resemblyzer": {
+            "ok": true,
+            "optional": false,
+            "value": "可用"
+          },
+          "transcribeModel": {
+            "ok": true,
+            "optional": true,
+            "value": "可用（C:\\Users\\Young\\.dsh\\speech-to-text\\sensevoice\\models\\sensevoice-onnx）"
+          },
+          "transcriptPostprocess": {
+            "ok": false,
+            "optional": true,
+            "value": "CT-Transformer 模型缺失"
+          }
+        },
+        "features": {
+          "视频逐帧观看": true,
+          "片段截取": true,
+          "韵律分析": true,
+          "转写后处理": false,
+          "批量导入": true,
+          "声纹比对": true,
+          "说话人聚类/分离": true,
+          "特征评测": true
+        },
+        "disk": {
+          "runs": 0,
+          "clips": 0,
+          "prosody": 0,
+          "analyze": 0,
+          "diarize": 0
+        },
+        "diskTotalMB": 0,
+        "suggestion": null,
+        "paths": {
+          "toolboxHome": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\dsh-home\\xiyoungtools",
+          "labelFile": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\labels\\labels.json",
+          "cache": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\cache-video"
+        },
+        "render": {
+          "ok": true,
+          "chars": 367,
+          "head": "依赖齐全\n\n可选组件缺失（不影响别的功能，只少这几样）：\n  · DSH 自带的模型（花 token 那档）：不可用\n    修法：这台 DSH 没有模型服务，只能走 Ollama 那一档。\n  · 转写后处理（简体 + 标点）：CT-Transformer 模型缺失\n    修法：安装 sherpa-onnx、zhconv，并将 CT-Transformer ONNX 模型放到 E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\dsh-home\\xiyoungtools\\models\\punct-ct-transformer（model.onnx 与 tokens.json）。\n\n不可用的功能：转写后处理\n\n磁盘占用（合计 0 MB）："
+        }
+      }
+    },
+    {
+      "name": "client_build_check",
+      "status": "pass",
+      "ms": 37,
+      "detail": {
+        "exitCode": 0,
+        "signal": null,
+        "stdout": "client.js 与 src/client 的构建结果一致\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "client_test_build",
+      "status": "pass",
+      "ms": 579,
+      "detail": {
+        "exitCode": 0,
+        "signal": null,
+        "stdout": "  ok   构建可重复：两次 buildClient() 字节一致\n  ok   磁盘上的 client.js 与构建结果一致（改完源码要重新 build）\n  ok   loader 包装、插件 id、React require 形状不变\n  ok   所有 src/client 模块按清单顺序各组装一次，plugin 最后返回\n  ok   API 路径、localStorage 键、关键 UI 文案都保留\n  ok   slots 注册形状不变（settings.section / auris-oculi / order 46）\n  ok   每个 src/client 模块与 client.js 都能通过 node --check\n  ok   运行期渲染：报告页\n  ok   运行期渲染：运行页\n  ok   运行期渲染：配置页\n  ok   运行期渲染：音频 · 截取\n  ok   运行期渲染：音频 · 韵律\n  ok   运行期渲染：音频 · 声纹\n\n全部 client 构建检查通过\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "apply_mock_ctx_routes",
+      "status": "pass",
+      "ms": 23,
+      "detail": {
+        "routeCount": 39,
+        "expectedRouteCount": 39,
+        "missingRoutes": [],
+        "routesAfterDispose": 0,
+        "registeredTools": [
+          "media_clip",
+          "prosody_analyze",
+          "speaker_compare",
+          "speaker_diarize",
+          "toolbox_analyze",
+          "toolbox_job",
+          "toolbox_cache_clean",
+          "toolbox_doctor"
+        ],
+        "health": {
+          "status": 200,
+          "ok": true,
+          "python": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\Auris-Oculi-Handover-20261228\\.venv\\Scripts\\python.exe",
+          "pythonExists": true,
+          "ffmpegExists": true,
+          "ytdlpExists": true,
+          "speakerModelAvailable": true,
+          "modelFiles": {
+            "sensevoice": true,
+            "punctuation": false,
+            "pyannoteSeg": true,
+            "pyannoteEmb": true,
+            "campplus": false
+          },
+          "pythonDeps": {
+            "numpy": true,
+            "librosa": true,
+            "soundfile": true,
+            "scipy": true,
+            "sherpa_onnx": true,
+            "silero_vad": true,
+            "webrtcvad": true,
+            "zhconv": true
+          },
+          "ollamaOK": true,
+          "models": [
+            "Qwen3-vl:8b-instruct",
+            "Qwen3-vl:8b"
+          ],
+          "dshHome": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\dsh-home",
+          "toolboxHome": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\dsh-home\\xiyoungtools"
+        },
+        "config": {
+          "status": 200,
+          "configPath": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\config.json",
+          "configExists": true,
+          "configError": null,
+          "presetCount": 4,
+          "provider": "ollama",
+          "speaker": {
+            "diarizeBackend": "pyannote",
+            "diarizeSpeakers": 0,
+            "diarizeMinSpeakers": 0,
+            "diarizeMaxSpeakers": 0,
+            "diarizeWindow": 2,
+            "backend": "auto",
+            "modelPath": ""
+          }
+        },
+        "invalidPatch": {
+          "status": 400,
+          "body": "{\"error\":\"未知配置项：audio.notAField（audio 可用：chunkSec / overlapSec / vadBackend / transcribeBackend / postprocess / whisperModel / whisperWordTimestamps / skipTranscribeOnSilence / f0Min / f0Max / language / hop）\"}"
+        },
+        "effectFailures": [],
+        "effectFailureCount": 0,
+        "logs": [
+          "log: dsh-auris-oculi: 没有 attachments 服务，模型探测功能不可用",
+          "log: dsh-auris-oculi: 没有 DSH 模型服务，只能用 Ollama / OpenAI 兼容接口"
+        ]
+      }
+    },
+    {
+      "name": "media_clip_local",
+      "status": "pass",
+      "ms": 8266,
+      "detail": {
+        "ok": true,
+        "clipId": "20261229150459-87989cbb",
+        "status": "done",
+        "outputPath": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\clips\\20261229150459-87989cbb\\e2e-local-a.mp3",
+        "outputName": "e2e-local-a.mp3",
+        "outputBytes": 721811,
+        "start": 0,
+        "duration": 30,
+        "mode": "precise",
+        "media": {
+          "duration": 30.040816,
+          "size": 481276,
+          "formatName": "mp3",
+          "hasVideo": false,
+          "hasAudio": true,
+          "width": 0,
+          "height": 0,
+          "videoCodec": "",
+          "audioCodec": "mp3"
+        },
+        "error": null,
+        "logTail": [
+          "size=     512kB time=00:00:24.05 bitrate= 174.3kbits/s speed=  48x",
+          "size=     705kB time=00:00:30.01 bitrate= 192.4kbits/s speed=48.2x",
+          "video:0kB audio:704kB subtitle:0kB other streams:0kB global headers:0kB muxing overhead: 0.115399%",
+          "[clip] 完成 e2e-local-a.mp3（705 KB）",
+          "[clip] 已交给韵律分析：20261229150459-c74a5012"
+        ],
+        "autoProsody": {
+          "id": "20261229150459-c74a5012",
+          "kind": "prosody",
+          "status": "done",
+          "ok": true,
+          "stage": "已完成",
+          "error": null,
+          "hasSummary": true
+        },
+        "render": {
+          "ok": true,
+          "chars": 146,
+          "head": "已截取：e2e-local-a.mp3（705 KB）\nE:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\clips\\20261229150459-87989cbb\\e2e-local-a.mp3"
+        }
+      }
+    },
+    {
+      "name": "prosody_full_fresh",
+      "status": "pass",
+      "ms": 7408,
+      "detail": {
+        "ok": true,
+        "prosodyId": "20261229150507-1a011523",
+        "status": "done",
+        "detail": "full",
+        "reused": false,
+        "reuseKey": null,
+        "reuseFromJob": null,
+        "duration": 30.01,
+        "f0Median": 135.18756939162452,
+        "lufsIntegrated": -17.11,
+        "lufsRange": 12.77,
+        "voicedRatio": 0.2882372542485838,
+        "summaryKeys": [
+          "duration",
+          "ref_hz",
+          "voicedRatio",
+          "unvoicedRatio",
+          "silenceRatio",
+          "f0Min",
+          "f0Max",
+          "f0Median",
+          "f0P5",
+          "f0P95",
+          "semitoneRange",
+          "trendSemitone",
+          "pitchOscillationMedian",
+          "pitchOscillationP90",
+          "pitchOscillationFrames",
+          "pitchOscillationCoverage",
+          "pitchOscillationRateMedian",
+          "pitchOscillationSpans",
+          "pitchGlides",
+          "dbMedian",
+          "dbMax",
+          "dbRange",
+          "dbStd",
+          "dbInterSegStd",
+          "dbIntraSegStd",
+          "dbSwing",
+          "dbJitter",
+          "lufsIntegrated",
+          "lufsRange",
+          "driftMedian",
+          "driftRange",
+          "voicedRuns",
+          "transcript",
+          "segments",
+          "transcriptPostprocess",
+          "rawTranscriptChars",
+          "speakerLabelNote",
+          "transcriptStatus",
+          "anchors",
+          "charsPerSec",
+          "speechDensity",
+          "segmentCount",
+          "avgSegmentSec",
+          "suspectedNonSpeech",
+          "transcriptCaveat",
+          "localPitch",
+          "highlights",
+          "contentClass",
+          "segmentsByKind",
+          "segmentSummary"
+        ],
+        "transcript": "嗯，旁边有一个小城叫利川，他呢要宣传自己，嗯，于是他就人家也是花钱打广告。结果最后这好事办成坏事儿，利川的这个旅游局长什么的，现在已经公开向重庆道歉。但是呢他觉得我很委。我很委屈，他说纯粹是因为今天的中国人忘记了中华语言文字的真谛，却用了什么？却用了什么网络的语言去理解之我们的本意，他们的本意就说我靠重庆呃，什么。",
+        "transcriptStatus": "ok",
+        "transcriptPostprocess": {
+          "status": "degraded",
+          "note": "转写后处理降级（分段文字与全文不对应：'却' '网'）；保留识别器原转写，不把排版停顿当作语言标点。"
+        },
+        "perceptionSummary": [
+          "version",
+          "kind",
+          "kindLabel",
+          "durationSec",
+          "transcript",
+          "transcriptSegments",
+          "changes",
+          "speechRateCharsPerSec",
+          "silenceRatio",
+          "localPitch",
+          "followUp",
+          "limits"
+        ],
+        "segmentsCount": 5,
+        "anchorsCount": 5,
+        "metricWarningsCount": 3,
+        "caveatsCount": 1,
+        "contentClass": {
+          "kind": "speech",
+          "trustworthy": true,
+          "note": "正常说话"
+        },
+        "suspectedNonSpeech": false,
+        "speaker": {
+          "dim": 256
+        },
+        "speakerError": null,
+        "outDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\prosody\\20261229150507-1a011523",
+        "files": [
+          "anchors.json",
+          "decoded.wav",
+          "job.json",
+          "job.log",
+          "prosody.json",
+          "prosody.md",
+          "transcript.raw.json"
+        ],
+        "render": {
+          "ok": true,
+          "chars": 2976,
+          "head": "韵律分析完成（20261229150507-1a011523）：30.01 秒\n【感知摘要】\n- 声音类型：人声说话。\n- 时长：约 30.0 秒；转写分段：5 个。\n- 转写：可用（自动识别；引用前核对原音频）；文字后处理：降级保留原文。\n- 变化点：共 2 处（停顿 2 次）。\n  首个变化点：5.18 秒，停顿 0.5 秒。\n- 本段语速：约 4.7 字/秒（仅本段内描述，不直接等于“说话快/慢”）。\n- 本段静音占比：约 12%。\n- 局部音高：7 次 ≥3 半音滑移，↑0/↓7，最大 8 半音，4.74–4.96s ↓3.5；完整基频/振荡/全部滑移看 detail:\"full\"。\n- 边界：这些是自动转写和声学测量得到的可核对描述，不是完整听感。 不能据此判断情绪、态度、身份、真实说话人数或跨设备嗓音质量。 本段语速、静音占比等只描述这段录音；不能直接当作跨录音比较。 静音占比 …[+2576 chars]"
+        }
+      }
+    },
+    {
+      "name": "prosody_brief_reused",
+      "status": "pass",
+      "ms": 19,
+      "detail": {
+        "ok": true,
+        "prosodyId": "20261229150514-058c09f4",
+        "status": "done",
+        "detail": "brief",
+        "reused": true,
+        "reuseKey": "cee25ff1f05be53b99fc6b68f59ff74050343e38fbedb7ee3f33e9fd9392c88d",
+        "reuseFromJob": "20261229150507-1a011523",
+        "perceptionSummaryKeys": [
+          "version",
+          "kind",
+          "kindLabel",
+          "durationSec",
+          "transcript",
+          "transcriptSegments",
+          "changes",
+          "speechRateCharsPerSec",
+          "silenceRatio",
+          "localPitch",
+          "followUp",
+          "limits"
+        ],
+        "perceptionSummary": "{\"version\":\"perception-v1\",\"kind\":\"speech\",\"kindLabel\":\"人声说话\",\"durationSec\":30.01,\"transcript\":{\"status\":\"ok\",\"statusLabel\":\"可用\",\"usable\":true,\"postprocessStatus\":\"degraded\",\"postprocessStatusLabel\":\"降级保留原文\",\"hasText\":true},\"transcriptSegments\":5,\"changes\":{\"count\":2,\"byKind\":{\"silence\":2},\"note\":\"共 2 处变化：停顿 2 次\",\"first\":{\"at\":5.18,\"note\":\"停顿 0.5 秒\"}},\"speechRateCharsPerSec\":4.73,\"silenceRatio\":0.1166,\"localPitch\":{\"glideCount\":7,\"upCount\":0,\"downCount\":7,\"maxSemitones\":8,\"first\":{\"start\":4.74,\"end\":4.96,\"direction\":\"down\",\"semitones\":3.5,\"seconds\":0.22},\"examples\":[{\"start\":4.74,\"end\":4.96,\"direction\":\"down\",\"semitones\":3.5,\"seconds\":0.22},{\"start\":5.19,\"end\":5.52,\"direction\":\"down\",\"semitones\":5.2,\"seconds\":0.33},{\"start\":9.99,\"end\":10.6,\"direction\":\"down\",\"semitones\":8,\"seconds\":0.61},{\"start\":20.65,\"end\":20.94,\"direction\":\"down\",\"semitones\":2.6,\"seconds\":0.29}]},\"followUp\":[{\"id\":\"detailed_metrics\",\"tool\":\"prosody_analyze\",\"hint\":\"完整指标：prosody_analyze({source, detail:\\\"full\\\"})\"},{\"id\":\"speaker_compare\",\"tool\":\"speaker_compare\",\"hint\":\"两条明确音频是否同一人：speaker_compare({a, b})\"},{\"id\":\"review_range\",\"tool\":\"prosody_analyze\",\"hint\":\"复核某个时间段：prosody_analyze({source, start, duration})\"} …[+144 chars]",
+        "transcript": "嗯，旁边有一个小城叫利川，他呢要宣传自己，嗯，于是他就人家也是花钱打广告。结果最后这好事办成坏事儿，利川的这个旅游局长什么的，现在已经公开向重庆道歉。但是呢他觉得我很委。我很委屈，他说纯粹是因为今天的中国人忘记了中华语言文字的真谛，却用了什么？却用了什么网络的语言去理解之我们的本意，他们的本意就说我靠重庆呃，什么。",
+        "render": {
+          "ok": true,
+          "chars": 987,
+          "head": "韵律分析完成（20261229150514-058c09f4）：30.01 秒\n♻ 本次结果由同内容、同条件的已分析结果复用（key：cee25ff1f05be53b99fc6b68f59ff74050343e38fbedb7ee3f33e9fd9392c88d，来源任务：20261229150507-1a011523）\n【感知摘要】\n- 声音类型：人声说话。\n- 时长：约 30.0 秒；转写分段：5 个。\n- 转写：可用（自动识别；引用前核对原音频）；文字后处理：降级保留原文。\n- 变化点：共 2 处（停顿 2 次）。\n  首个变化点：5.18 秒，停顿 0.5 秒。\n- 本段语速：约 4.7 字/秒（仅本段内描述，不直接等于“说话快/慢”）。\n- 本段静音占比：约 12%。\n- 局部音高：7 次 ≥3 半音滑移，↑0/↓7，最大 8 半音，4.74–4.96s ↓3.5；完整基频/振荡 …[+587 chars]"
+        }
+      }
+    },
+    {
+      "name": "prosody_soundmap",
+      "status": "pass",
+      "ms": 4037,
+      "detail": {
+        "ok": true,
+        "prosodyId": "20261229150514-a7a98e08",
+        "status": "done",
+        "soundMap": {
+          "bins": 16,
+          "binSec": 2,
+          "csvFile": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\prosody\\20261229150514-a7a98e08\\sound-map.csv",
+          "firstBin": {
+            "start": 0,
+            "end": 2,
+            "dbFS": -18.6,
+            "voiceRatio": 0.975,
+            "hasVoice": true,
+            "f0Median": 130,
+            "singingLike": false
+          },
+          "singingRuns": 2
+        },
+        "perceptionSummary": null,
+        "transcript": null,
+        "files": [
+          "decoded.wav",
+          "job.json",
+          "job.log",
+          "prosody.json",
+          "sound-map.csv"
+        ],
+        "outDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\prosody\\20261229150514-a7a98e08",
+        "render": {
+          "ok": true,
+          "chars": 555,
+          "head": "【全片声音地图】2 秒/格，共 16 格；完整表在 soundMap.bins（CSV：E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\prosody\\20261229150514-a7a98e08\\sound-map.csv）。\n- 有人声：15/16 格；响度中位 -17.1 dBFS；基频中位 136.4 Hz。\n- 疑似在唱：2 段：\n  00:06–00:12（3 格） 响度 -17.0 dBFS · 有人声 3/3 · 基频 154.7 Hz\n  00:18–00:24（3 格） 响度 -16.2 dBFS · 有人声 3/3 · 基频 146.0 Hz\n- 提示：2 秒一格。dbFS 是本格 RMS 的 dBFS；voiceRatio 是 VAD 非静音帧占比；f0Median  …[+155 chars]"
+        }
+      }
+    },
+    {
+      "name": "speaker_compare_same_file",
+      "status": "pass",
+      "ms": 3347,
+      "detail": {
+        "ok": true,
+        "backend": "resemblyzer",
+        "pair": [
+          {
+            "source": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\media\\seg_a.mp3",
+            "duration": 30,
+            "backend": "resemblyzer",
+            "error": null
+          },
+          {
+            "source": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\media\\seg_a.mp3",
+            "duration": 30,
+            "backend": "resemblyzer",
+            "error": null
+          }
+        ],
+        "raw": 1,
+        "centered": null,
+        "rankPercentile": null,
+        "verdictRaw": "很可能是同一个人",
+        "verdictRelative": null,
+        "relativeNote": "参与比较的音频少于 3 条，去中心化不可靠；只看 raw，且要知道它偏宽松",
+        "baseline": {
+          "n": 2,
+          "centeredMedian": null,
+          "centeredP90": null
+        },
+        "reference": {
+          "sameMean": 0.772,
+          "diffMean": 0.6457,
+          "sameRange": [
+            0.6344,
+            0.9733
+          ],
+          "diffRange": [
+            0.4072,
+            0.8066
+          ],
+          "errorRate": 0.195,
+          "thresholds": {
+            "strong": 0.78,
+            "weak": 0.7,
+            "floor": 0.62
+          },
+          "note": "实测自 CNEV 24 说话人（每段 4 秒，同人=不同录音拼接）。同人/异人区间有重叠，所以这只是概率判断，不是确定结论。"
+        },
+        "caveats": [
+          "resemblyzer 嵌入有各向异性：raw 普遍偏高，别拿它和 0.70 硬比；同来源（同一批录音/同一设备）的配对更可信，跨来源要谨慎"
+        ],
+        "note": "raw = 原始余弦（旧阈值坐标系）；centered = 去中心化余弦；rankPercentile 是 centered 在本批次所有配对里的排位",
+        "render": {
+          "ok": true,
+          "chars": 153,
+          "head": "原始相似度：1.0000（很可能是同一个人）\n注：参与比较的音频少于 3 条，去中心化不可靠；只看 raw，且要知道它偏宽松\n基准：n=2，中位 —，P90 —\n! resemblyzer 嵌入有各向异性：raw 普遍偏高，别拿它和 0.70 硬比；同来源（同一批录音/同一设备）的配对更可信，跨来源要谨慎"
+        }
+      }
+    },
+    {
+      "name": "speaker_compare_different_segments",
+      "status": "pass",
+      "ms": 3329,
+      "detail": {
+        "ok": true,
+        "backend": "resemblyzer",
+        "pair": [
+          {
+            "source": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\media\\seg_a.mp3",
+            "duration": 30,
+            "backend": "resemblyzer",
+            "error": null
+          },
+          {
+            "source": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\media\\seg_b.mp3",
+            "duration": 30,
+            "backend": "resemblyzer",
+            "error": null
+          }
+        ],
+        "raw": 0.9183,
+        "centered": null,
+        "rankPercentile": null,
+        "verdictRaw": "很可能是同一个人",
+        "verdictRelative": null,
+        "relativeNote": "参与比较的音频少于 3 条，去中心化不可靠；只看 raw，且要知道它偏宽松",
+        "baseline": {
+          "n": 2,
+          "centeredMedian": null,
+          "centeredP90": null
+        },
+        "reference": {
+          "sameMean": 0.772,
+          "diffMean": 0.6457,
+          "sameRange": [
+            0.6344,
+            0.9733
+          ],
+          "diffRange": [
+            0.4072,
+            0.8066
+          ],
+          "errorRate": 0.195,
+          "thresholds": {
+            "strong": 0.78,
+            "weak": 0.7,
+            "floor": 0.62
+          },
+          "note": "实测自 CNEV 24 说话人（每段 4 秒，同人=不同录音拼接）。同人/异人区间有重叠，所以这只是概率判断，不是确定结论。"
+        },
+        "caveats": [
+          "resemblyzer 嵌入有各向异性：raw 普遍偏高，别拿它和 0.70 硬比；同来源（同一批录音/同一设备）的配对更可信，跨来源要谨慎"
+        ],
+        "note": "raw = 原始余弦（旧阈值坐标系）；centered = 去中心化余弦；rankPercentile 是 centered 在本批次所有配对里的排位",
+        "render": {
+          "ok": true,
+          "chars": 153,
+          "head": "原始相似度：0.9183（很可能是同一个人）\n注：参与比较的音频少于 3 条，去中心化不可靠；只看 raw，且要知道它偏宽松\n基准：n=2，中位 —，P90 —\n! resemblyzer 嵌入有各向异性：raw 普遍偏高，别拿它和 0.70 硬比；同来源（同一批录音/同一设备）的配对更可信，跨来源要谨慎"
+        }
+      }
+    },
+    {
+      "name": "speaker_compare_campplus",
+      "status": "skip",
+      "ms": 671,
+      "detail": {
+        "reason": "CAM++ 真实模型文件缺失：plugin/models 下只有 pyannote/eres2net 两个 diarize 模型，没有 campplus；skip 为预期",
+        "toolError": "speaker_compare: 说话人嵌入算不出来",
+        "backend": "campplus",
+        "detail": [
+          "找不到 CAM++ 模型文件（.onnx）。设置 XIYOUNG_SPEAKER_MODEL 指向模型，或把它放到插件目录的 models/ 下。",
+          "找不到 CAM++ 模型文件（.onnx）。设置 XIYOUNG_SPEAKER_MODEL 指向模型，或把它放到插件目录的 models/ 下。"
+        ]
+      }
+    },
+    {
+      "name": "speaker_compare_resemblyzer_torch_shim",
+      "status": "pass",
+      "ms": 6625,
+      "detail": {
+        "sameFile": {
+          "backend": "resemblyzer",
+          "raw": 1,
+          "centered": null,
+          "verdictRaw": "很可能是同一个人",
+          "verdictRelative": null
+        },
+        "differentSegments": {
+          "backend": "resemblyzer",
+          "raw": 0.9183,
+          "centered": null,
+          "verdictRaw": "很可能是同一个人",
+          "verdictRelative": null,
+          "caveats": [
+            "resemblyzer 嵌入有各向异性：raw 普遍偏高，别拿它和 0.70 硬比；同来源（同一批录音/同一设备）的配对更可信，跨来源要谨慎"
+          ]
+        },
+        "render": {
+          "ok": true,
+          "chars": 153,
+          "head": "原始相似度：0.9183（很可能是同一个人）\n注：参与比较的音频少于 3 条，去中心化不可靠；只看 raw，且要知道它偏宽松\n基准：n=2，中位 —，P90 —\n! resemblyzer 嵌入有各向异性：raw 普遍偏高，别拿它和 0.70 硬比；同来源（同一批录音/同一设备）的配对更可信，跨来源要谨慎"
+        }
+      }
+    },
+    {
+      "name": "speaker_diarize_pyannote_speakers2",
+      "status": "pass",
+      "ms": 5493,
+      "detail": {
+        "ok": true,
+        "diarizeId": "20261229150532-b3826e95",
+        "status": "done",
+        "stage": "已完成",
+        "duration": 30,
+        "resultStatus": "needs_review",
+        "trustworthy": true,
+        "speakerCount": null,
+        "effectiveSpeakerCount": null,
+        "diarizeBackend": "pyannote",
+        "groupsCount": 2,
+        "segmentsCount": 6,
+        "firstSegments": [
+          {
+            "speaker": 0,
+            "start": 0.03,
+            "end": 7.91
+          },
+          {
+            "speaker": 1,
+            "start": 0.03,
+            "end": 1.58
+          },
+          {
+            "speaker": 1,
+            "start": 3.15,
+            "end": 4.76
+          },
+          {
+            "speaker": 0,
+            "start": 9.35,
+            "end": 29.97
+          }
+        ],
+        "resultGuidance": {
+          "status": "needs_review",
+          "reason": "raw_candidate",
+          "nativeStatus": "done",
+          "text": "已返回实验性分组候选，不能当作最终归属或人数结论；请人工核对。"
+        },
+        "nativeStatus": "done",
+        "alternativeTool": "speaker_compare",
+        "rawResultStatus": {
+          "version": "diarize-v1",
+          "status": "needs_review",
+          "reason": "raw_candidate",
+          "trustworthy": true
+        },
+        "rawConstraint": {
+          "backend": "pyannote",
+          "kind": "exact",
+          "value": 2,
+          "min": null,
+          "max": null,
+          "countSource": "call"
+        },
+        "rawSpeakerCount": 2,
+        "caveats": [
+          "实验性候选分组；不是已核对的发言人名单。要比较两个指定的声音，用 speaker_compare。",
+          "分组数与候选归属未经人工核验，不能当作真实人数或发言人名单；判断两个指定声音请用 speaker_compare。"
+        ],
+        "error": null,
+        "note": "已返回实验性分组候选，不能当作最终归属或人数结论；请人工核对。",
+        "outDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\diarize\\20261229150532-b3826e95",
+        "reportPath": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\diarize\\20261229150532-b3826e95\\diarization.md",
+        "reportExists": true,
+        "logTail": [
+          "[diar] 后端：pyannote（sherpa-onnx）",
+          "[diar] 时长 30.00 秒",
+          "[diar] 分离中（模型推理，CPU 较慢，10 分钟音频约 3 分钟）...",
+          "[diar] 已写 E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\diarize\\20261229150532-b3826e95\\diarization.json",
+          "[diar] 已写 E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\diarize\\20261229150532-b3826e95\\diarization.md",
+          "[diar] done"
+        ],
+        "render": {
+          "ok": true,
+          "chars": 526,
+          "head": "实验性候选分组（非最终归属，非核实人数）\n已返回实验性分组候选，不能当作最终归属或人数结论；请人工核对。\n\n⚠ 解释与限制（不要据此确认真实人数）：\n  · 实验性候选分组；不是已核对的发言人名单。要比较两个指定的声音，用 speaker_compare。\n  · 分组数与候选归属未经人工核验，不能当作真实人数或发言人名单；判断两个指定声音请用 speaker_compare。\n\n  0.03s – 7.91s  候选组 1\n  0.03s – 1.58s  候选组 2\n  3.15s – 4.76s  候选组 2\n  9.35s – 29.97s  候选组 1\n  12.42s – 12.86s  候选组 2\n  21.48s – 21.82s  候选组 2\n\n候选时间边界和人数须人工核对，不是确定的说话人名单；要比较两条明确音频，用 speaker_compare。\n原始诊断文件：E: …[+126 chars]"
+        }
+      }
+    },
+    {
+      "name": "speaker_diarize_pyannote_auto_unverified",
+      "status": "pass",
+      "ms": 2741,
+      "detail": {
+        "elapsedMs": 2741,
+        "waitSeconds": 10,
+        "waitedFullTimeout": false,
+        "ok": false,
+        "status": "unverified",
+        "resultStatus": "unverified",
+        "trustworthy": null,
+        "speakerCount": null,
+        "effectiveSpeakerCount": null,
+        "resultGuidance": {
+          "status": "unverified",
+          "reason": "precheck_skipped",
+          "nativeStatus": "unverified",
+          "text": "⚠ 前置判断跳过了分组，没有做真正的分人；相关原始文件标为诊断。已知人数且想尝试，重新调用 speakers:N。"
+        },
+        "alternativeTool": "speaker_compare",
+        "error": null,
+        "note": "⚠ 前置判断跳过了分组，没有做真正的分人；相关原始文件标为诊断。已知人数且想尝试，重新调用 speakers:N。",
+        "segmentsCount": 0,
+        "toolboxJob": {
+          "ok": false,
+          "kind": "diarize",
+          "status": "unverified",
+          "stage": "已完成",
+          "hasResult": true,
+          "note": null
+        },
+        "render": {
+          "ok": true,
+          "chars": 107,
+          "head": "说话人分离无可用最终结果：⚠ 前置判断跳过了分组，没有做真正的分人；相关原始文件标为诊断。已知人数且想尝试，重新调用 speakers:N。\n替代工具：speaker_compare（比较两条明确音频是否同一人）。"
+        }
+      }
+    },
+    {
+      "name": "toolbox_analyze_audio_only_running_and_done",
+      "status": "pass",
+      "ms": 7335,
+      "detail": {
+        "analyzeId": "20261229150540-46c4674b",
+        "status": "done",
+        "title": null,
+        "uploader": null,
+        "audio": {
+          "duration": 30.01,
+          "f0Median": 139.14886754119644,
+          "voicedRatio": 0.3232255914695102,
+          "transcript": "我靠哎我先说我的理解啊，，我不知道我的理解是不是正确的。我们原来说的是很粗的很脏的那个脏口，我们都要做那。早操对做早操的我们做早操嘛，我们是这个嘛，但是后来为了电视剧呀，他们也能播呀，我好像。我好像记得是从台湾这儿是不是台湾人聪明，把这个词变了一个音变成倭寇，这是我的理解啊。我的理解啊我不知道，我不太肯定我不太肯定谁来考证一下，我这个要问竹右亭把他们台湾的竹右田靠出来的这。",
+          "transcriptStatus": "ok",
+          "reused": false,
+          "reuseKey": null,
+          "reuseFromJob": null,
+          "perceptionSummaryKeys": [
+            "version",
+            "kind",
+            "kindLabel",
+            "durationSec",
+            "transcript",
+            "transcriptSegments",
+            "changes",
+            "speechRateCharsPerSec",
+            "silenceRatio",
+            "localPitch",
+            "followUp",
+            "limits"
+          ],
+          "segmentsCount": 5,
+          "contentClass": {
+            "kind": "speech",
+            "trustworthy": true,
+            "note": "正常说话"
+          },
+          "soundMap": null,
+          "metricWarningsCount": 1
+        },
+        "video": null,
+        "error": null,
+        "note": null,
+        "outDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\analyze\\20261229150540-46c4674b",
+        "listWhileRunning": {
+          "count": 1,
+          "runningFound": true
+        },
+        "toolboxJobWhileRunning": {
+          "ok": false,
+          "kind": "analyze",
+          "id": "20261229150540-46c4674b",
+          "status": "running",
+          "stage": "准备中",
+          "progress": {
+            "video": null,
+            "audio": "追踪基频（帧长 10ms）"
+          },
+          "hasResult": true,
+          "note": null,
+          "error": null
+        },
+        "toolboxJobAfterDone": {
+          "ok": true,
+          "kind": "analyze",
+          "id": "20261229150540-46c4674b",
+          "status": "done",
+          "stage": "已完成"
+        },
+        "render": {
+          "ok": true,
+          "chars": 923,
+          "head": "分析完成：seg_c.mp3\n\n【声音】\n  【感知摘要】\n  - 声音类型：人声说话。\n  - 时长：约 30.0 秒；转写分段：5 个。\n  - 转写：可用（自动识别；引用前核对原音频）；文字后处理：降级保留原文。\n  - 变化点：未检测到明显变化点。\n  - 本段语速：约 5.7 字/秒（仅本段内描述，不直接等于“说话快/慢”）。\n  - 本段静音占比：约 3%。\n  - 局部音高：6 次 ≥3 半音滑移，↑2/↓4，最大 6.2 半音，4.05–4.15s ↑3.1；完整基频/振荡/全部滑移看 detail:\"full\"。\n  - 边界：这些是自动转写和声学测量得到的可核对描述，不是完整听感。 不能据此判断情绪、态度、身份、真实说话人数或跨设备嗓音质量。 本段语速、静音占比等只描述这段录音；不能直接当作跨录音比较。 静音占比只表示本段无声时长比例，不等于录音质量差或背景噪音多。\n  …[+523 chars]"
+        }
+      }
+    },
+    {
+      "name": "toolbox_analyze_audio_reuse",
+      "status": "pass",
+      "ms": 18,
+      "detail": {
+        "analyzeId": "20261229150548-423b7124",
+        "status": "done",
+        "audio": {
+          "reused": true,
+          "reuseKey": "cee25ff1f05be53b99fc6b68f59ff74050343e38fbedb7ee3f33e9fd9392c88d",
+          "reuseFromJob": "20261229150507-1a011523",
+          "duration": 30.01,
+          "f0Median": 135.18756939162452,
+          "perceptionSummaryKeys": [
+            "version",
+            "kind",
+            "kindLabel",
+            "durationSec",
+            "transcript",
+            "transcriptSegments",
+            "changes",
+            "speechRateCharsPerSec",
+            "silenceRatio",
+            "localPitch",
+            "followUp",
+            "limits"
+          ],
+          "transcript": "嗯，旁边有一个小城叫利川，他呢要宣传自己，嗯，于是他就人家也是花钱打广告。结果最后这好事办成坏事儿，利川的这个旅游局长什么的，现在已经公开向重庆道歉。但是呢他觉得我很委。我很委屈，他说纯粹是因为今天的中国人忘记了中华语言文字的真谛，却用了什么？却用了什么网络的语言去理解之我们的本意，他们的本意就说我靠重庆呃，什么。",
+          "transcriptStatus": "ok"
+        },
+        "error": null,
+        "outDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\analyze\\20261229150548-423b7124",
+        "render": {
+          "ok": true,
+          "chars": 1035,
+          "head": "分析完成：seg_a.mp3\n\n【声音】\n  ♻ 复用已有声音结果（来源任务 20261229150507-1a011523，key cee25ff1f05be53b99fc6b68f59ff74050343e38fbedb7ee3f33e9fd9392c88d）\n  【感知摘要】\n  - 声音类型：人声说话。\n  - 时长：约 30.0 秒；转写分段：5 个。\n  - 转写：可用（自动识别；引用前核对原音频）；文字后处理：降级保留原文。\n  - 变化点：共 2 处（停顿 2 次）。\n    首个变化点：5.18 秒，停顿 0.5 秒。\n  - 本段语速：约 4.7 字/秒（仅本段内描述，不直接等于“说话快/慢”）。\n  - 本段静音占比：约 12%。\n  - 局部音高：7 次 ≥3 半音滑移，↑0/↓7，最大 8 半音，4.74–4.96s ↓3.5；完整基频/振荡/全部滑移看 deta …[+635 chars]"
+        }
+      }
+    },
+    {
+      "name": "toolbox_analyze_soundmap",
+      "status": "pass",
+      "ms": 3666,
+      "detail": {
+        "analyzeId": "20261229150548-b9104e86",
+        "status": "done",
+        "audio": {
+          "soundMapBins": 15,
+          "soundMapCsv": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\analyze\\20261229150548-b9104e86\\audio\\sound-map.csv",
+          "singingRuns": 0,
+          "perceptionSummary": null,
+          "transcript": null,
+          "reused": false,
+          "duration": 30.05
+        },
+        "error": null,
+        "outDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\analyze\\20261229150548-b9104e86",
+        "render": {
+          "ok": true,
+          "chars": 630,
+          "head": "分析完成：seg_b.mp3\n\n【声音】\n  【全片声音地图】2 秒/格，共 15 格；完整表在 soundMap.bins（CSV：E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\analyze\\20261229150548-b9104e86\\audio\\sound-map.csv）。\n  - 有人声：15/15 格；响度中位 -17.3 dBFS；基频中位 146.7 Hz。\n  - 疑似在唱：未发现符合规则的 2 秒格（不等于没有歌，先看完整表或细听候选段）。\n  - 提示：2 秒一格。dbFS 是本格 RMS 的 dBFS；voiceRatio 是 VAD 非静音帧占比；f0Median 只统计有基频的帧；singingLike 是保守规则提示（高浊音、低切换、有微颤，且至少连续 2  …[+230 chars]"
+        }
+      }
+    },
+    {
+      "name": "toolbox_job_list_all",
+      "status": "pass",
+      "ms": 1,
+      "detail": {
+        "ok": true,
+        "count": 10,
+        "byKind": {
+          "analyze": 3,
+          "diarize": 2,
+          "prosody": 4,
+          "clip": 1
+        },
+        "sample": [
+          {
+            "kind": "analyze",
+            "id": "20261229150548-b9104e86",
+            "status": "done",
+            "stage": "已完成",
+            "createdAt": 1798556748336
+          },
+          {
+            "kind": "analyze",
+            "id": "20261229150548-423b7124",
+            "status": "done",
+            "stage": "已完成",
+            "createdAt": 1798556748318
+          },
+          {
+            "kind": "analyze",
+            "id": "20261229150540-46c4674b",
+            "status": "done",
+            "stage": "已完成",
+            "createdAt": 1798556740984
+          },
+          {
+            "kind": "diarize",
+            "id": "20261229150538-4d0ff111",
+            "status": "unverified",
+            "stage": "已完成",
+            "createdAt": 1798556738241
+          },
+          {
+            "kind": "diarize",
+            "id": "20261229150532-b3826e95",
+            "status": "done",
+            "stage": "已完成",
+            "createdAt": 1798556732747
+          },
+          {
+            "kind": "prosody",
+            "id": "20261229150514-a7a98e08",
+            "status": "done",
+            "stage": "已完成",
+            "createdAt": 1798556714738
+          },
+          {
+            "kind": "prosody",
+            "id": "20261229150514-058c09f4",
+            "status": "done",
+            "stage": "复用结果（key cee25ff1f05be53b99fc6b68f59ff74050343e38fbedb7ee3f33e9fd9392c88d，复制 4 个文件）",
+            "createdAt": 1798556714720
+          },
+          {
+            "kind": "prosody",
+            "id": "20261229150507-1a011523",
+            "status": "done",
+            "stage": "已完成",
+            "createdAt": 1798556707451
+          },
+          {
+            "kind": "prosody",
+            "id": "20261229150459-c74a5012",
+            "status": "done",
+            "stage": "已完成",
+            "createdAt": 1798556699742
+          },
+          {
+            "kind": "clip",
+            "id": "20261229150459-87989cbb",
+            "status": "done",
+            "stage": "已交给韵律分析：20261229150459-c74a5012",
+            "createdAt": 1798556699041
+          }
+        ],
+        "render": {
+          "ok": true,
+          "chars": 591,
+          "head": "最近 10 个任务：\n  analyze  20261229150548-b9104e86  done · 已完成\n  analyze  20261229150548-423b7124  done · 已完成\n  analyze  20261229150540-46c4674b  done · 已完成\n  diarize  20261229150538-4d0ff111  unverified · 已完成\n  diarize  20261229150532-b3826e95  done · 已完成\n  prosody  20261229150514-a7a98e08  done · 已完成\n  prosody  20261229150514-058c09f4  done · 复用结果（key cee25ff1f05be53b99fc6b68f59ff74050343e38fbedb7ee3 …[+191 chars]"
+        }
+      }
+    },
+    {
+      "name": "media_clip_bilibili_url",
+      "status": "pass",
+      "ms": 13852,
+      "detail": {
+        "ok": true,
+        "clipId": "20261229150552-237ca011",
+        "status": "done",
+        "source": "https://www.bilibili.com/video/BV1Lc411n7vk",
+        "start": 60,
+        "duration": 20,
+        "outputPath": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\clips\\20261229150552-237ca011\\e2e-bili-60s.mp4",
+        "outputName": "e2e-bili-60s.mp4",
+        "outputBytes": 1086594,
+        "media": {
+          "duration": 206.751,
+          "size": 9798885,
+          "formatName": "mov,mp4,m4a,3gp,3g2,mj2",
+          "hasVideo": true,
+          "hasAudio": true,
+          "width": 600,
+          "height": 450,
+          "videoCodec": "h264",
+          "audioCodec": "aac"
+        },
+        "error": null,
+        "logTail": [
+          "[libx264 @ 000001da92d3c100] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 31% 36% 13%  2%  4%  3%  5%  3%  3%",
+          "[libx264 @ 000001da92d3c100] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu: 32% 34%  8%  3%  4%  5%  5%  4%  5%",
+          "[libx264 @ 000001da92d3c100] i8c dc,h,v,p: 37% 29% 25%  9%",
+          "[libx264 @ 000001da92d3c100] Weighted P-Frames: Y:2.0% UV:2.0%",
+          "[libx264 @ 000001da92d3c100] kb/s:233.76",
+          "[aac @ 000001da92d03400] Qavg: 290.082",
+          "[clip] 完成 e2e-bili-60s.mp4（1061 KB）",
+          "[clip] 已交给韵律分析：20261229150559-2fab24fc"
+        ],
+        "autoProsody": {
+          "id": "20261229150559-2fab24fc",
+          "kind": "prosody",
+          "status": "done",
+          "ok": true,
+          "error": null,
+          "hasSummary": true
+        },
+        "render": {
+          "ok": true,
+          "chars": 149,
+          "head": "已截取：e2e-bili-60s.mp4（1061 KB）\nE:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\clips\\20261229150552-237ca011\\e2e-bili-60s.mp4"
+        }
+      }
+    },
+    {
+      "name": "toolbox_cache_clean",
+      "status": "pass",
+      "ms": 32,
+      "detail": {
+        "prosody": {
+          "ok": true,
+          "kind": "prosody",
+          "freedBytes": 3520824,
+          "touched": 4,
+          "removedJobs": 0
+        },
+        "analyze": {
+          "ok": true,
+          "kind": "analyze",
+          "freedBytes": 1920156,
+          "touched": 2,
+          "removedJobs": 0
+        },
+        "cache": {
+          "ok": true,
+          "kind": "cache",
+          "freedBytes": 0,
+          "removed": 0,
+          "kept": 0
+        },
+        "clips": {
+          "ok": true,
+          "kind": "clips",
+          "freedBytes": 9798885,
+          "touched": 1,
+          "removedJobs": 0
+        },
+        "kept": {
+          "prosodyJson": true,
+          "analyzeProsodyJson": true,
+          "clipOutput": true
+        },
+        "render": {
+          "ok": true,
+          "chars": 14,
+          "head": "已清理，释放 3438 KB"
+        }
+      }
+    },
+    {
+      "name": "toolbox_cache_clean_all_final",
+      "status": "pass",
+      "ms": 201,
+      "detail": {
+        "ok": true,
+        "freedBytes": 5799311,
+        "touched": 12,
+        "removedJobs": 12,
+        "parts": [
+          {
+            "ok": true,
+            "kind": "runs",
+            "freedBytes": 0,
+            "touched": 0,
+            "removedJobs": 0
+          },
+          {
+            "ok": true,
+            "kind": "clips",
+            "freedBytes": 1828061,
+            "touched": 2,
+            "removedJobs": 2
+          },
+          {
+            "ok": true,
+            "kind": "prosody",
+            "freedBytes": 1350470,
+            "touched": 5,
+            "removedJobs": 5
+          },
+          {
+            "ok": true,
+            "kind": "analyze",
+            "freedBytes": 690275,
+            "touched": 3,
+            "removedJobs": 3
+          },
+          {
+            "ok": true,
+            "kind": "diarize",
+            "freedBytes": 1930505,
+            "touched": 2,
+            "removedJobs": 2
+          }
+        ],
+        "gone": {
+          "analyzeOut": true,
+          "prosodyOut": true
+        },
+        "render": {
+          "ok": true,
+          "chars": 24,
+          "head": "已清理，释放 5663 KB，删除 12 个任务"
+        }
+      }
+    }
+  ],
+  "findings": [],
+  "notes": [
+    "speaker_diarize(pyannote, speakers:2) 的实际返回是 resultStatus=needs_review / trustworthy=true（startDiarize 给子进程注入 XIYOUNG_RESULT_VERIFICATION=diarize-v1，且 countSource=call 通过 diarizeReview 的 verified 校验），不是 unverified；unverified 出现在不给 speakers 的自动估计调用（speaker_diarize_pyannote_auto_unverified 步骤）。",
+    "本次为验证 pyannote 路径，临时把 handover 的 plugin/models/{pyannote-segmentation-3-0.onnx,3dspeaker-eres2net-en.onnx} 复制到 repo 的 models/（被 .gitignore 的 models/*.onnx 忽略），测完删除；仓库本身 models/ 只有 README.md。"
+  ],
+  "summary": {
+    "total": 21,
+    "pass": 20,
+    "fail": 0,
+    "skip": 1,
+    "failed": [],
+    "skipped": [
+      "speaker_compare_campplus"
+    ],
+    "totalMs": 72076
+  }
+}

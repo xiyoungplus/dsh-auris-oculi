@@ -1,0 +1,153 @@
+{
+  "task": "task-6 代码/契约静态诊断与修复（含 lead 追加的 Python F1）",
+  "repo": "E:\\dsh-auris-oculi",
+  "baselineCommit": "eabec0b",
+  "generatedAt": "2026-12-29T22:40:00+08:00",
+  "scope": "src/**、lib/**、scripts/**（未改 docs/README/CHANGELOG/CONTRIBUTING，未提交/推送）",
+  "findings": [
+    {
+      "id": "C1",
+      "severity": "high",
+      "location": "src/host/index.js:140 (cleanup effect)",
+      "title": "dispose 清理 effect 引用未定义的 batches",
+      "detail": "清理回调遍历 jobs/clips/prosodies 后访问 `batches.values()`，但仓库里没有 batches 这个 Map（batches 工具早已被砍）。dispose 时会在该行抛 ReferenceError，清理回调中途异常退出；重构前（0ed17f4 的 index.js）就存在，不是本次拆分引入。拆分时 host/index.js 已导入 analyzeJobs 却未使用，说明该循环原本应覆盖 analyzeJobs。",
+      "status": "fixed",
+      "fix": "删除未定义的 batches 循环；改为清理 analyzeJobs（子进程在 job.children 数组里，逐个 kill + 结束 logStream）与 diarizeJobs（job.child/job.logStream）。新增 import { diarizeJobs } from '../modules/speakers/index.js'。",
+      "verification": "一次性脚本用假 ctx 捕获 effect、向五个 Map 注入带假 child/logStream 的任务后执行 dispose：killed={jobs:1,clips:1,prosodies:1,analyze:2,diarize:1}、logStream.end=5，无异常；smoke/test-host 重跑全绿。"
+    },
+    {
+      "id": "C2",
+      "severity": "high",
+      "location": "lib/auris/speakers.py:83-84 (_campplus_model_path)",
+      "title": "拆包后 CAM++ 模型查找的插件根少退一层（lead 通报的 F1）",
+      "detail": "文件从 lib/prosody.py 拆到 lib/auris/speakers.py 后仍用 root=dirname(here)，root 落在 lib/ 而非插件根：<插件根>/models 与 datasets 候选全部下移一层，CAM++ 模型找不到，auto 静默退回 resemblyzer，强制 campplus 误报缺模型。",
+      "status": "fixed",
+      "fix": "root = os.path.dirname(os.path.dirname(here))（lib/auris → lib → 插件根），并更新注释。",
+      "verification": "在 scripts/test_requirements.py 新增 t_campplus_model_root：临时插件布局 plugin/lib/auris/speakers.py + plugin/models/fake_campplus_zh_cn.onnx，断言 _campplus_model_path() 命中该文件、auto 选 campplus、强制 campplus 不再报“找不到 CAM++ 模型文件”。变异验证：把 root 改回 dirname(here) 后该检查变红（返回 None），恢复后变绿。真实仓库下 auto 解析为 campplus、CAM++ dim=192 加载成功。"
+    },
+    {
+      "id": "C3",
+      "severity": "medium",
+      "location": "scripts/check_after_restart.py:74-95",
+      "title": "重启自检脚本仍只读 index.js（重构后必红）",
+      "detail": "check_env_fix / check_python_env_utf8 直接读 index.js 找 function runProcess( 和 PYTHONIOENCODING；拆分后 index.js 只有 12 行 re-export，两项检查恒失败（误报）。",
+      "status": "fixed",
+      "fix": "新增 host_source() 合并 index.js + src/{contracts,core,host,modules}/**/*.js（与 test-host.mjs / test_requirements.py 同口径），两处检查改用它。",
+      "verification": "运行该脚本：[1] 两项 OK、[2] 中文往返 OK、[3] auto=campplus / CAM++ dim=192 OK；仅 Resemblyzer 因本机 torch weights_only 限制 FAIL（环境问题）。"
+    },
+    {
+      "id": "C4",
+      "severity": "low",
+      "location": "scripts/test_diar_backend.py:12",
+      "title": "测试脚本硬编码旧仓库路径",
+      "detail": "ROOT 写死 E:\\XiYoung\\...\\xiyoung-toolbox，导致 import speaker_diarize/prosody 全部 ModuleNotFoundError。",
+      "status": "fixed",
+      "fix": "ROOT 改为 os.path.dirname(os.path.dirname(os.path.abspath(__file__)))（脚本在 scripts/ 下，上一级即插件根）。",
+      "verification": "用 bundled python + venv site-packages 运行：默认后端 resemblyzer OK，其余两项因缺真实语音样本 SKIP，脚本退出 0。"
+    },
+    {
+      "id": "C5",
+      "severity": "low",
+      "location": "scripts/test_requirements.py: t_segments_not_compressed / t_segments_keep_timestamps",
+      "title": "两处测试自身缺陷（非重构回归）",
+      "detail": "(a) 无 testdata 音频时返回字符串“没有测试音频，无法验证（跳过）”，按 check() 约定字符串=FAIL，被误计为失败；(b) attach_segments 的夹具缺少逐帧 state 字段，抛 KeyError: 'state'（attach_segments 在拆分前后都读 a['state']，是夹具过期）。",
+      "status": "fixed",
+      "fix": "(a) 改为 return None（SKIP）；(b) 夹具补 \"state\": np.array([\"voiced\"] * 100)。仅改测试，不改产品代码。",
+      "verification": "python scripts/test_requirements.py 全部通过（此前 2 项 FAIL）。"
+    },
+    {
+      "id": "C6",
+      "severity": "info",
+      "location": "src/modules/prosody/jobs.js <-> src/modules/prosody/reuse.js",
+      "title": "循环依赖（拆分引入，但无 TDZ 风险）",
+      "detail": "jobs.js 导入 reuse.js 的三个函数，reuse.js 导入 jobs.js 的 activeProsody/prosodies/startProsody；两边都只在函数体内访问对方绑定，模块求值期不触碰，实测 import 与全部测试正常。",
+      "status": "not-fixed (benign)",
+      "fix": "未改动：拆环需要重排模块边界，收益低、回归风险高。"
+    },
+    {
+      "id": "C7",
+      "severity": "info",
+      "location": "src/host/routes/config.js:7/12, 8/10; src/host/routes/health.js:8/12",
+      "title": "同一模块的重复 import 语句",
+      "detail": "config.js 从 core/config.js、core/models.js 各 import 两次；health.js 从 core/health.js import 两次。语义完全等价，仅风格问题。",
+      "status": "not-fixed (cosmetic)"
+    },
+    {
+      "id": "C8",
+      "severity": "info",
+      "location": "scripts/audit-config.mjs:16, clean-pycache.mjs:15, mutate-envcard.mjs:9, release.mjs:23, switch-mode.mjs:17, test-host.mjs:12",
+      "title": "未使用的 import",
+      "detail": "分别为 pathToFileURL、existsSync、copyFileSync/unlinkSync、existsSync、execSync、statSync。无运行时影响。",
+      "status": "not-fixed (cosmetic)"
+    },
+    {
+      "id": "C9",
+      "severity": "low",
+      "location": "src/host/routes/config.js:109-130",
+      "title": "POST /config 不校验值类型（重构前已如此）",
+      "detail": "例如 {patch:{video:{maxSheets:'x'}}} 返回 200 并写入；下游 Number('x')→NaN 可能使抽帧参数异常。逐行比对 0ed17f4 的 index.js，旧代码完全相同，非拆分回归。",
+      "status": "not-fixed (pre-existing; 前端可能以字符串提交数值，贸然加严有破坏风险)"
+    },
+    {
+      "id": "C10",
+      "severity": "info",
+      "location": "scripts/audit-market.mjs",
+      "title": "依赖 npm，当前环境无法运行",
+      "detail": "脚本内部 execSync('npm pack --dry-run --json')；本机 PATH 与 bundled node 目录都没有 npm（只有 node.exe），因此未执行、也不伪造结果。静态核对：脚本引用的 src/host/index.js、src/client/plugin.js、lib/auris/cli.py 等路径均存在；package.json files 含 scripts 目录（故 scripts/build-client.mjs 会进发布包）与 src/lib。",
+      "status": "not-run (environment)"
+    }
+  ],
+  "contractVerification": {
+    "tools": "TOOL_IMPLEMENTATIONS 共 8 个，键序与 TOOL_NAMES 值序完全一致：media_clip, prosody_analyze, speaker_compare, speaker_diarize, toolbox_analyze, toolbox_job, toolbox_cache_clean, toolbox_doctor；每个 definition.name === 键名（运行时导入核对）。",
+    "routes": "ROUTES 共 39 条、无重复；test-host 断言运行时注册集合与契约完全一致（39=39）；各 register* 调用数 3+2+5+3+6+4+5+7+4=39。",
+    "config": "scripts/audit-config.mjs 通过：53 个配置项都有明确通路、无死键。",
+    "rootEntry": "index.js 导出 name(string)/inject(object)/apply(function)；package.json main=index.js、exports['.']=./index.js、exports['./client']=./client.js 存在、dsh.bundle.patch 指向 cordis.patch.yml。",
+    "packageFiles": "files 含 index.js、src、lib、client.js、scripts（含 build-client.mjs）、locale、docs、models/README.md、icon.svg、README、CHANGELOG、CONTRIBUTING、LICENSE、assets；models 目录本身未整体打包（audit-market 约束）。",
+    "client": "node scripts/build-client.mjs --check 通过；test-client-build 验证两次 buildClient() 字节一致、磁盘 client.js 与构建结果一致、各模块按 MODULES 顺序组装一次。",
+    "prosodyScriptHash": "src/modules/prosody/reuse.js → src/core/python-source-hash.js：对 lib/prosody.py + lib/auris/**/*.py（递归、排除 __pycache__/隐藏文件、按相对路径排序、路径+内容入哈希）做 sha256；test_prosody_reuse 通过（内部模块改动会改变指纹）。",
+    "errorPaths": "一次性脚本对 26 个错误输入（缺参数、无效 source、坏 JSON、非 JSON content-type、外站 Origin、未知 job/analyze/diarize id、路径穿越式 file 查询、未知模型等）实测：除 3 项外均为 4xx；3 项为设计行为或环境：cache-clean kind=labels 返回 200+{ok:false}（test-host 已断言）、POST /config 弱类型（见 C9）、install-deps 因本机 pip 环境失败返回 500+{ok:false}。originOK/contentTypeOK 守卫数量与拆分前一致（20/19）。",
+    "stalePaths": "core/paths.js 的 SCRIPT/IMAGE_SCRIPT/PROSODY_SCRIPT/COMPARE_SCRIPT/DIARIZE_SCRIPT/PROBE_SHEET 解析结果全部存在；download-models 的 to() 指向 <插件根>/models；全仓 lib/auris 中只有 speakers.py 使用 __file__ 推导根目录（已修），lib/ 顶层脚本（list_models/speaker_compare/speaker_diarize）仍在 lib/，dirname 推导正确。"
+  },
+  "filesChanged": [
+    "src/host/index.js",
+    "lib/auris/speakers.py",
+    "scripts/check_after_restart.py",
+    "scripts/test_requirements.py",
+    "scripts/test_diar_backend.py"
+  ],
+  "testsRun": [
+    { "cmd": "node scripts/smoke.mjs", "result": "pass" },
+    { "cmd": "node scripts/test-host.mjs", "result": "pass" },
+    { "cmd": "node scripts/audit-config.mjs", "result": "pass (53 config keys)" },
+    { "cmd": "node scripts/test_diar_contract.mjs", "result": "pass" },
+    { "cmd": "node scripts/test_metric_guidance.mjs", "result": "pass" },
+    { "cmd": "node scripts/test_prosody_reuse.mjs", "result": "pass" },
+    { "cmd": "node scripts/test_perception_summary.mjs", "result": "pass" },
+    { "cmd": "node scripts/test-client-build.mjs", "result": "pass" },
+    { "cmd": "node scripts/build-client.mjs --check", "result": "pass (client.js consistent with src/client)" },
+    { "cmd": "node scripts/test-envcard.mjs", "result": "pass" },
+    { "cmd": "node scripts/mutate-envcard.mjs", "result": "pass 7/7 caught, files restored" },
+    { "cmd": "node scripts/mutate-anchors-use.mjs", "result": "pass (baseline green, mutant red, restored byte-identical)" },
+    { "cmd": "node scripts/test_prosody_reuse_e2e.mjs", "result": "pass (XIYOUNG_PYTHON=venv python, TEMP inside workspace)" },
+    { "cmd": "python scripts/test_requirements.py", "result": "pass (after fixing 2 stale test checks)" },
+    { "cmd": "python scripts/test_oscillation.py", "result": "pass" },
+    { "cmd": "python scripts/test_sound_map.py", "result": "pass" },
+    { "cmd": "python scripts/test_diar_backend.py", "result": "pass (2 SKIP: no real-speech fixture)" },
+    { "cmd": "python scripts/regression_content_class.py", "result": "pass (testdata dirs missing -> skip)" },
+    { "cmd": "python scripts/check_after_restart.py", "result": "4/6 OK + 1 WARN(no live DSH) + 1 FAIL(Resemblyzer torch weights_only, env)" },
+    { "cmd": "python scripts/test_postprocess.py", "result": "FAIL: CT-Transformer punctuation model missing -> degraded (environment, not code)" },
+    { "cmd": "npm pack --dry-run (audit-market.mjs)", "result": "not run: npm unavailable in this environment" }
+  ],
+  "environmentLimitations": [
+    "npm 不在 PATH，bundled node 目录也只有 node.exe；依赖 npm 的 audit-market.mjs 无法运行。",
+    "venv python (Auris-Oculi-Handover-20261228/.venv) 在本会话沙箱下无法写 TEMP 或仓库目录（PermissionError），tempfile.mkdtemp 失败；改用 bundled python（D:\\Programs\\DeepSeek Harness\\resources\\runtime\\primary-runtime\\dependencies\\python\\python.exe）+ PYTHONPATH=<venv>\\Lib\\site-packages 运行全部 Python 测试。",
+    "Resemblyzer 加载因本机 torch 的 weights_only 限制失败（与本次代码无关）；CT-Transformer 标点模型缺失导致 test_postprocess 降级。",
+    "无 testdata 音频/真实语音样本，部分 Python 检查按设计 SKIP。"
+  ],
+  "unfixedRisks": [
+    "prosody/jobs.js 与 prosody/reuse.js 的循环依赖保留（当前无 TDZ 表现）。",
+    "POST /config 不校验值类型（重构前即如此）。",
+    "scripts/ 中若干未使用 import 与重复 import 未清理（纯风格）。",
+    "scripts/e2e-diagnostic.mjs / e2e-diagnostic-report.json / python-diagnostic-report.json 为其他成员产物（未跟踪），未改动。"
+  ]
+}

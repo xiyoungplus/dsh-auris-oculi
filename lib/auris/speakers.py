@@ -4,7 +4,6 @@
 由 lib/prosody.py 按职责拆出的模块；测量/文案逻辑与原实现逐字一致。
 """
 
-import glob
 import os
 import numpy as np
 
@@ -23,8 +22,23 @@ def load_speaker_encoder():
     if _SPEAKER_ENCODER is not None or _SPEAKER_ERROR is not None:
         return _SPEAKER_ENCODER
     try:
-        from resemblyzer import VoiceEncoder
-        _SPEAKER_ENCODER = VoiceEncoder('cpu')
+        # torch >= 2.6 的 torch.load 默认 weights_only=True；Resemblyzer 的
+        # pretrained.pt 是旧格式，直接构造 VoiceEncoder 会报错。模型是插件
+        # 自己安装的可信本地权重，只在构造期间临时允许 weights_only=False，
+        # 随后恢复 torch.load，避免改变同进程其他调用方的默认安全策略。
+        import torch
+        original_load = torch.load
+
+        def _load_compat(*args, **kwargs):
+            kwargs.setdefault("weights_only", False)
+            return original_load(*args, **kwargs)
+
+        torch.load = _load_compat
+        try:
+            from resemblyzer import VoiceEncoder
+            _SPEAKER_ENCODER = VoiceEncoder('cpu')
+        finally:
+            torch.load = original_load
     except Exception as e:
         _SPEAKER_ERROR = str(e)
         _SPEAKER_ENCODER = None
@@ -76,12 +90,12 @@ def _campplus_model_path():
     explicit = cfg_str("XIYOUNG_SPEAKER_MODEL", "") or ""
     if explicit and os.path.exists(explicit):
         return explicit
-    # 这个文件在 lib/ 下，所以插件根目录是它的上一级。
-    # 之前这里是 here = dirname(__file__) 然后找 here/models——
-    # 脚本移到 lib/ 后，那样会指向 lib/models/（不存在的目录），
-    # 导致 CAM++ 模型静默找不到、退回 Resemblyzer。
+    # 这个文件在 lib/auris/ 下，插件根目录要往上退两级（lib/auris → lib → 插件根）。
+    # 拆分前脚本在 lib/prosody.py，只退一级就对；拆包后少退一层会让 root 落在 lib/，
+    # 于是 <插件根>/models 与 datasets 候选全部下移一层，CAM++ 模型静默找不到、
+    # auto 悄悄退回 Resemblyzer。
     here = os.path.dirname(os.path.abspath(__file__))
-    root = os.path.dirname(here)
+    root = os.path.dirname(os.path.dirname(here))
     candidates = [
         # 插件自己的 models/ 目录（推荐：模型跟着插件走）
         os.path.join(root, "models"),
@@ -97,11 +111,19 @@ def _campplus_model_path():
         d = os.path.abspath(d)
         if not os.path.isdir(d):
             continue
-        # 优先中文模型
-        for pattern in ("*campplus*zh*cn*.onnx", "*3dspeaker*.onnx", "*.onnx"):
-            hits = sorted(glob.glob(os.path.join(d, pattern)))
-            if hits:
-                return hits[0]
+        # 只认文件名里带 campplus 的模型。models/ 里还可能有 diarize 用的
+        # eres2net（如 3dspeaker-eres2net-en.onnx），不能把 *.onnx 都当 CAM++，
+        # 否则会把 eres2net 的嵌入套上 CAM++ 阈值，得到看似正常但错误的结论。
+        hits = []
+        try:
+            for fn in os.listdir(d):
+                low = fn.lower()
+                if low.endswith(".onnx") and "campplus" in low:
+                    hits.append(os.path.join(d, fn))
+        except OSError:
+            hits = []
+        if hits:
+            return sorted(hits)[0]
     return None
 
 

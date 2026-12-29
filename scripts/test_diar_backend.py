@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = r"E:\XiYoung\Documents\deepseek-harness\default-workspace\xiyoung-toolbox"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, "lib")
 PY = sys.executable
 ENV = dict(os.environ)

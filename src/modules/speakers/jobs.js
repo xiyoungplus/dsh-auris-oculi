@@ -175,7 +175,9 @@ function readDiarizePayload(job) {
 async function waitForDiarize(job, timeoutMs) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    if (job.status === 'done' || job.status === 'error') return job
+    // finishDiarize 可能把状态设为 unverified（没有精确人数/协议不满足时），
+    // 这也是终态；只等 done/error 会让调用方一直等到 waitSeconds 超时。
+    if (job.status !== 'running' && job.status !== 'queued') return job
     await new Promise((resolve) => setTimeout(resolve, 900))
   }
   return job

@@ -67,14 +67,33 @@ print("=" * 72)
 print("dsh-auris-oculi 重启后自检")
 print("=" * 72)
 
+
+def host_source():
+    """合并 Host 源码（index.js + src/{contracts,core,host,modules}/**/*.js）。
+
+    2026-12-29 Host 拆分后 index.js 只是薄入口，runProcess / pythonEnv 在
+    src/core/runtime.js。读取口径与 scripts/test-host.mjs、test_requirements.py
+    保持一致，否则源码级断言会对着 12 行的入口文件跑、必然误报。
+    """
+    import glob
+    parts = []
+    with open(os.path.join(ROOT, "index.js"), encoding="utf-8") as f:
+        parts.append(f.read())
+    for sub in ("contracts", "core", "host", "modules"):
+        base = os.path.join(ROOT, "src", sub)
+        for path in sorted(glob.glob(os.path.join(base, "**", "*.js"), recursive=True)):
+            with open(path, encoding="utf-8") as f:
+                parts.append(f.read())
+    return "\n".join(parts)
+
+
 # ---------------------------------------------------------------- 1. 代码层面
 print("\n[1] 代码层面（不依赖运行中的 DSH）")
 
 
 def check_env_fix():
     """直接读源码，确认 runProcess 里有 env。"""
-    p = os.path.join(ROOT, "index.js")
-    t = open(p, encoding="utf-8").read()
+    t = host_source()
     i = t.find("function runProcess(")
     if i < 0:
         return False, "找不到 runProcess"
@@ -87,8 +106,7 @@ def check_env_fix():
 
 
 def check_python_env_utf8():
-    p = os.path.join(ROOT, "index.js")
-    t = open(p, encoding="utf-8").read()
+    t = host_source()
     if "PYTHONIOENCODING: 'utf-8'" in t or "PYTHONIOENCODING: \"utf-8\"" in t:
         return True, "pythonEnv 有 PYTHONIOENCODING"
     return False, "缺 PYTHONIOENCODING"

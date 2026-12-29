@@ -138,7 +138,7 @@ toolbox_analyze({ source: "movie.mp4", only: "audio", soundMap: true })
 
 **结果复用（P2）**：默认对**同一条本地文件（同路径、内容未变）、同一组有效参数、同一 `prosody.py` 脚本、同一 Python/依赖版本与模型文件状态**的结果做复用，不重跑 Python；回执 `reused: true` 并带 `reuseKey`（内容安全键）和 `reuseFromJob`（来源任务）。`reuse: false` 强制重新分析；换文件内容、区间/语言/f0/变化阈值、compare/baseline、脚本或模型条件会自动失效。compare/baseline 没有本地内容指纹时宁可不复用。`semantic:true` 的语言模型分析是独立步骤，仍按需执行。复用仍创建新的 `prosodyId` 目录，复制 `prosody.json`/`prosody.md`/`transcript.raw.json`/`anchors.json`，不把旧 id 冒充当新任务。索引在 `$DSH_HOME/xiyoungtools/cache/prosody/reuse-index.json`（`XIYOUNG_PROSODY_CACHE_DIR` 可改），旧任务被 `toolbox_cache_clean` 删除后失效条目会被修剪。`prosody_analyze` 的直链/ B 站链接不按 URL 文本复用（先下载到本地）；`toolbox_analyze` 下载后的实际文件可按内容命中声音侧复用，回执 `audioReused`/`audio.reused` 标出来源。换模型或参数若指纹未覆盖，仍可显式 `reuse:false` 强制重算。
 
-**同时会做**：转写（SenseVoice）、变化点检测、内容类型判断（含非言语）、说话人嵌入。
+**同时会做**：转写（SenseVoice / Whisper，按 `audio.transcribeBackend`）、变化点检测、内容类型判断（含非言语）、说话人嵌入。
 
 **句级唱歌提示**：正常转写时 `segments[]` 每句增加 `voicedRatio`、`switchPerSec`、`singingLike`（高浊音、低切换、有微颤；整段判成 singing 时也会补上）。回执会单列“疑似在唱的句子”，提醒**不要当台词引用**；它不是歌词语音校对，引用前仍要核对原音频。`prosody_analyze` 与 `toolbox_analyze` 声音侧都会显示这个提示。
 
@@ -236,7 +236,7 @@ GET /xiyoungtools/anchors?id=2026...
 - **整段不是纯说话时加 ⚠**：音乐/唱歌/非言语会明确说明，避免把笑声当「说的话」
 
 > **不判断情绪**：这些数字够用来**描述**声音，不够用来**判断**情绪——
-> 真实说话 7 类情绪分类只有 34.3%（随机 14.3%）。详见 `docs/emotion-findings.md`。
+> 真实说话 7 类情绪分类只有 34.3%（随机 14.3%）。详见 [emotion-findings.md](emotion-findings.md)（研究记录）。
 
 ---
 
@@ -279,7 +279,7 @@ resemblyzer 能到 0.5+。拿旧阈值看 CAM++ 会把同人判成不像。
 
 给 1~3 秒的音频时 `caveats` 会提示「判成不像时先别信」。
 
-详见 `docs/speaker-reliability.md`。
+详见 [speaker-reliability.md](speaker-reliability.md)（研究记录）。
 
 ---
 
@@ -370,3 +370,4 @@ toolbox_doctor()
 - 安装依赖 → [INSTALL.md](INSTALL.md)
 - 页面上怎么操作 → [UI.md](UI.md)
 - 算法细节 → [DETAIL.md](DETAIL.md)
+- 测试与诊断 → [TESTING.md](TESTING.md)

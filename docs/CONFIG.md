@@ -1,6 +1,6 @@
 # 配置参考
 
-三层优先级：`工具参数 > 环境变量 > config.json > 预设 > 内置默认`
+三层优先级：`工具参数 > 环境变量 > config.json > 预设 > 内置默认`（共五层，左侧更高）
 
 所有默认值都能改，界面里能用选的就不用手输。
 
@@ -38,7 +38,7 @@ OpenAI 兼容 / DSH 会离开本机；语义语言特征（`prosody_analyze` 的
 | `model.dshModel` | 模型名 | 本机实际可用的模型名 | **是** |
 
 实际调用模型的参数是 `provider: model.dshProvider, model: model.dshModel`
-（见 [index.js](../index.js) 的 `dshGenerate()`）。也就是说 `dshProvider` 不是「显示用」的字段，
+（见 [src/core/models.js](../src/core/models.js) 的 `dshGenerate()`）。也就是说 `dshProvider` 不是「显示用」的字段，
 它直接决定去哪找模型。两者填混的后果，如今天的实测：
 
 ```text
@@ -54,7 +54,7 @@ OpenAI 兼容 / DSH 会离开本机；语义语言特征（`prosody_analyze` 的
 
 1. `model.dshProvider` **留空**，让 `dshProviderId()` 自动跟随 DSH 当前可用服务；
 2. 或者**只在配置页的下拉框里选**模型——选完会同时写 `dshProvider` 和 `dshModel`
-   （[client.js](../client.js) 的「模型」下拉框），不需要你手工拼 `config.json`；
+   （源码在 [src/client/components/ConfigCard.js](../src/client/components/ConfigCard.js)，构建到 `client.js`），不需要你手工拼 `config.json`；
 3. 如果一定要改 `config.json`：`dshProvider` 只能填配置页下拉框里出现过的值，
    验证方法是 `/xiyoungtools/health` 返回的 `dshModels[].provider` 里能找到它。
 
@@ -163,9 +163,9 @@ POST /xiyoungtools/config { reset: true }
 
 ---
 
-### 完整清单（53 项）
+### 完整清单（53 项，8 个分组）
 
-分组顺序与配置页一致。括号里是内置默认值。
+默认值定义在 [src/contracts/config-schema.js](../src/contracts/config-schema.js) 的 `BUILTIN_DEFAULTS`；下面按 `BUILTIN_DEFAULTS` 的分组列出（配置页按使用场景重新排序）。括号里是内置默认值。
 
 **model**（13 项）
 
