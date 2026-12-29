@@ -5,12 +5,14 @@
 
 ---
 
-## 未发布
+## 0.40.0
+
+**声音事件时间轴与检索、实验性匿名分人提示（重叠 / 问答冲突 / 候选组摘要），以及模型效用评测。**
 
 ### 0.40 · 稳定音调事件
 
 - `prosody_analyze` 的 `soundMap` 新增 `soundEvents`（同时写入 `soundMap.events`）：在 VAD 静音帧中用频谱主峰占比和频率稳定性检测稳定音调事件，返回 `start/end/freqHz/peakRatio/note`。
-- `prosody_analyze` / `toolbox_analyze` 新增 `soundEventQuery`：按 `kind`（当前 tone）、`minHz`/`maxHz`、`start`/`end`、`limit` 过滤事件，返回 `soundEventsTotal`/`soundEventsTruncated`；查询进入复用键，不同过滤条件不会误用同一缓存。
+- `prosody_analyze` / `toolbox_analyze` 新增 `soundEventQuery`：按 `kind`（tone / quiet）、`minHz`/`maxHz`、`start`/`end`、`limit` 过滤事件，返回 `soundEventsTotal`/`soundEventsTruncated`；查询进入复用键，不同过滤条件不会误用同一缓存。
 - `soundEvents` 增加 `quiet` 低电平/静音段事件（`medianDb`，不判断原因）；事件回执按 `kind` 展示，`soundEventQuery.kind` 可选 `tone` 或 `quiet`。
 - `speaker_diarize` 的候选成功输出新增 `overlaps[]` / `overlapCount`：不同匿名候选组在同一时段的相交区间；不判断真实身份或谁打断谁，保持 `unverified` 边界。
 - `speaker_diarize` 新增可选 `aligned`（逐行对齐 JSON）：检测同簇“疑问句→紧跟肯定回答”，输出 `qaPairs`/`qaConflicts`/`clusterHints` 候选提示；回执显式展示 `clusterHints` 的 `mixed` 和行号（低置信）；不生成名字，不改 `unverified`/`needs_review`。
