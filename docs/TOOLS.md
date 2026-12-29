@@ -308,6 +308,8 @@ speaker_diarize({ source: "meeting.mp4" })
 
 pyannote 候选成功时还会返回 `overlaps[]`（和 `overlapCount`）：不同匿名候选组在同一时段的相交区间，字段为 `start`/`end`/`duration`/`speakers`/`segmentIds`。它只表示“候选组在这段都有发言”，**不判断真实身份，也不判断谁打断谁**；没有重叠也不等于簇内没有混人。该字段不改变 `unverified` / `needs_review` 边界。
 
+可选 `aligned` 参数接受逐行对齐 JSON（`lines:[{t,text,speaker}]`）。它只做同簇“疑问句→紧跟肯定回答”的结构检查，返回 `qaPairs` / `qaConflicts` / `clusterHints`（行号从 0 开始）。这是候选提示，不是身份或混簇定论；自问自答、反问、转述都可能误报，仍需人工听音核对。
+
 实测：真实 2 人对话被判成 1 人（整段并成一段），单人录音被判成 2 人。
 根因不是聚类算法，是 Resemblyzer 嵌入在这类音频上区分力不足——
 同人内部 0.79、不同人之间 0.75，只差 0.04。

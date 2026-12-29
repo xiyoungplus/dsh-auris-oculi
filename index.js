@@ -7053,6 +7053,7 @@ function startDiarize(source, options = {}) {
   // 2026-12-01：后端可选。不传就用环境变量里的 speaker.diarizeBackend，
   // 默认 resemblyzer——老行为完全不变。
   if (resolvedBackend) args.push('--backend', resolvedBackend)
+  if (options.aligned) args.push('--aligned', String(options.aligned))
   // 已知说话人数：调用参数优先，其次读配置，0/不填 = 自动估计。
   // pyannote 后端对人数提示很敏感：自动估计会严重过分割。
   const nspk = Number(options.speakers) || Number(cfg('speaker', 'diarizeSpeakers', 0) || 0)
@@ -7184,6 +7185,9 @@ function publicDiarizeResult(payload) {
   view.note = verdict.text
   view.windows = candidateMode && Array.isArray(payload.windows) ? payload.windows : []
   view.overlaps = candidateMode && Array.isArray(payload.overlaps) ? payload.overlaps : []
+  view.qaPairs = candidateMode && Array.isArray(payload.qaPairs) ? payload.qaPairs : []
+  view.qaConflicts = candidateMode && Array.isArray(payload.qaConflicts) ? payload.qaConflicts : []
+  view.clusterHints = candidateMode && payload.clusterHints && typeof payload.clusterHints === 'object' ? payload.clusterHints : {}
   // 诊断接口也需要保留原始状态，但此处即使不给分段，也绝不给身份确认。
   return view
 }
@@ -7211,6 +7215,10 @@ function diarizeToolResult(job) {
     segments: diagnostic && payload ? payload.segments : [],
     overlaps: diagnostic && payload && Array.isArray(payload.overlaps) ? payload.overlaps : [],
     overlapCount: diagnostic && payload && Array.isArray(payload.overlaps) ? payload.overlaps.length : 0,
+    qaPairs: diagnostic && payload && Array.isArray(payload.qaPairs) ? payload.qaPairs : [],
+    qaConflicts: diagnostic && payload && Array.isArray(payload.qaConflicts) ? payload.qaConflicts : [],
+    clusterHints: diagnostic && payload && payload.clusterHints && typeof payload.clusterHints === 'object' ? payload.clusterHints : {},
+    qaError: diagnostic && payload ? (payload.qaError || null) : null,
     // 可信度信号（2026-12-01 补）：python 侧算了 caveats / contrast / pairSpan，
     // 这里之前没捞出来，于是 speakerCount: 1 看起来像「真的只有一个人」。
     caveats: payload ? [...new Set([...(verdict.caution || []), ...(payload.caveats || [])])] : verdict.caution || [],
@@ -7274,7 +7282,8 @@ const speakerDiarizeTool = {
         maximum: 20,
         description: '试验的说话人数上限假设；pyannote 按上限切分、占比筛选，不保证结果在该范围内。'
       },
-      waitSeconds: { type: 'integer', minimum: 10, maximum: 1800, description: '最多等多少秒，默认 300。' }
+      waitSeconds: { type: 'integer', minimum: 10, maximum: 1800, description: '最多等多少秒，默认 300。' },
+      aligned: { type: 'string', description: '可选：实验性逐行对齐 JSON（lines:[{t,text,speaker}]）。只加同簇问答结构冲突候选，不给名字，不改变 unverified/needs_review。' }
     },
     required: ['source']
   },
@@ -7294,6 +7303,10 @@ const speakerDiarizeTool = {
         segments: { type: 'array' },
         overlaps: { type: 'array' },
         overlapCount: { type: 'integer' },
+        qaPairs: { type: 'array' },
+        qaConflicts: { type: 'array' },
+        clusterHints: { type: 'object' },
+        qaError: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         // 2026-12-01 补：之前 schema 没写这些字段，宿主校验会剥掉它们
         caveats: { type: 'array' },
         resultStatus: { type: 'string' },
@@ -7341,6 +7354,16 @@ const speakerDiarizeTool = {
         }
         if (value.overlaps.length > 12) lines.push('  …还有 ' + (value.overlaps.length - 12) + ' 处，见 overlaps。')
       }
+      if (value.qaConflicts && value.qaConflicts.length) {
+        lines.push('')
+        lines.push('同簇问答结构冲突（实验性提示；可能是混簇，不确认真实身份）：')
+        for (const q of value.qaConflicts.slice(0, 8)) {
+          lines.push('  行 ' + q.questionId + ' → 行 ' + q.answerId + '（候选组 '
+            + (Number(q.questionCluster) + 1) + '）：“' + String(q.questionText || '').slice(0, 40)
+            + '” → “' + String(q.answerText || '').slice(0, 40) + '”')
+        }
+      }
+      if (value.qaError) lines.push('  问答结构检查未完成：' + value.qaError)
       lines.push('')
       lines.push('候选时间边界和人数须人工核对，不是确定的说话人名单；要比较两条明确音频，用 speaker_compare。')
       lines.push('原始诊断文件：' + value.reportPath + '（不构成核验结论）')
@@ -7364,6 +7387,7 @@ const speakerDiarizeTool = {
       speakers: args && args.speakers,
       minSpeakers: args && args.minSpeakers,
       maxSpeakers: args && args.maxSpeakers,
+      aligned: args && args.aligned,
     })
     const finished = await waitForDiarize(job, waitSeconds * 1000)
     return diarizeToolResult(finished)

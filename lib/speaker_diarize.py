@@ -83,6 +83,82 @@ def compute_overlaps(segments, min_sec=0.05):
     return out
 
 
+AFFIRMATIVE_STARTS = (
+    "对啊", "对的", "对", "是啊", "是的", "是", "嗯对", "嗯是", "嗯嗯",
+    "好的", "好", "行", "可以", "不是", "没有", "没错", "OK", "ok",
+)
+WH_WORDS = ("是不是", "怎么", "为什么", "什么", "哪", "谁", "几", "多少", "行不行", "好不好", "对不对")
+
+
+def is_question(text):
+    t = str(text or "").strip()
+    if not t:
+        return False
+    if "?" in t or "？" in t or t.endswith("吗"):
+        return True
+    if t.endswith("呢") and any(w in t for w in WH_WORDS):
+        return True
+    return t.endswith(("什么", "怎么", "为什么", "怎么办", "哪", "谁", "多少", "行不行", "好不好", "对不对"))
+
+
+def is_answer(text):
+    t = str(text or "").strip().lstrip("，。、 ")
+    return bool(t) and len(t) <= 30 and t.startswith(AFFIRMATIVE_STARTS)
+
+
+def detect_qa_conflicts(lines):
+    """同簇疑问句→紧跟肯定回答：结构冲突候选，不判断真实说话人。"""
+    out = []
+    for i in range(len(lines) - 1):
+        q, a = lines[i], lines[i + 1]
+        if not is_question(q.get("text", "")) or not is_answer(a.get("text", "")):
+            continue
+        same = q.get("speaker") == a.get("speaker")
+        out.append({
+            "questionId": i,
+            "answerId": i + 1,
+            "questionText": q.get("text", ""),
+            "answerText": a.get("text", ""),
+            "questionCluster": q.get("speaker"),
+            "answerCluster": a.get("speaker"),
+            "sameCluster": bool(same),
+            "reason": "qa_adjacency_same_cluster" if same else "qa_adjacency_cross_cluster",
+        })
+    return out
+
+
+def attach_qa_hints(payload, args):
+    aligned = getattr(args, "aligned", None)
+    if not aligned:
+        return
+    try:
+        with open(aligned, encoding="utf-8") as f:
+            doc = json.load(f)
+        lines = doc.get("lines") if isinstance(doc, dict) else doc
+        if not isinstance(lines, list):
+            raise ValueError("aligned JSON 需要 {lines:[...]} 或数组")
+        pairs = detect_qa_conflicts(lines)
+        conflicts = [p for p in pairs if p["sameCluster"]]
+        hints = {}
+        for p in conflicts:
+            cid = str(p.get("questionCluster"))
+            h = hints.setdefault(cid, {
+                "acousticCluster": cid,
+                "mixed": True,
+                "reason": "qa_adjacency_same_cluster",
+                "lineIds": [],
+                "note": "同一匿名候选簇内出现疑问句→肯定回答；可能是混簇，不确认真实身份。",
+            })
+            h["lineIds"].extend([p["questionId"], p["answerId"]])
+        for h in hints.values():
+            h["lineIds"] = sorted(set(h["lineIds"]))
+        payload["qaPairs"] = pairs
+        payload["qaConflicts"] = conflicts
+        payload["clusterHints"] = hints
+    except Exception as exc:
+        payload["qaError"] = str(exc)[:200]
+
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)  # lib/ 的上一级 = 插件根目录
 sys.path.insert(0, ROOT)
@@ -641,6 +717,7 @@ def run_pyannote_backend(args):
         "overlaps": compute_overlaps(segments),
         "windows": [],
     }
+    attach_qa_hints(payload, args)
     jp = os.path.join(args.outdir, "diarization.json")
     payload["resultStatus"] = review
     if os.environ.get("XIYOUNG_RESULT_VERIFICATION") != "diarize-v1":
@@ -733,6 +810,8 @@ def main():
                     help="说话人数上限（pyannote 后端用）。只知道范围时用。")
     ap.add_argument("--threshold", type=float, default=None,
                     help="pyannote 自动聚类的阈值，默认 0.5。")
+    ap.add_argument("--aligned", default=None,
+                    help="可选：逐行对齐 JSON（lines:[{t,text,speaker}]）；只加同簇问答冲突候选，不改 unverified")
     args = ap.parse_args()
 
     os.makedirs(args.outdir, exist_ok=True)
@@ -1014,6 +1093,7 @@ def main():
             for i in range(len(wins))
         ],
     }
+    attach_qa_hints(payload, args)
     jp = os.path.join(args.outdir, "diarization.json")
     review = publishability("resemblyzer", "ok")
     payload["resultStatus"] = review
