@@ -5,7 +5,9 @@
 
 ---
 
-## 未发布
+## 0.32.5
+
+**声音地图、唱歌提示、文档整理，以及另一账户的 highlights 中性化和局部滑移提示。**
 
 ### 感知摘要：中性化亮点文案与局部滑移提示
 
@@ -24,7 +26,7 @@
 
 - 根 README 从长篇说明精简为入口页（定位、安装、8 个工具、核心边界、文档导航）；细节留在 docs。
 - 新增 `docs/README.md` 文档索引，区分当前指南、研究/验证记录与历史快照；HANDOVER 与 0.30.2 体验报告标注为历史。
-- 修正过期内容：配置项统一为 53 项、INTRO 的安装方式与默认 brief 说明、INSTALL 的 `dsh plugin` 安装与 npm staged 发布流程、CONTRIBUTING 的测试入口；README.en 同步为 0.32.0 的简短英文版。
+- 修正过期内容：配置项统一为 53 项、INTRO 的安装方式与默认 brief 说明、INSTALL 的 `dsh plugin` 安装与 npm staged 发布流程、CONTRIBUTING 的测试入口；README.en 同步为简短英文版。
 
 ## 0.32.0
 
