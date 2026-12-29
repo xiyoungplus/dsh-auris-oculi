@@ -16,6 +16,7 @@
 import argparse
 import glob
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -250,15 +251,16 @@ def has_meaningful_text(t):
 # 这个范围是根据语音学常识 + 本项目实测定的，**可能不准**。
 # 所以每条亮点都必须带「依据」，让人能反驳。
 #
-# 格式：(key, 中文名, 正常下限, 正常上限, 单位, 偏低, 偏高, 是否百分比, 小数位)
+# 格式：(key, 中文名, 参考下限, 参考上限, 单位, 低于区间文案, 高于区间文案, 是否百分比, 小数位)
+# 参考区间是启发式，不是诊断阈值；区间内的值只能描述位置，不能写成“语调平/声音偏低”。
 HIGHLIGHT_FEATURES = [
-    ("f0Median", "基频", 80, 260, "Hz", "声音偏低", "声音偏高", False, 0),
-    ("semitoneRange", "音域", 6, 16, "半音", "语调平", "起伏大", False, 1),
-    ("silenceRatio", "停顿", 0.02, 0.30, "", "几乎不停", "停顿很多", True, 0),
-    ("unvoicedRatio", "气声", 0.05, 0.40, "", "基本都是浊音", "气声很多", True, 0),
-    ("pitchOscillationMedian", "音高振荡", 0.05, 0.40, "半音", "很稳", "振荡明显", False, 2),
-    ("dbRange", "音量起伏", 2, 12, "dB", "音量平稳", "音量起伏大", False, 1),
-    ("charsPerSec", "语速", 2.5, 5.5, "字/秒", "说话慢", "说话快", False, 1),
+    ("f0Median", "基频", 80, 260, "Hz", "低于参考区间", "高于参考区间", False, 0),
+    ("semitoneRange", "音域", 6, 16, "半音", "低于参考区间", "高于参考区间", False, 1),
+    ("silenceRatio", "停顿", 0.02, 0.30, "", "低于参考区间", "高于参考区间", True, 0),
+    ("unvoicedRatio", "气声", 0.05, 0.40, "", "低于参考区间", "高于参考区间", True, 0),
+    ("pitchOscillationMedian", "音高振荡", 0.05, 0.40, "半音", "低于参考区间", "高于参考区间", False, 2),
+    ("dbRange", "音量起伏", 2, 12, "dB", "低于参考区间", "高于参考区间", False, 1),
+    ("charsPerSec", "语速", 2.5, 5.5, "字/秒", "低于参考区间", "高于参考区间", False, 1),
 ]
 
 
@@ -272,13 +274,78 @@ def _norm_deviation(value, lo, hi):
     return d
 
 
+def _local_pitch_summary(summary):
+    """Summarize pitchGlides; return None when the field is absent (old cache)."""
+    glides = summary.get("pitchGlides")
+    if not isinstance(glides, list):
+        return None
+    valid = []
+    for g in glides:
+        if not isinstance(g, dict):
+            continue
+        try:
+            raw = float(g.get("semitones"))
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(raw):
+            continue
+        direction = g.get("direction")
+        if direction not in ("up", "down"):
+            direction = "down" if raw < 0 else "up"
+        valid.append({
+            "start": g.get("start"),
+            "end": g.get("end"),
+            "direction": direction,
+            "semitones": round(abs(raw), 2),
+            "seconds": g.get("seconds"),
+        })
+    up = sum(1 for g in valid if g["direction"] == "up")
+    down = sum(1 for g in valid if g["direction"] == "down")
+    max_semi = max((abs(g["semitones"]) for g in valid), default=None)
+    return {
+        "glideCount": len(valid),
+        "upCount": up,
+        "downCount": down,
+        "maxSemitones": round(max_semi, 2) if max_semi is not None else None,
+        "first": valid[0] if valid else None,
+        "examples": valid[:4],
+    }
+
+
+def _format_local_pitch(local):
+    """Render the local-glide summary without turning it into a judgment."""
+    if not isinstance(local, dict):
+        return ""
+    count = local.get("glideCount")
+    if not isinstance(count, int) or isinstance(count, bool):
+        return ""
+    if count <= 0:
+        return "未检测到 ≥3 半音滑移"
+    up = local.get("upCount", 0)
+    down = local.get("downCount", 0)
+    parts = ["局部 %d 次 ≥3 半音滑移" % count, "↑%d/↓%d" % (up, down)]
+    max_semi = local.get("maxSemitones")
+    if isinstance(max_semi, (int, float)) and not isinstance(max_semi, bool):
+        parts.append("最大 %.1f 半音" % float(max_semi))
+    first = local.get("first")
+    if isinstance(first, dict) and first.get("start") is not None and first.get("end") is not None:
+        try:
+            parts.append("%.2f–%.2fs %s%.1f" % (
+                float(first["start"]), float(first["end"]),
+                "↓" if first.get("direction") == "down" else "↑",
+                abs(float(first.get("semitones", 0)))))
+        except (TypeError, ValueError):
+            pass
+    return "，".join(parts)
+
+
 def pick_highlights(summary, max_n=4):
     """从 summary 里挑出最值得看的几个特征。
 
     2026-11-28 加。使用者反馈「27 个数字一个没看，只看四五个，
     但没人告诉我该看哪几个」。
 
-    挑法：偏离各自正常区间中点最多的（按归一化距离排序）。
+    挑法：偏离各自参考区间中点最多的（按归一化距离排序）。
     不是挑绝对值最大的——那样 f0 永远排第一，因为它数字大。
 
     返回 [{"key","name","value","unit","direction","how","why"}]。
@@ -301,7 +368,21 @@ def pick_highlights(summary, max_n=4):
             shown = "%.*f%s" % (digits, float(v), (" " + unit) if unit else "")
             lo_s = "%g" % lo
             hi_s = "%g" % hi
-        scored.append({
+        if v < lo:
+            how = low_text
+            position = "below"
+        elif v > hi:
+            how = high_text
+            position = "above"
+        else:
+            position = "within"
+            if abs(dev) < 1e-9:
+                how = "位于参考区间中点"
+            elif dev < 0:
+                how = "位于参考区间内、偏低侧"
+            else:
+                how = "位于参考区间内、偏高侧"
+        entry = {
             "key": key,
             "name": cn,
             "value": round(float(v), 3),
@@ -309,10 +390,16 @@ def pick_highlights(summary, max_n=4):
             "unit": unit,
             "deviation": round(abs(dev), 3),
             "direction": "low" if dev < 0 else "high",
-            "how": low_text if dev < 0 else high_text,
-            # 依据：让人能反驳「为什么说这个值算偏」
-            "why": "正常范围 %s–%s，实际 %s" % (lo_s, hi_s, shown),
-        })
+            "position": position,
+            "how": how,
+            # 依据：让人能反驳「为什么说这个值算偏」；参考区间不是诊断阈值
+            "why": "参考区间 %s–%s（启发式，不是诊断阈值），实际 %s" % (lo_s, hi_s, shown),
+        }
+        if key == "semitoneRange":
+            local = summary.get("localPitch")
+            if isinstance(local, dict):
+                entry["localPitch"] = local
+        scored.append(entry)
     scored.sort(key=lambda x: -x["deviation"])
     return scored[:max_n]
 
@@ -335,9 +422,13 @@ def format_highlights(summary, max_n=4):
             lines.append("最显著：%s %s（%s）" % (p["name"], val, p["how"]))
         else:
             lines.append("%s %s（%s）" % (p["name"], val, p["how"]))
+        if p.get("localPitch"):
+            local_text = _format_local_pitch(p["localPitch"])
+            if local_text:
+                lines.append("  局部音高：%s" % local_text)
     # 最后一行给依据，让人能核对
     if picks:
-        reasons = "；".join("%s：%s" % (p["name"], p["why"]) for p in picks[:3])
+        reasons = "；".join("%s：%s" % (p["name"], p["why"]) for p in picks)
         lines.append("依据：" + reasons)
     return lines
 
@@ -5181,7 +5272,7 @@ def write_markdown(path, summary, curves, meta):
     if _hl:
         L.append("## 值得先看的")
         L.append("")
-        L.append("> 挑的是偏离正常范围最多的几个，不是绝对值最大的。")
+        L.append("> 按偏离参考区间中点的程度排序，不是绝对值最大的；参考区间是启发式，不是诊断阈值。")
         L.append("")
         for _i, _p in enumerate(_hl):
             _v = _p.get("shown") or str(_p.get("value"))
@@ -5189,6 +5280,10 @@ def write_markdown(path, summary, curves, meta):
                 L.append("- **%s %s** —— %s" % (_p["name"], _v, _p["how"]))
             else:
                 L.append("- %s %s —— %s" % (_p["name"], _v, _p["how"]))
+            if _p.get("localPitch"):
+                _lp = _format_local_pitch(_p["localPitch"])
+                if _lp:
+                    L.append("    - 局部音高：%s" % _lp)
         L.append("")
         L.append("依据：" + "；".join(
     # 每一条都要给依据（2026-11-28）：之前只给前三个，使用者指出「基频那条没有区间，它就是一句判决」。
@@ -5249,12 +5344,14 @@ def write_markdown(path, summary, curves, meta):
     # 滑音：和振荡是两条独立轨道，可以重叠（先滑下去再抖是常见现象）
     glides = summary.get("pitchGlides") or []
     if glides:
-        L.append("- 音高滑移（单调移动 ≥3 半音）：")
+        L.append("- 音高滑移（单调移动 ≥3 半音，共 %d 次）：" % len(glides))
         for g in glides[:6]:
             arrow = "↓" if g["direction"] == "down" else "↑"
             L.append("    %.2f–%.2fs  %s%.1f 半音 / %.2f 秒（%.0f 半音/秒，单调性 %.0f%%）" % (
                 g["start"], g["end"], arrow, g["semitones"],
                 g["seconds"], g.get("ratePerSec") or 0, g["monotonicity"] * 100))
+        if len(glides) > 6:
+            L.append("    … 仅显示前 6 次，完整见 prosody.json")
     L.append("- 响度：中位 %.1f dB，峰值 %.1f dB" % (
         summary.get("dbMedian", 0), summary.get("dbMax", 0)))
     if summary.get("pitchOscillationFrames") is not None:
@@ -5660,8 +5757,9 @@ def main():
     # 一句话概览（2026-11-28）。
     # 使用者反馈：「那 27 个数字我一个没看，只看 summary 里四五个。
     # 没人告诉我该看哪几个」。
-    # 挑「偏离正常范围中点最多」的 3-4 个，不挑绝对值最大的——
+    # 挑「偏离参考区间中点最多」的 3-4 个，不挑绝对值最大的——
     # 那样 f0 永远排第一，只因为它数字大。
+    summary["localPitch"] = _local_pitch_summary(summary)
     summary["highlights"] = pick_highlights(summary, 4)
 
     summary["contentClass"] = _classify_content(summary, transcript=transcript, transcript_status=transcript_status)

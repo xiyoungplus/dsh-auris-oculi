@@ -19,7 +19,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { metricWarningsForSummary, metricWarningLines } from './lib/metric-guidance.mjs'
 import { buildProsodyReuseKey, stableJsonStringify } from './lib/prosody-reuse.mjs'
-import { buildPerceptionSummary, perceptionSummaryLines, transcriptStatusLabel } from './lib/perception-summary.mjs'
+import { buildPerceptionSummary, perceptionSummaryLines, transcriptStatusLabel, localPitchLine } from './lib/perception-summary.mjs'
 
 export const name = 'xiyoungtools'
 export const inject = ['webServer', 'tools']
@@ -5916,9 +5916,14 @@ const prosodyAnalyzeTool = {
     // 使用者反馈「27 个数字一个没看，只看四五个，但没人告诉我该看哪几个」。
     if (Array.isArray(s.highlights) && s.highlights.length) {
       lines.push('')
-      lines.push('值得先看（挑的是偏离正常范围最多的，不是绝对值最大的）：')
+      lines.push('值得先看（按偏离参考区间中点的程度排序，不是绝对值最大的；参考区间是启发式，不是诊断阈值）：')
       for (const h of s.highlights) {
         lines.push('  · ' + h.name + ' ' + (h.shown || h.value) + ' —— ' + h.how)
+        if (h.why) lines.push('    依据：' + h.why)
+        if (h.localPitch) {
+          const localText = localPitchLine(h.localPitch)
+          if (localText) lines.push('    局部音高：' + localText)
+        }
       }
     }
       lines.push('基频中位 ' + (s.f0Median || 0).toFixed(1) + ' Hz，音域 ' + (s.semitoneRange || 0).toFixed(1) + ' 半音')
@@ -5952,10 +5957,14 @@ const prosodyAnalyzeTool = {
       }
       // 滑音是独立轨道，可以和振荡重叠
       const glides = s.pitchGlides || []
-      for (const g of glides.slice(0, 4)) {
+      const glideLimit = 12
+      for (const g of glides.slice(0, glideLimit)) {
         lines.push('音高滑移 ' + g.start + '–' + g.end + 's '
           + (g.direction === 'down' ? '↓' : '↑') + g.semitones + ' 半音 / '
           + g.seconds + ' 秒')
+      }
+      if (glides.length > glideLimit) {
+        lines.push('  … 共 ' + glides.length + ' 次滑移，仅显示前 ' + glideLimit + ' 次；完整见 prosody.json')
       }
       // 转写状态：让"没出字"和"环境坏了"可区分
       if (value.transcriptStatus && value.transcriptStatus !== 'ok') {

@@ -366,9 +366,76 @@ def t_highlights_no_judgment():
     sample = {"f0Median": 180.5, "semitoneRange": 24.1, "unvoicedRatio": 0.47}
     lines = P.format_highlights(sample, 3)
     text = " ".join(lines)
-    BAD = ["像笑", "像哭", "情绪", "激动", "紧张", "生气", "开心"]
+    BAD = ["像笑", "像哭", "情绪", "激动", "紧张", "生气", "开心",
+           "语调平", "声音偏低", "声音偏高", "起伏大", "很稳", "振荡明显",
+           "说话慢", "说话快", "气声很多", "几乎不停", "停顿很多",
+           "音量平稳", "音量起伏大", "基本都是浊音"]
     hits = [w for w in BAD if w in text]
     return True if not hits else "出现判断词：%s" % hits
+
+
+def t_highlights_inside_range_neutral():
+    """区间内的 7.2 半音不能写成「语调平」，要写位置和实际值。"""
+    picks = P.pick_highlights({"semitoneRange": 7.2}, 1)
+    if not picks:
+        return "没挑出"
+    p = picks[0]
+    if "语调平" in p.get("how", ""):
+        return "仍在用结论词：%s" % p.get("how")
+    if "位于参考区间内" not in p.get("how", ""):
+        return "区间内的值没写成区间内：%s" % p.get("how")
+    if "参考区间" not in p.get("why", "") or "实际 7.2" not in p.get("why", ""):
+        return "why 没有参考区间/实际值：%s" % p.get("why")
+    return True
+
+
+def t_highlights_local_glides():
+    """音域亮点必须同时给出局部滑移，不能只看整体跨度。"""
+    sample = {
+        "semitoneRange": 7.2,
+        "pitchGlides": [
+            {"start": 2.12, "end": 2.48, "direction": "down", "semitones": 3.9, "seconds": 0.36},
+            {"start": 2.77, "end": 3.01, "direction": "up", "semitones": 3.1, "seconds": 0.24},
+            {"start": 5.21, "end": 5.38, "direction": "up", "semitones": 3.4, "seconds": 0.17},
+            {"start": 5.68, "end": 5.87, "direction": "down", "semitones": 3.9, "seconds": 0.19},
+        ],
+    }
+    sample["localPitch"] = P._local_pitch_summary(sample)
+    picks = P.pick_highlights(sample, 1)
+    if not picks:
+        return "没挑出"
+    lp = picks[0].get("localPitch") or {}
+    if lp.get("glideCount") != 4:
+        return "滑移次数不对：%r" % lp.get("glideCount")
+    if lp.get("upCount") != 2 or lp.get("downCount") != 2:
+        return "方向计数不对：%r" % lp
+    if abs(float(lp.get("maxSemitones") or 0) - 3.9) > 1e-6:
+        return "最大滑移不对：%r" % lp.get("maxSemitones")
+    text = "\n".join(P.format_highlights(sample, 1))
+    if "局部 4 次" not in text or "最大 3.9" not in text:
+        return "格式化没带局部滑移：%s" % text
+    if "语调平" in text:
+        return "仍出现「语调平」"
+    return True
+
+
+def t_highlights_outside_range():
+    """区间外的值仍应明确写高于/低于参考区间。"""
+    p = P.pick_highlights({"semitoneRange": 24.1}, 1)[0]
+    if p.get("position") != "above" or "高于参考区间" not in p.get("how", ""):
+        return "区间外描述不对：%s / %s" % (p.get("position"), p.get("how"))
+    return True
+
+
+def t_highlights_all_reasons():
+    """format_highlights 的依据行必须覆盖全部亮点，不只前三个。"""
+    sample = {"f0Median": 112.4, "semitoneRange": 7.2,
+              "silenceRatio": 0.24, "unvoicedRatio": 0.1}
+    picks = P.pick_highlights(sample, 4)
+    lines = P.format_highlights(sample, 4)
+    reason_line = next((x for x in lines if x.startswith("依据：")), "")
+    missing = [p["name"] for p in picks if p["name"] not in reason_line]
+    return True if not missing else "依据漏了：%s" % missing
 
 
 def t_highlights_has_reason():
@@ -386,6 +453,10 @@ check("能挑出亮点", t_highlights_exist)
 check("挑的是偏离最多，不是绝对值最大", t_highlights_not_absolute)
 check("百分比特征显示成 %", t_highlights_percent)
 check("不含「像什么」判断", t_highlights_no_judgment)
+check("区间内的值不写成结论词", t_highlights_inside_range_neutral)
+check("音域亮点带局部滑移", t_highlights_local_glides)
+check("区间外仍写高于/低于参考区间", t_highlights_outside_range)
+check("依据行覆盖全部亮点", t_highlights_all_reasons)
 check("每个亮点带依据", t_highlights_has_reason)
 
 # ══════════════════════════════════════════════════════

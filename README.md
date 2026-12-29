@@ -16,7 +16,7 @@
 - **画面**：视频抽帧拼图、视觉描述、OCR；音视频对照只标注，不裁决。
 - **比对**：`speaker_compare` 判断两条明确音频是否同一个人；`speaker_diarize` 只是不可靠的实验分组工具。
 
-**默认先给感知摘要。** `prosody_analyze` 默认 `detail:"brief"`，返回 `perceptionSummary`（声音类型、转写是否可用、变化点、少量本段描述、边界和下一步）；传 `detail:"full"` 才展开完整声学指标。`toolbox_analyze` 的声音侧也带 `perceptionSummary`。
+**默认先给感知摘要。** `prosody_analyze` 默认 `detail:"brief"`，返回 `perceptionSummary`（声音类型、转写是否可用、变化点、少量本段描述、局部滑移提示、边界和下一步）；传 `detail:"full"` 才展开完整声学指标。`toolbox_analyze` 的声音侧也带 `perceptionSummary`。
 
 **结果可复用。** 同一条本地文件、同一组参数、同一脚本/依赖/模型条件会命中已有结果；回执标 `reused` / `reuseFromJob`，传 `reuse:false` 强制重算。
 

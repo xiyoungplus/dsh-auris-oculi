@@ -7,6 +7,13 @@
 
 ## 未发布
 
+### 感知摘要：中性化亮点文案与局部滑移提示
+
+- `highlights[]` 的“语调平/声音偏低/很稳/说话快…”改为“低于/高于参考区间”“位于参考区间内、偏低侧/偏高侧”等可核对描述；只有超出参考区间才写低于/高于，区间内不再用结论词。
+- `perceptionSummary` 增加 `localPitch`（滑移次数、↑/↓计数、最大半音、首个时间点）；brief 增加一行“局部音高”提示并指向 `detail:"full"`；旧缓存缺 `pitchGlides` 时不乱报“没有滑移”。
+- `detail:"full"` 的“值得先看”显示每条 `why`（参考区间+实际值）和局部滑移；滑移显示上限从 4 提高到 12，超出时明确提示，完整数据仍在 `prosody.json`。
+- 不改测量算法、转写或后处理；`prosody.py` 改动会通过脚本哈希使旧 prosody 缓存自动失效。
+
 ### 全片声音地图与句级唱歌提示
 
 - `prosody_analyze({ soundMap: true })` / `toolbox_analyze({ only: "audio", soundMap: true })`：整条音频按 2 秒/格输出 `dbFS`、`voiceRatio`/`hasVoice`、`f0Median`、`singingLike`，跳过转写、声纹、MFCC，另落 `sound-map.csv`；适合长片先找歌/找人声，再传 `start`/`duration` 细查。

@@ -282,7 +282,7 @@ dsh plugin --profile web add dsh-auris-oculi
 **回执默认先给感知摘要，不给全部数字和曲线。**
 
 `prosody_analyze` 默认 `detail:"brief"`：给 `perceptionSummary`（声音类型、转写是否可用、
-结构/变化、少量本段描述、边界、下一步）和转写。需要完整声学指标时传 `detail:"full"`；
+结构/变化、少量本段描述、局部滑移提示、边界、下一步）和转写。需要完整声学指标时传 `detail:"full"`；
 逐帧曲线用 `includeCurves:true` + `curveStep` 降采样。逐帧曲线是 0.01 秒一帧，一分钟约 3 MB JSON。
 
 类似的取舍还有几处，都写在代码注释里——包括为什么这么做、试过什么、

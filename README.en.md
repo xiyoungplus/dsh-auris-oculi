@@ -16,7 +16,7 @@ A local audio/video perception layer for DeepSeek Harness agents: verifiable tra
 - **Vision** — video contact sheets, local/remote vision descriptions, OCR; audio/transcript cross-check annotations are not verdicts.
 - **Speaker comparison** — `speaker_compare` compares two explicit audio clips. `speaker_diarize` is an unreliable experimental grouping tool, not a trusted speaker roster.
 
-**Default receipt is a perception summary.** `prosody_analyze` defaults to `detail:"brief"`: `perceptionSummary` (sound kind, transcript usability, changes, a few within-clip descriptors, limits, and follow-up checks) plus transcript. Pass `detail:"full"` for complete acoustic metrics. `toolbox_analyze` audio also carries `perceptionSummary`.
+**Default receipt is a perception summary.** `prosody_analyze` defaults to `detail:"brief"`: `perceptionSummary` (sound kind, transcript usability, changes, a few within-clip descriptors, local pitch-glide hints, limits, and follow-up checks) plus transcript. Pass `detail:"full"` for complete acoustic metrics. `toolbox_analyze` audio also carries `perceptionSummary`.
 
 **Results are reused safely.** Same local file, parameters, script, dependency and model state can reuse a prior analysis; receipts show `reused` / `reuseFromJob`. Pass `reuse:false` to force a fresh run.
 
