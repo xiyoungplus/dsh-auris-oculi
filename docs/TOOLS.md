@@ -108,7 +108,7 @@ prosody_analyze({ source: "movie.mp4", soundMap: true }) // 整片 2 秒声音�
 toolbox_analyze({ source: "movie.mp4", only: "audio", soundMap: true })
 ```
 
-**全片声音地图（soundMap）**：`soundMap:true` 是给两小时影片先找歌/找人声的便宜第一遍。按 **2 秒/格** 输出 `soundMap.bins[]`：`start`/`end`、`dbFS`（本格 RMS dBFS）、`voiceRatio`（VAD 非静音帧占比）、`hasVoice`、`f0Median`（有基频帧的中位数，没有就 null）、`singingLike`。同时落一份 `sound-map.csv`（路径在 `soundMap.csvFile`）；`soundMap.singingRuns` 是连续 >=2 格（至少 4 秒）的疑似唱段。`singingLike` 是保守规则粗筛，不是概率；短促唱句可能漏掉，单格只用于定位，不能替代细听或完整分析。地图模式不会生成转写、声纹或 MFCC；挑中后用 `start`/`duration` 再跑正常 `prosody_analyze`。
+**全片声音地图（soundMap）**：`soundMap:true` 是给两小时影片先找歌/找人声的便宜第一遍。按 **2 秒/格** 输出 `soundMap.bins[]`：`start`/`end`、`dbFS`（本格 RMS dBFS）、`voiceRatio`（VAD 非静音帧占比）、`hasVoice`、`f0Median`（有基频帧的中位数，没有就 null）、`singingLike`。同时落一份 `sound-map.csv`（路径在 `soundMap.csvFile`）；`soundMap.singingRuns` 是连续 >=2 格（至少 4 秒）的疑似唱段。`soundMap.events` / 顶层 `soundEvents` 列出稳定音调事件（`kind:"tone"`、`start`/`end`、`freqHz`、`peakRatio`、`note`）；它只表示稳定频谱峰，不判断是提示音、乐音还是纯音。`singingLike` 是保守规则粗筛，不是概率；短促唱句可能漏掉，单格只用于定位，不能替代细听或完整分析。地图模式不会生成转写、声纹或 MFCC；挑中后用 `start`/`duration` 再跑正常 `prosody_analyze`。
 
 默认 `detail:"brief"` 先返回 `perceptionSummary` + 转写，不铺开全部数字。需要完整声学指标时传 `detail:"full"`；此时仍返回下面四组：
 

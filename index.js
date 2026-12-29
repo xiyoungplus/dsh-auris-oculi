@@ -2740,6 +2740,7 @@ function analyzeToolResult(job) {
     audio: audio ? {
       perceptionSummary: audioPerception,
       soundMap: (summary && summary.soundMap) || null,
+      soundEvents: (audio && audio.soundEvents) || (summary && summary.soundEvents) || [],
       transcript: audio.transcript || null,
       transcriptStatus: audio.transcriptStatus || (summary && summary.transcriptStatus) || null,
       segments: Array.isArray(audio.segments) ? audio.segments : [],
@@ -3107,6 +3108,9 @@ const analyzeTool = {
             lines.push('  ' + a.changeSummary.note)
             for (const c of (a.changes || []).slice(0, 4)) lines.push('    ' + c.at.toFixed(2) + 's ' + c.note)
           }
+        }
+        if (!a.soundMap && Array.isArray(a.soundEvents) && a.soundEvents.length) {
+          for (const line of soundEventLines(a.soundEvents)) lines.push('  ' + line)
         }
         if (a.transcript) {
     // 2026-11-28：不再截断到 200 字。
@@ -5480,6 +5484,20 @@ function soundMapMedian(values) {
   return a.length % 2 ? a[mid] : (a[mid - 1] + a[mid]) / 2
 }
 
+function soundEventLines(events) {
+  const list = Array.isArray(events) ? events : []
+  if (!list.length) return ['- 稳定音调事件：未检测到。']
+  const lines = ['- 稳定音调事件：' + list.length + ' 处']
+  for (const e of list.slice(0, 8)) {
+    lines.push('  ' + Number(e.start || 0).toFixed(2) + '–' + Number(e.end || 0).toFixed(2)
+      + 's ' + (Number(e.freqHz) ? Number(e.freqHz).toFixed(1) + ' Hz' : '频率未知')
+      + (Number.isFinite(Number(e.peakRatio)) ? '（峰占比 ' + Number(e.peakRatio).toFixed(2) + '）' : '')
+      + '  ' + (e.note || '可能是提示音或乐音，不能据此判断声源。'))
+  }
+  if (list.length > 8) lines.push('  …还有 ' + (list.length - 8) + ' 处，见 soundEvents。')
+  return lines
+}
+
 function soundMapLines(sm) {
   if (!sm || !Array.isArray(sm.bins)) return []
   const bins = sm.bins
@@ -5494,6 +5512,7 @@ function soundMapLines(sm) {
   lines.push('- 有人声：' + voiceBins + '/' + bins.length + ' 格'
     + '；响度中位 ' + (dbMed === null ? '—' : dbMed.toFixed(1) + ' dBFS')
     + '；基频中位 ' + (f0Med === null ? '—' : f0Med.toFixed(1) + ' Hz') + '。')
+  lines.push(...soundEventLines(sm.events))
   if (!runs.length) {
     lines.push('- 疑似在唱：未发现符合规则的 2 秒格（不等于没有歌，先看完整表或细听候选段）。')
   } else {
@@ -5574,6 +5593,7 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
   }
 
   const soundMap = (data && data.soundMap) || (summary && summary.soundMap) || null
+  const soundEvents = (data && data.soundEvents) || (summary && summary.soundEvents) || []
   const perceptionSummary = soundMap ? null : buildPerceptionSummary({
       summary,
       contentClass: (data && (data.contentClass || (data.summary && data.summary.contentClass))) || null,
@@ -5597,6 +5617,7 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
     detail: detail === 'full' ? 'full' : 'brief',
     perceptionSummary,
     soundMap,
+    soundEvents,
     // 指标口径随数走（功能缺口 #5）：每个数字的可比范围，工具注入、模型不参与
     comparability: prosodyComparability(),
     // P5：只列本次实际出现的测量字段的易误用红线；render 在数字前展示。
@@ -5802,6 +5823,7 @@ const prosodyAnalyzeTool = {
         detail: { type: 'string' },
         perceptionSummary: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         soundMap: { oneOf: [{ type: 'object' }, { type: 'null' }] },
+        soundEvents: { type: 'array' },
         metricWarnings: { type: 'array' },
         caveats: { type: 'array' },
         suspectedNonSpeech: { type: 'boolean' },
@@ -5872,6 +5894,9 @@ const prosodyAnalyzeTool = {
           brief.push('♻ 本次结果由同内容、同条件的已分析结果复用（key：' + (value.reuseKey || '-') + '，来源任务：' + (value.reuseFromJob || '-') + '）')
         }
         brief.push(...perceptionSummaryLines(value.perceptionSummary))
+        if (Array.isArray(value.soundEvents) && value.soundEvents.length) {
+          brief.push(...soundEventLines(value.soundEvents))
+        }
         if (value.transcript) {
           brief.push('', '【转写】', String(value.transcript))
           brief.push('  ⚠️ ' + (value.transcriptCaveat
@@ -5910,6 +5935,9 @@ const prosodyAnalyzeTool = {
       }
       if (value.perceptionSummary) {
         lines.push(...perceptionSummaryLines(value.perceptionSummary))
+      }
+      if (Array.isArray(value.soundEvents) && value.soundEvents.length) {
+        lines.push(...soundEventLines(value.soundEvents))
       }
       lines.push(...metricWarningLines(value.metricWarnings))
     // 2026-11-28：一句话概览放最前。

@@ -3798,6 +3798,72 @@ def _bin_pitch_jitter(f0, times, lo, hi, hop_s, ref_hz):
         return None
 
 
+def detect_tonal_events(y, sr, a, min_ratio=0.25, min_level=0.005, min_duration=0.1):
+    """找非语音的稳定音调事件（提示音、乐音、纯音）。
+
+    只看 VAD 判为 silence 的帧，避免把人声谐波当提示音；用频谱主峰占比
+    和连续频率稳定性做粗筛。事件只说明“有一个稳定音调”，不判断声源。
+    """
+    import numpy as _np
+    import librosa
+
+    state = a.get("state")
+    if state is None or len(y) == 0:
+        return []
+    hop_s = float(a.get("hop_s") or 0.05)
+    hop = max(1, int(round(sr * 0.05)))
+    n_fft = 2048
+    S = _np.abs(librosa.stft(y, n_fft=n_fft, hop_length=hop))
+    freqs = librosa.fft_frequencies(sr=sr, n_fft=n_fft)
+    times = librosa.times_like(S[0], sr=sr, hop_length=hop)
+    band = (freqs >= 150) & (freqs <= 4000)
+    S2 = S[band]
+    f2 = freqs[band]
+    if S2.size == 0:
+        return []
+
+    frames = []
+    for i, t in enumerate(times):
+        idx = min(len(state) - 1, max(0, int(round(float(t) / hop_s))))
+        if state[idx] != "silence":
+            continue
+        col = S2[:, i]
+        k = int(_np.argmax(col))
+        total = float(_np.sum(col ** 2))
+        if total <= 0:
+            continue
+        ratio = float(col[k] ** 2) / total
+        level = float(_np.sqrt(total / max(1, len(col))))
+        if ratio >= min_ratio and level >= min_level:
+            frames.append((float(t), float(f2[k]), ratio))
+
+    groups = []
+    for t, freq, ratio in frames:
+        if groups:
+            g = groups[-1]
+            if abs(freq - g["freq"]) <= max(15.0, 0.02 * g["freq"]) and t - g["last"] <= 0.12:
+                g["last"] = t
+                g["freqs"].append(freq)
+                g["ratios"].append(ratio)
+                continue
+        groups.append({"first": t, "last": t, "freq": freq, "freqs": [freq], "ratios": [ratio]})
+
+    out = []
+    for g in groups:
+        dur = g["last"] - g["first"]
+        if dur < min_duration:
+            continue
+        out.append({
+            "kind": "tone",
+            "start": round(g["first"], 2),
+            "end": round(g["last"], 2),
+            "freqHz": round(float(_np.median(g["freqs"])), 1),
+            "peakRatio": round(float(_np.median(g["ratios"])), 3),
+            "note": "稳定频谱峰；可能是提示音、乐音或纯音，不能据此判断声源。",
+        })
+    return out
+
+
 def build_sound_map(y, sr, a, summary, offset_sec=0.0, bin_sec=2.0):
     """整条音频的 2 秒级声音地图（便宜的第一遍，不替代细听）。
 
@@ -5526,10 +5592,13 @@ def main():
             offset_sec=(args.start or 0.0),
             bin_sec=2.0,
         )
+        sound_events = detect_tonal_events(y, sr, a)
+        sm["events"] = sound_events
         csv_path = os.path.join(args.outdir, "sound-map.csv")
         sm["csvFile"] = csv_path
         write_sound_map_csv(csv_path, sm)
         summary["soundMap"] = sm
+        summary["soundEvents"] = sound_events
         summary["analysisMode"] = "soundMap"
         summary["transcriptStatus"] = "skipped"
         payload = {
@@ -5540,6 +5609,7 @@ def main():
             "refHz": a.get("ref_hz"),
             "summary": summary,
             "soundMap": sm,
+            "soundEvents": sound_events,
             "curves": None,
         }
         json_path = os.path.join(args.outdir, "prosody.json")
@@ -5552,6 +5622,8 @@ def main():
     print("[prosody] 汇总", flush=True)
     summary = segment_summary(a, a["times"])
     curves = to_jsonable(a)
+    sound_events = detect_tonal_events(y, sr, a)
+    summary["soundEvents"] = sound_events
 
     # 语音转文字：有模型就转，转不了不影响分析结果
     transcript = None
@@ -5839,6 +5911,7 @@ def main():
         "hop": curves["hop"],
         "refHz": curves["refHz"],
         "summary": summary,
+        "soundEvents": sound_events,
         "transcript": transcript,
         "segments": segments,
         "transcriptPostprocess": summary.get("transcriptPostprocess"),

@@ -36,6 +36,16 @@ def main():
         prosody.write_sound_map_csv(p, sm)
         header = p.read_text(encoding="utf-8").splitlines()[0]
         assert header == "start,end,dbFS,voiceRatio,hasVoice,f0Median,singingLike"
+
+    # 稳定音调事件：合成 2 秒，1.0-1.5s 为 880Hz。
+    y = np.zeros(sr * 2, dtype=np.float32)
+    tt = np.arange(sr) / sr
+    y[sr:sr + sr // 2] = (0.35 * np.sin(2 * np.pi * 880 * tt[:sr // 2])).astype(np.float32)
+    a = prosody.analyze(y, sr, hop_s=0.05, fast_pitch=True)
+    events = prosody.detect_tonal_events(y, sr, a)
+    assert len(events) == 1, events
+    assert abs(events[0]["freqHz"] - 880) < 30
+    assert events[0]["start"] <= 1.05 and events[0]["end"] >= 1.45
     print("sound map checks passed")
 
 
