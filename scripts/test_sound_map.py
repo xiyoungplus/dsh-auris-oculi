@@ -46,6 +46,15 @@ def main():
     assert len(events) == 1, events
     assert abs(events[0]["freqHz"] - 880) < 30
     assert events[0]["start"] <= 1.05 and events[0]["end"] >= 1.45
+    fake = [
+        {"kind": "tone", "start": 1.0, "end": 1.5, "freqHz": 880},
+        {"kind": "tone", "start": 2.0, "end": 2.6, "freqHz": 440},
+        {"kind": "tone", "start": 3.0, "end": 3.4, "freqHz": 660},
+    ]
+    got, total, truncated = prosody.filter_sound_events(fake, {"kind": "tone", "minHz": 600, "maxHz": 950, "limit": 1})
+    assert len(got) == 1 and total == 2 and truncated is True, (got, total, truncated)
+    got, total, truncated = prosody.filter_sound_events(fake, {"start": 1.8, "end": 2.8})
+    assert len(got) == 1 and got[0]["freqHz"] == 440 and total == 1 and truncated is False
     print("sound map checks passed")
 
 

@@ -2413,6 +2413,7 @@ async function startAnalyze(source, options = {}) {
       duration: options.duration,
       noTranscribe: options.noTranscribe === true,
       soundMap: options.soundMap === true,
+      soundEventQuery: options.soundEventQuery,
     })
     const found = await findProsodyReuse({
       sourcePath: actualSource,
@@ -2741,6 +2742,9 @@ function analyzeToolResult(job) {
       perceptionSummary: audioPerception,
       soundMap: (summary && summary.soundMap) || null,
       soundEvents: (audio && audio.soundEvents) || (summary && summary.soundEvents) || [],
+      soundEventsTotal: (audio && audio.soundEventsTotal) ?? (summary && summary.soundEventsTotal) ?? ((audio && audio.soundEvents) || (summary && summary.soundEvents) || []).length,
+      soundEventsTruncated: Boolean((audio && audio.soundEventsTruncated) ?? (summary && summary.soundEventsTruncated)),
+      soundEventQuery: (audio && audio.soundEventQuery) || (summary && summary.soundEventQuery) || null,
       transcript: audio.transcript || null,
       transcriptStatus: audio.transcriptStatus || (summary && summary.transcriptStatus) || null,
       segments: Array.isArray(audio.segments) ? audio.segments : [],
@@ -2988,6 +2992,19 @@ const analyzeTool = {
         type: 'boolean',
         description: '只做整条音频的 2 秒声音地图（跳过转写、声纹、MFCC），适合两小时影片先找歌/找人声；配合 only:"audio" 使用。',
       },
+      soundEventQuery: {
+        type: 'object',
+        description: '可选：只返回匹配的稳定音调事件。kind 当前支持 tone；minHz/maxHz 按频率过滤；start/end 秒按时间重叠过滤；limit 默认 50（上限 200）。结果仍是候选，不判断声源。',
+        properties: {
+          kind: { type: 'string', enum: ['tone'] },
+          minHz: { type: 'number' },
+          maxHz: { type: 'number' },
+          start: { type: 'number' },
+          end: { type: 'number' },
+          limit: { type: 'integer', minimum: 1, maximum: 200 },
+        },
+        additionalProperties: false,
+      },
       // 2026-12-02：去掉写死的 enum ['qwen3.5:4b']。
       // 之前 agent 没法选别的已装视觉模型（用户本机装了 Qwen3-vl:8b-instruct，
       // 只有配置页能选）。schema 是静态的、拿不到运行时模型列表，
@@ -3110,7 +3127,7 @@ const analyzeTool = {
           }
         }
         if (!a.soundMap && Array.isArray(a.soundEvents) && a.soundEvents.length) {
-          for (const line of soundEventLines(a.soundEvents)) lines.push('  ' + line)
+          for (const line of soundEventLines(a.soundEvents, { total: a.soundEventsTotal, truncated: a.soundEventsTruncated, query: a.soundEventQuery })) lines.push('  ' + line)
         }
         if (a.transcript) {
     // 2026-11-28：不再截断到 200 字。
@@ -3230,6 +3247,7 @@ const analyzeTool = {
       timeoutSec: args && args.timeoutSec,
       concurrency: args && args.concurrency,
       soundMap: args && args.soundMap === true,
+      soundEventQuery: args && args.soundEventQuery,
       reuse: args && args.reuse !== false,
     })
     const waitSeconds = Math.max(30, Math.min(3600, Number(args && args.waitSeconds) || 900))
@@ -4549,6 +4567,19 @@ function clearProsodyResultFiles(outDir) {
  * 把一次调用的参数收成稳定形状。只包含会影响 prosody.py 的字段；
  * 语义分析、曲线采样、是否返回原始 speaker 都不影响底层测量，不进入 key。
  */
+function normalizeSoundEventQuery(query) {
+  if (!query || typeof query !== 'object' || Array.isArray(query)) return null
+  const out = {}
+  if (query.kind !== undefined && query.kind !== null && query.kind !== '') out.kind = String(query.kind)
+  for (const key of ['minHz', 'maxHz', 'start', 'end', 'limit']) {
+    const raw = query[key]
+    if (raw === undefined || raw === null || raw === '') continue
+    const n = Number(raw)
+    if (Number.isFinite(n)) out[key] = n
+  }
+  return Object.keys(out).length ? out : null
+}
+
 function canonicalProsodyOptions(options = {}) {
   const out = {}
   const numeric = ['start', 'duration', 'f0Min', 'f0Max', 'hop', 'minPauseSec',
@@ -4562,6 +4593,7 @@ function canonicalProsodyOptions(options = {}) {
   out.noSpeaker = options.noSpeaker === true
   out.noTranscribe = options.noTranscribe === true
   out.soundMap = options.soundMap === true
+  out.soundEventQuery = normalizeSoundEventQuery(options.soundEventQuery)
   out.language = options.language ? String(options.language) : null
   return out
 }
@@ -4757,6 +4789,7 @@ function startProsody(source, options = {}) {
   if (options.compare) args.push('--compare', String(options.compare))
   if (options.noSpeaker) args.push('--no-speaker')
   if (options.soundMap) args.push('--sound-map')
+  if (options.soundEventQuery) args.push('--sound-event-query', JSON.stringify(options.soundEventQuery))
   // 基频范围 / 转写语言 / hop：配置里有，但 agent 调用以前改不了。
   // prosody.py 本来就接受 --fmin / --fmax / --lang / --hop，这里只是补上传递。
   const fmin = Number(options.f0Min)
@@ -5484,17 +5517,21 @@ function soundMapMedian(values) {
   return a.length % 2 ? a[mid] : (a[mid - 1] + a[mid]) / 2
 }
 
-function soundEventLines(events) {
+function soundEventLines(events, meta = {}) {
   const list = Array.isArray(events) ? events : []
-  if (!list.length) return ['- 稳定音调事件：未检测到。']
-  const lines = ['- 稳定音调事件：' + list.length + ' 处']
+  const total = Number.isFinite(Number(meta.total)) ? Number(meta.total) : list.length
+  if (!list.length) {
+    return [meta.query ? '- 稳定音调事件：没有匹配到过滤条件的事件。' : '- 稳定音调事件：未检测到。']
+  }
+  const lines = ['- 稳定音调事件：' + list.length + (total > list.length ? ' / ' + total : '') + ' 处']
   for (const e of list.slice(0, 8)) {
     lines.push('  ' + Number(e.start || 0).toFixed(2) + '–' + Number(e.end || 0).toFixed(2)
       + 's ' + (Number(e.freqHz) ? Number(e.freqHz).toFixed(1) + ' Hz' : '频率未知')
       + (Number.isFinite(Number(e.peakRatio)) ? '（峰占比 ' + Number(e.peakRatio).toFixed(2) + '）' : '')
       + '  ' + (e.note || '可能是提示音或乐音，不能据此判断声源。'))
   }
-  if (list.length > 8) lines.push('  …还有 ' + (list.length - 8) + ' 处，见 soundEvents。')
+  if (total > list.length || meta.truncated) lines.push('  …已截断：共 ' + total + ' 处，可加过滤条件或用 limit。')
+  else if (list.length > 8) lines.push('  …还有 ' + (list.length - 8) + ' 处，见 soundEvents。')
   return lines
 }
 
@@ -5512,7 +5549,7 @@ function soundMapLines(sm) {
   lines.push('- 有人声：' + voiceBins + '/' + bins.length + ' 格'
     + '；响度中位 ' + (dbMed === null ? '—' : dbMed.toFixed(1) + ' dBFS')
     + '；基频中位 ' + (f0Med === null ? '—' : f0Med.toFixed(1) + ' Hz') + '。')
-  lines.push(...soundEventLines(sm.events))
+  lines.push(...soundEventLines(sm.events, { total: sm.eventsTotal, truncated: sm.eventsTruncated, query: sm.soundEventQuery }))
   if (!runs.length) {
     lines.push('- 疑似在唱：未发现符合规则的 2 秒格（不等于没有歌，先看完整表或细听候选段）。')
   } else {
@@ -5594,6 +5631,9 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
 
   const soundMap = (data && data.soundMap) || (summary && summary.soundMap) || null
   const soundEvents = (data && data.soundEvents) || (summary && summary.soundEvents) || []
+  const soundEventsTotal = (data && data.soundEventsTotal) ?? (summary && summary.soundEventsTotal) ?? soundEvents.length
+  const soundEventsTruncated = Boolean((data && data.soundEventsTruncated) ?? (summary && summary.soundEventsTruncated))
+  const soundEventQuery = (data && data.soundEventQuery) || (summary && summary.soundEventQuery) || null
   const perceptionSummary = soundMap ? null : buildPerceptionSummary({
       summary,
       contentClass: (data && (data.contentClass || (data.summary && data.summary.contentClass))) || null,
@@ -5618,6 +5658,9 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
     perceptionSummary,
     soundMap,
     soundEvents,
+    soundEventsTotal,
+    soundEventsTruncated,
+    soundEventQuery,
     // 指标口径随数走（功能缺口 #5）：每个数字的可比范围，工具注入、模型不参与
     comparability: prosodyComparability(),
     // P5：只列本次实际出现的测量字段的易误用红线；render 在数字前展示。
@@ -5785,6 +5828,19 @@ const prosodyAnalyzeTool = {
         type: 'boolean',
         description: '整条音频的便宜第一遍：2 秒/格输出响度、有没有人声、基频中位数、像不像在唱；跳过转写/声纹/MFCC，并落 sound-map.csv。',
       },
+      soundEventQuery: {
+        type: 'object',
+        description: '可选：只返回匹配的稳定音调事件。kind 当前支持 tone；minHz/maxHz 按频率过滤；start/end 秒按时间重叠过滤；limit 默认 50（上限 200）。事件仍是候选，不判断声源。',
+        properties: {
+          kind: { type: 'string', enum: ['tone'] },
+          minHz: { type: 'number' },
+          maxHz: { type: 'number' },
+          start: { type: 'number' },
+          end: { type: 'number' },
+          limit: { type: 'integer', minimum: 1, maximum: 200 },
+        },
+        additionalProperties: false,
+      },
       start: { type: 'number', description: '从第几秒开始分析，默认从头。' },
       duration: { type: 'number', description: '分析多长，默认整段。' },
       includeCurves: { type: 'boolean', description: '是否返回逐帧曲线。默认 false——原数据 0.01 秒一帧，10 分钟音频约 3.2 MB，会撑爆上下文。需要看趋势时再开，并配 curveStep 降采样。' },
@@ -5824,6 +5880,9 @@ const prosodyAnalyzeTool = {
         perceptionSummary: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         soundMap: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         soundEvents: { type: 'array' },
+        soundEventsTotal: { type: 'integer' },
+        soundEventsTruncated: { type: 'boolean' },
+        soundEventQuery: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         metricWarnings: { type: 'array' },
         caveats: { type: 'array' },
         suspectedNonSpeech: { type: 'boolean' },
@@ -5895,7 +5954,7 @@ const prosodyAnalyzeTool = {
         }
         brief.push(...perceptionSummaryLines(value.perceptionSummary))
         if (Array.isArray(value.soundEvents) && value.soundEvents.length) {
-          brief.push(...soundEventLines(value.soundEvents))
+          brief.push(...soundEventLines(value.soundEvents, { total: value.soundEventsTotal, truncated: value.soundEventsTruncated, query: value.soundEventQuery }))
         }
         if (value.transcript) {
           brief.push('', '【转写】', String(value.transcript))
@@ -5937,7 +5996,7 @@ const prosodyAnalyzeTool = {
         lines.push(...perceptionSummaryLines(value.perceptionSummary))
       }
       if (Array.isArray(value.soundEvents) && value.soundEvents.length) {
-        lines.push(...soundEventLines(value.soundEvents))
+        lines.push(...soundEventLines(value.soundEvents, { total: value.soundEventsTotal, truncated: value.soundEventsTruncated, query: value.soundEventQuery }))
       }
       lines.push(...metricWarningLines(value.metricWarnings))
     // 2026-11-28：一句话概览放最前。
@@ -6254,6 +6313,7 @@ const prosodyAnalyzeTool = {
       compare: comparePath,
       noSpeaker: args && args.noSpeaker === true,
       soundMap: args && args.soundMap === true,
+      soundEventQuery: args && args.soundEventQuery,
       f0Min: args && args.f0Min,
       f0Max: args && args.f0Max,
       language: args && args.language,
