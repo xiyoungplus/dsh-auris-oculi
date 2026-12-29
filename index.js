@@ -7363,6 +7363,15 @@ const speakerDiarizeTool = {
             + '” → “' + String(q.answerText || '').slice(0, 40) + '”')
         }
       }
+      const hintEntries = Object.entries(value.clusterHints || {})
+      if (hintEntries.length) {
+        lines.push('')
+        lines.push('候选组结构提示（低置信，仅表示可能是混簇，不是身份）：')
+        for (const [cid, h] of hintEntries.slice(0, 8)) {
+          lines.push('  候选组 ' + (Number(cid) + 1) + ': mixed=true; 行 '
+            + (h.lineIds || []).join(' / ') + '; ' + (h.reason || '结构冲突'))
+        }
+      }
       if (value.qaError) lines.push('  问答结构检查未完成：' + value.qaError)
       lines.push('')
       lines.push('候选时间边界和人数须人工核对，不是确定的说话人名单；要比较两条明确音频，用 speaker_compare。')
