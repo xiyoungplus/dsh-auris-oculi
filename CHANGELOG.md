@@ -5,6 +5,17 @@
 
 ---
 
+## 未发布
+
+### 标准代码结构切分（纯重构，无功能变更）
+
+- Host：`index.js` 变为薄入口；实现拆分到 `src/contracts/`、`src/core/`、`src/modules/`、`src/host/`。工具名/参数/回执、39 条路由、53 个配置键与缓存行为保持不变。
+- Python：`lib/prosody.py` 变为兼容 facade + CLI；实现拆分到 `lib/auris/`（`audio_io`、`features/*`、`content_class`、`transcription`、`anchors`、`changes`、`sound_map`、`report`、`cli` 等）。`video_watch.py`、`speaker_diarize.py`、`speaker_compare.py`、`image_watch.py` 保持独立领域入口。
+- Client：`client.js` 改为由 `src/client/` 源码经 `scripts/build-client.mjs` 生成，保持 `__ModuleLoader__` 格式、插件 id 和 UI 行为不变。
+- 测试/文档：新增 `docs/architecture.md`、`docs/modules/README.md`；Host/Python 源码扫描测试适配新结构；`package.json` 的发布白名单加入 `src`，`test` 加入 client 构建检查。
+- `prosody-reuse` 的脚本指纹改为覆盖 `lib/prosody.py + lib/auris/**/*.py`，避免改内部模块后错误复用旧缓存。
+- 不改变测量算法、转写、工具参数、回执字段、配置键、路由或缓存语义。
+
 ## 0.32.5
 
 **声音地图、唱歌提示、文档整理，以及另一账户的 highlights 中性化和局部滑移提示。**

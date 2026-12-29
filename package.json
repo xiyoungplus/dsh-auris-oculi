@@ -6,11 +6,13 @@
   "main": "index.js",
   "scripts": {
     "check": "node --check index.js && node --check client.js",
+    "build:client": "node scripts/build-client.mjs",
+    "test:client": "node scripts/test-client-build.mjs",
     "smoke": "node scripts/smoke.mjs",
     "audit": "node scripts/audit-config.mjs",
     "audit:market": "node scripts/audit-market.mjs",
     "regress": "python scripts/regression_content_class.py",
-    "test": "node scripts/smoke.mjs && node scripts/test-host.mjs && node scripts/audit-config.mjs && node scripts/test_diar_contract.mjs && node scripts/test_metric_guidance.mjs && node scripts/test_prosody_reuse.mjs && node scripts/test_perception_summary.mjs",
+    "test": "node scripts/smoke.mjs && node scripts/test-host.mjs && node scripts/audit-config.mjs && node scripts/test_diar_contract.mjs && node scripts/test_metric_guidance.mjs && node scripts/test_prosody_reuse.mjs && node scripts/test_perception_summary.mjs && node scripts/test-client-build.mjs",
     "test:reuse-e2e": "node scripts/test_prosody_reuse_e2e.mjs",
     "clean:pycache": "node scripts/clean-pycache.mjs",
     "prepublishOnly": "node scripts/clean-pycache.mjs",
@@ -26,6 +28,7 @@
   },
   "files": [
     "index.js",
+    "src",
     "lib",
     "client.js",
     "cordis.patch.yml",

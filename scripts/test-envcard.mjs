@@ -180,33 +180,37 @@ check('models 为空时判为未就绪', () => {
 console.log()
 console.log('=== 后端契约 ===')
 
-const idx = readFileSync(path.join(ROOT, 'index.js'), 'utf8')
+const idx = readFileSync(path.join(ROOT, 'src/core/health.js'), 'utf8')
+const healthRoute = readFileSync(path.join(ROOT, 'src/host/routes/health.js'), 'utf8')
+const routes = readFileSync(path.join(ROOT, 'src/contracts/routes.js'), 'utf8')
 
 check('health 返回 pythonDeps', () => {
   return /pythonDeps:\s*probePythonDeps\(\)/.test(idx) ? true : 'health 里没有 pythonDeps'
 })
 
 check('install-deps 路由存在', () => {
-  return idx.includes("'/xiyoungtools/install-deps'") ? true : '路由不存在'
+  return routes.includes("installDeps: '/xiyoungtools/install-deps'") ? true : '路由不存在'
 })
 
 check('install-deps 校验 origin', () => {
-  const i = idx.indexOf("'/xiyoungtools/install-deps'")
+  const i = healthRoute.indexOf('register(ROUTES.installDeps')
   if (i < 0) return '路由不存在'
-  const seg = idx.slice(i, i + 500)
+  const seg = healthRoute.slice(i, i + 500)
   return /originOK\(req\)/.test(seg) ? true : '没校验 origin'
 })
 
 check('install-deps 校验 content-type', () => {
-  const i = idx.indexOf("'/xiyoungtools/install-deps'")
-  const seg = idx.slice(i, i + 500)
+  const i = healthRoute.indexOf('register(ROUTES.installDeps')
+  if (i < 0) return '路由不存在'
+  const seg = healthRoute.slice(i, i + 500)
   return /contentTypeOK\(req\)/.test(seg) ? true : '没校验 content-type'
 })
 
 check('装完清掉依赖缓存', () => {
-  const i = idx.indexOf("'/xiyoungtools/install-deps'")
-  const seg = idx.slice(i, i + 2500)
-  return /_pyDepsCache\s*=\s*\{\s*at:\s*0/.test(seg) ? true : '没清缓存（会显示旧状态）'
+  const i = healthRoute.indexOf('register(ROUTES.installDeps')
+  if (i < 0) return '路由不存在'
+  const seg = healthRoute.slice(i, i + 2500)
+  return /resetPythonDepsCache\(\)/.test(seg) ? true : '没清缓存（会显示旧状态）'
 })
 
 console.log()

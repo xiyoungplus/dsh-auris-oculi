@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const read = (name) => readFileSync(path.join(ROOT, name), 'utf8')
 const pkg = JSON.parse(read('package.json'))
-const index = read('index.js')
+const index = read('index.js') + '\n' + read('src/host/index.js')
 const readme = read('README.md')
 const patch = read('cordis.patch.yml')
 const declaration = '本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。'
@@ -31,7 +31,7 @@ const npmEntry = execSync('npm pack --dry-run --json', { cwd: ROOT, encoding: 'u
 const packed = JSON.parse(npmEntry.slice(npmEntry.indexOf('['), npmEntry.lastIndexOf(']') + 1))
 if (packed.length !== 1 || packed[0].version !== pkg.version) throw Error('npm dry-run 的清单不是当前一版，请先修正发布元信息')
 const paths = new Set(packed[0].files.map((entry) => entry.path))
-for (const name of ['package.json', 'README.md', 'README.en.md', 'CHANGELOG.md', 'LICENSE', 'index.js', 'client.js', 'cordis.patch.yml', 'lib/prosody.py', 'scripts/test_postprocess.py']) {
+for (const name of ['package.json', 'README.md', 'README.en.md', 'CHANGELOG.md', 'LICENSE', 'index.js', 'client.js', 'cordis.patch.yml', 'src/host/index.js', 'src/client/plugin.js', 'lib/prosody.py', 'lib/auris/cli.py', 'scripts/test_postprocess.py']) {
   const ok = paths.has(name)
   console.log((ok ? '  ✓ ' : '  ✗ ') + '将进入 npm 发布包：' + name)
   if (!ok) failures++

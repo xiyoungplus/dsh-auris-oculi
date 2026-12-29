@@ -7,23 +7,28 @@ import path from 'node:path'
 import vm from 'node:vm'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const src = readFileSync(path.join(ROOT, 'index.js'), 'utf8')
-const toolStart = src.indexOf('const speakerDiarizeTool =')
+// Host 已拆分：说话人相关实现位于 src/modules/speakers/（每个函数从所在模块原样提取）。
+const SPEAKERS = path.join(ROOT, 'src', 'modules', 'speakers')
+const jobsSrc = readFileSync(path.join(SPEAKERS, 'jobs.js'), 'utf8')
+const renderSrc = readFileSync(path.join(SPEAKERS, 'render.js'), 'utf8')
+const toolsSrc = readFileSync(path.join(SPEAKERS, 'tools.js'), 'utf8')
 const scope = {
   readFileSync, existsSync, path, toolHandlers: {}, jobs: [],
   grant: () => {},
 }
 vm.createContext(scope)
-for (const [start, stop] of [['function diarizeReview(', '\nfunction publicDiarizeResult('],
-  ['function publicDiarizeResult(', '\nfunction diarizeToolResult('],
-  ['function readDiarizePayload(', '\nasync function waitForDiarize('],
-  ['function diarizeToolResult(', '\nconst speakerDiarizeTool ='],
-  ['const speakerDiarizeTool =', '\n\n// ---------------------------------------------------------------------------\n// 特征判别力评测']]) {
-  const at = src.indexOf(start)
-  assert.equal(at, toolStart >= 0 ? at : -1, 'missing ' + start)
-  const end = src.indexOf(stop, at)
+for (const [fileSrc, start, stop] of [
+  [renderSrc, 'function diarizeReview(', '\nfunction publicDiarizeResult('],
+  [renderSrc, 'function publicDiarizeResult(', '\nfunction diarizeToolResult('],
+  [jobsSrc, 'function readDiarizePayload(', '\nasync function waitForDiarize('],
+  [renderSrc, 'function diarizeToolResult(', '\nexport {'],
+  [toolsSrc, 'const speakerDiarizeTool =', '\nexport {'],
+]) {
+  const at = fileSrc.indexOf(start)
+  assert(at >= 0, 'missing ' + start)
+  const end = fileSrc.indexOf(stop, at)
   assert(end > at, 'missing delimiter after ' + start)
-  vm.runInContext(src.slice(at, end) + '\nthis.toolHandlers.' + (start.startsWith('function') ? start.slice(9, -1) : 'tool') + ' = ' + (start.startsWith('const') ? 'speakerDiarizeTool' : start.slice(9, -1)), scope)
+  vm.runInContext(fileSrc.slice(at, end) + '\nthis.toolHandlers.' + (start.startsWith('function') ? start.slice(9, -1) : 'tool') + ' = ' + (start.startsWith('const') ? 'speakerDiarizeTool' : start.slice(9, -1)), scope)
 }
 const { tool: tool, publicDiarizeResult: rawView, diarizeToolResult: resultView, readDiarizePayload } = scope.toolHandlers
 const root = mkdtempSync(path.join(tmpdir(), 'auris-p1-'))

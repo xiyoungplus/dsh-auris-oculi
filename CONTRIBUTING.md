@@ -69,7 +69,17 @@ New-Item -ItemType Junction -Path "$prof\node_modules\dsh-auris-oculi" `
 # 3. 在 profile 的 dsh.profile.bundles 里加上 dsh-auris-oculi
 ```
 
-改 `client.js` 刷新页面就生效；改 `index.js` 需要重启 DSH。
+改 `src/client/` 后先运行 `node scripts/build-client.mjs` 生成 `client.js`，刷新页面生效；改 Host 代码（`index.js` 或 `src/host/`）需要重启 DSH。
+
+### 代码结构
+
+先读 [docs/architecture.md](docs/architecture.md) 和 [docs/modules/README.md](docs/modules/README.md)。
+
+- Host：根 `index.js` 只是入口；实现分在 `src/contracts/`、`src/core/`、`src/modules/`、`src/host/`。不要在入口里继续堆业务逻辑。
+- Python：`lib/prosody.py` 是兼容 facade + CLI，实现在 `lib/auris/`；其他 `lib/*.py` 保持独立领域入口。
+- Client：源码在 `src/client/`，`client.js` 是 `scripts/build-client.mjs` 的生成产物；不要直接手改 `client.js`。
+- 工具、路由、回执字段、配置键、Python CLI 输出是公共契约；改这些要更新测试、文档和 CHANGELOG。
+- 新功能优先做成独立模块或实验模块；一次改动尽量只碰一个模块。
 
 ### 跑测试
 
@@ -77,6 +87,7 @@ New-Item -ItemType Junction -Path "$prof\node_modules\dsh-auris-oculi" `
 
 ```powershell
 npm test
+npm run test:client                             # client 构建产物/loader/关键 UI 文案
 npm run audit:market                            # 实际 npm dry-run 清单与发布声明
 python scripts/test_requirements.py             # 需求回归（语义/非言语/探测等）
 python scripts/test_oscillation.py              # 音高振荡 / 滑移

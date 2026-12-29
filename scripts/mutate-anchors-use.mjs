@@ -4,7 +4,7 @@
  *
  * 为什么要有这个脚本（不是手工改一行再改回去）：
  *   2026-12-05 手工变异时用 PowerShell 做了「读文本 → 替换 → 写回」，
- *   编码往返把整个 index.js 写坏了，靠 git checkout 才救回来。
+ *   编码往返把整个源文件写坏了，靠 git checkout 才救回来。
  *   变异测试本身就是「故意弄坏代码」，更需要一个能保证结构的工具：
  *   只做定点替换、写前先备份、无论成败都还原，并校验还原后逐字节相同。
  *
@@ -30,8 +30,8 @@ import path from 'node:path'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
-const TARGET = path.join(ROOT, 'index.js')
-const BACKUP = path.join(ROOT, 'index.js.mutate-bak')
+const TARGET = path.join(ROOT, 'src/host/routes/prosody.js')
+const BACKUP = path.join(ROOT, 'src/host/routes/prosody.js.mutate-bak')
 
 const ORIGINAL = readFileSync(TARGET, 'utf8')
 const ANCHOR = '      for (const id of wanted) used[id] = true'
@@ -92,7 +92,7 @@ try {
   // ---- 4) 无论如何都还原，并逐字节校验 ----
   if (existsSync(BACKUP)) {
     writeFileSync(TARGET, ORIGINAL, 'utf8')
-    if (readFileSync(TARGET, 'utf8') === ORIGINAL) ok('已还原 index.js，与原文逐字节一致')
+    if (readFileSync(TARGET, 'utf8') === ORIGINAL) ok('已还原 prosody.js，与原文逐字节一致')
     else fail('还原后内容与原文不一致！')
     unlinkSync(BACKUP)
   }

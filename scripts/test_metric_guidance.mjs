@@ -1,6 +1,6 @@
 // 2026-12-20 · P5：不跑模型，直接验证给定摘要生成的内联边界与真实渲染顺序。
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, globSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
@@ -46,16 +46,19 @@ assert.deepEqual(analyzerOnly[0].fields, ['f0Median', 'ref_hz'])
 assert.match(analyzerOnly[0].message, /不能把基频差异直接当作同一个人或不同人的判定/)
 
 // 从真实工具定义取 render（依赖工具自身，不用复制文案）。
-const source = readFileSync(path.join(ROOT, 'index.js'), 'utf8')
+// Host 已拆分：源码级断言读全部 Host 文件；工具定义在 src/modules/prosody/tools.js。
+const source = ['index.js', ...globSync('src/{contracts,core,modules,host}/**/*.js', { cwd: ROOT }).sort()]
+  .map((f) => readFileSync(path.join(ROOT, f), 'utf8')).join('\n')
 assert.match(source, /metricWarnings:\s*metricWarningsForSummary\(summary\)/)
 assert.match(source, /audio:\s*audio\s*\?\s*\{[\s\S]{0,1800}metricWarnings:\s*metricWarningsForSummary\(summary \? \{ f0Median: summary\.f0Median, ref_hz: summary\.ref_hz \} : null\)[\s\S]{0,800}voicedRatio:/)
 assert.match(source, /metricWarnings:\s*\{\s*type:\s*'array'\s*\}/)
-const start = source.indexOf('const prosodyAnalyzeTool = {')
-const end = source.indexOf('\n// ---------------------------------------------------------------------------', start)
+const toolSource = readFileSync(path.join(ROOT, 'src', 'modules', 'prosody', 'tools.js'), 'utf8')
+const start = toolSource.indexOf('const prosodyAnalyzeTool = {')
+const end = toolSource.indexOf('\nexport {', start)
 assert(start > 0 && end > start)
 const sandbox = { metricWarningLines }
 vm.createContext(sandbox)
-vm.runInContext(source.slice(start, end) + '\nthis.tool = prosodyAnalyzeTool', sandbox)
+vm.runInContext(toolSource.slice(start, end) + '\nthis.tool = prosodyAnalyzeTool', sandbox)
 const { tool } = sandbox
 const sample = {
   prosodyId: 'p5-fixture', status: 'done', detail: 'full', transcriptStatus: 'ok',

@@ -14,9 +14,14 @@ import { tmpdir, homedir as osHomedir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 import vm from 'node:vm'
+import { ROUTES } from '../src/contracts/routes.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
+
+// Host 源码已拆分到 src/：源码级断言读全部 Host 文件（断言本身不变）。
+const HOST_FILES = ['index.js', ...globSync('src/{contracts,core,modules,host}/**/*.js', { cwd: ROOT }).sort()]
+const HOST_SRC = HOST_FILES.map((f) => readFileSync(path.join(ROOT, f), 'utf8')).join('\n')
 
 let failures = 0
 const check = (name, fn) => {
@@ -215,17 +220,16 @@ check('路由全部注册（前缀统一）', () => {
   if (bad.length) return `${bad.length} 条前缀不对：${bad.slice(0, 3).join(', ')}`
   return true
 })
-check('路由数量与源码声明一致', () => {
-  // 源码里 register('/xiyoungtools/xxx' 的条数 == 运行时注册的条数
-  // 不一致说明某个 register 被异常跳过了（或注册后又删了）
-  const src = readFileSync(path.join(ROOT, 'index.js'), 'utf8')
-  const declared = new Set()
-  const re = /register\('(\/xiyoungtools\/[^']+)'/g
-  let m
-  while ((m = re.exec(src)) !== null) declared.add(m[1])
-  return declared.size === routes.size
-    ? true
-    : `源码声明 ${declared.size} 条，运行时注册 ${routes.size} 条`
+check('路由数量与契约声明一致', () => {
+  // 路由契约（src/contracts/routes.js）里的每条都注册了、也没有多余的路由；
+  // 条数不一致说明某个 register 被异常跳过了（或注册后又删了）。
+  const declared = new Set(Object.values(ROUTES))
+  const missing = [...declared].filter((p) => !routes.has(p))
+  const extra = [...routes.keys()].filter((p) => !declared.has(p))
+  if (missing.length || extra.length) {
+    return `契约 ${declared.size} 条，运行时 ${routes.size} 条；缺：${missing.slice(0, 3).join(', ')}；多：${extra.slice(0, 3).join(', ')}`
+  }
+  return declared.size === routes.size ? true : `契约 ${declared.size} 条，运行时注册 ${routes.size} 条`
 })
 
 console.log('\n=== health：模型名不能再是 null ===')
@@ -358,7 +362,7 @@ console.log('\n=== 验收修复：diarize caveats 进返回 + B 站下载不留�
   // 2026-12-01 验收发现：结果里只有 speakerCount，caveats 留在 description，
   // 于是 speakerCount:1 看起来像「真的只有一个人」。
   // 行为级断言：schema 里声明了字段，且返回构造里有赋值。
-  const src = readFileSync(path.join(ROOT, 'index.js'), 'utf8')
+  const src = HOST_SRC
   const di = src.indexOf('function diarizeToolResult(')
   check('找得到 diarizeToolResult', () => (di > 0 ? true : '没找到'))
   if (di > 0) {
@@ -368,7 +372,7 @@ console.log('\n=== 验收修复：diarize caveats 进返回 + B 站下载不留�
       /caveats:[^\n]*\bpayload\.caveats/.test(body) && /resultGuidance:\s*verdict/.test(body)
         ? true : '返回对象里没接 payload.caveats 或状态说明'))
     check('schema 声明了 caveats 数组', () => (
-      /caveats:\s*\{\s*type:\s*'array'\s*\}/.test(src.slice(src.indexOf('speakerDiarizeTool'), src.indexOf('speakerDiarizeTool') + 4000))
+      /caveats:\s*\{\s*type:\s*'array'\s*\}/.test(src.slice(src.indexOf('const speakerDiarizeTool = {'), src.indexOf('const speakerDiarizeTool = {') + 4000))
         ? true : '输出 schema 缺 caveats'))
   }
   // B：B 站预下载必须用 --download-only，不能再用 --max-sheets 1 留帧。
@@ -386,7 +390,7 @@ console.log('\n=== 中文编码：python 子进程必须拿到 PYTHONIOENCODING 
   // 这里直接断言源码：runProcess 的 spawn 必须带 env。
   // 用源码检查而不是跑进程，是因为编码问题依赖控制台环境，
   // 在测试进程里不一定复现——查源码才是确定的。
-  const src = readFileSync(path.join(ROOT, 'index.js'), 'utf8')
+  const src = HOST_SRC
   const idx = src.indexOf('function runProcess(')
   check('找得到 runProcess', () => (idx > 0 ? true : '没找到'))
   if (idx > 0) {
@@ -675,7 +679,7 @@ console.log('\n=== anchors-use / anchors：used_flag 回填 ===')
 // ---------------------------------------------------------------------
 console.log('\n=== pruneMap：任务表必须被压到 MAX_JOBS() 以内 ===')
 {
-  const src = readFileSync(path.join(ROOT, 'index.js'), 'utf8')
+  const src = HOST_SRC
 
   // 原样从源码里抠出这两个函数定义
   const maxJobsSrc = src.match(/^function MAX_JOBS\(\) \{[^\n]*\}$/m)
@@ -772,7 +776,7 @@ console.log('\n=== pruneMap：任务表必须被压到 MAX_JOBS() 以内 ===')
 // ---------------------------------------------------------------------
 console.log('\n=== pythonEnv：子进程环境白名单（不继承宿主敏感变量）===')
 {
-  const src = readFileSync(path.join(ROOT, 'index.js'), 'utf8')
+  const src = HOST_SRC
 
   const wlSrc = src.match(/const PYTHON_ENV_WHITELIST = \[[\s\S]*?\]\n/)
   const fnStart = src.indexOf('function pythonEnv(')
@@ -835,7 +839,7 @@ console.log('\n=== pythonEnv：子进程环境白名单（不继承宿主敏感�
 // ---------------------------------------------------------------------
 console.log('\n=== 下载主机白名单：非 B 站直链默认拒绝 ===')
 {
-  const src = readFileSync(path.join(ROOT, 'index.js'), 'utf8')
+  const src = HOST_SRC
 
   const isAllowedSrc = src.match(/^function isAllowedHost\(url\) \{[\s\S]*?^\}$/m)
   const gateStart = src.indexOf('function assertDownloadHostAllowed(')
@@ -890,7 +894,7 @@ console.log('\n=== 下载主机白名单：非 B 站直链默认拒绝 ===')
 // ---------------------------------------------------------------------
 console.log('\n=== 配置包装函数：不许裸引用（同类错误全量扫）===')
 {
-  const src = readFileSync(path.join(ROOT, 'index.js'), 'utf8')
+  const src = HOST_SRC
   const WRAPPERS = ['MAX_LOG', 'MAX_JOBS', 'MAX_BODY', 'OLLAMA', 'SLOW_MODELS', 'resolveModel']
   // 只把「真的是函数」的包装器算进来。
   // 第一版没做这个检查，把 MAX_BODY 报了假阳性——它在 793 行是
@@ -902,6 +906,7 @@ console.log('\n=== 配置包装函数：不许裸引用（同类错误全量扫�
   src.split(/\r?\n/).forEach((line, i) => {
     const code = line.replace(/\/\/.*$/, '')  // 去掉行尾注释
     if (/^\s*\*/.test(code)) return             // 块注释行
+    if (/^\s*(import|export)\b/.test(code)) return // 模块 import/export 行不是调用
     for (const fn of WRAPPERS) {
       if (!isFunction(fn)) continue
       if (checked.length < WRAPPERS.length && !checked.includes(fn)) checked.push(fn)
@@ -1022,7 +1027,7 @@ const ppDefault = await call('POST', '/xiyoungtools/config', { body: { patch: { 
 check('P0 配置接口重新开启并持久化', () => (
   ppDefault.status === 200 && ppDefault.json?.config?.audio?.postprocess === true ? true : JSON.stringify(ppDefault.json).slice(0, 160)))
 check('P0 audio.postprocess 内置默认开启', () => (
-  /const BUILTIN_DEFAULTS = \{[\s\S]*?"postprocess": true,/.test(readFileSync(path.join(ROOT, 'index.js'), 'utf8'))))
+  /const BUILTIN_DEFAULTS = \{[\s\S]*?"postprocess": true,/.test(HOST_SRC)))
 
 // 收拾临时目录
 try { rmSync(SANDBOX, { recursive: true, force: true }) } catch { /* 忽略 */ }

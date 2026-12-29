@@ -98,9 +98,10 @@ assert.match(perceptionSummaryLines(punct).join('\n'), /只有标点或语气词
 assert.doesNotMatch(perceptionSummaryLines(punct).join('\n'), /\bpunct\b/)
 
 // 取真实 prosody render，确认默认 brief 不铺开数字，detail full 仍保留完整指标与 P5 边界。
-const source = readFileSync(path.join(ROOT, 'index.js'), 'utf8')
+// Host 已拆分：工具定义位于 src/modules/prosody/tools.js。
+const source = readFileSync(path.join(ROOT, 'src', 'modules', 'prosody', 'tools.js'), 'utf8')
 const start = source.indexOf('const prosodyAnalyzeTool = {')
-const end = source.indexOf('\n// ---------------------------------------------------------------------------', start)
+const end = source.indexOf('\nexport {', start)
 assert(start > 0 && end > start)
 const sandbox = { metricWarningLines, perceptionSummaryLines, localPitchLine }
 vm.createContext(sandbox)

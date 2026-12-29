@@ -12,14 +12,19 @@
  * 退出码 0 = 没有无法覆盖的配置项。
  */
 
-import { readFileSync } from 'node:fs'
+import { readFileSync, globSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
-const SRC = readFileSync(path.join(ROOT, 'index.js'), 'utf8')
+// Host 已拆分到 src/：配置/工具/环境变量审计读全部 Host 源码。
+const SRC = ['index.js', ...globSync('src/{contracts,core,modules,host}/**/*.js', { cwd: ROOT }).sort()]
+  .map((f) => readFileSync(path.join(ROOT, f), 'utf8')).join('\n')
 const PROSODY = readFileSync(path.join(ROOT, 'lib', 'prosody.py'), 'utf8')
+// Python 侧已按模块拆到 lib/auris/ 包：环境变量读取分布在包内各模块。
+const PY_PACKAGE = globSync('lib/auris/**/*.py', { cwd: ROOT }).sort()
+  .map((f) => readFileSync(path.join(ROOT, f), 'utf8')).join('\n')
 const CLIENT = readFileSync(path.join(ROOT, 'client.js'), 'utf8')
 
 let failures = 0
@@ -182,7 +187,7 @@ for (const [cfg, param] of expectInTool) {
 
 console.log('\n=== 环境变量名一致性 ===')
 // 检查 index.js 注入的 env 名，python 侧真的在读
-const pyEnvRead = new Set([...PROSODY.matchAll(/XIYOUNG_[A-Z0-9_]+/g)].map((x) => x[0]))
+const pyEnvRead = new Set([...(PROSODY + '\n' + PY_PACKAGE).matchAll(/XIYOUNG_[A-Z0-9_]+/g)].map((x) => x[0]))
 const videoRead = new Set(
   [...readFileSync(path.join(ROOT, 'lib', 'video_watch.py'), 'utf8').matchAll(/XIYOUNG_[A-Z0-9_]+/g)].map((x) => x[0])
 )
@@ -198,7 +203,7 @@ for (const name of ['XIYOUNG_VIDEO_MIN_INTERVAL', 'XIYOUNG_VIDEO_DENSITY', 'XIYO
 
 // 死键检查：index 注入但 python 完全没人读的
 console.log('\n=== 死键检查（注入但无人读）===')
-const allPy = PROSODY + readFileSync(path.join(ROOT, 'lib', 'video_watch.py'), 'utf8')
+const allPy = PROSODY + PY_PACKAGE + readFileSync(path.join(ROOT, 'lib', 'video_watch.py'), 'utf8')
       + readFileSync(path.join(ROOT, 'lib', 'speaker_diarize.py'), 'utf8')
       + readFileSync(path.join(ROOT, 'lib', 'speaker_compare.py'), 'utf8')
 const dead = [...envInjected].filter((n) => !allPy.includes(n) && n.startsWith('XIYOUNG_'))

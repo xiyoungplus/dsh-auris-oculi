@@ -14,7 +14,8 @@ import { fileURLToPath } from 'node:url'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
 const CLIENT = path.join(ROOT, 'client.js')
-const IDX = path.join(ROOT, 'index.js')
+const HEALTH_CORE = path.join(ROOT, 'src/core/health.js')
+const HEALTH_ROUTE = path.join(ROOT, 'src/host/routes/health.js')
 const TEST = path.join(HERE, 'test-envcard.mjs')
 
 const MUTATIONS = [
@@ -44,26 +45,26 @@ const MUTATIONS = [
   },
   {
     name: 'health 不返回 pythonDeps',
-    file: IDX,
+    file: HEALTH_CORE,
     from: 'pythonDeps: probePythonDeps(),',
     to: '',
   },
   {
     name: '装完不清依赖缓存',
-    file: IDX,
-    from: '      _pyDepsCache = { at: 0, value: null }\n',
+    file: HEALTH_ROUTE,
+    from: '      resetPythonDepsCache()\n',
     to: '',
   },
   {
     name: 'install-deps 不校验 origin',
-    file: IDX,
+    file: HEALTH_ROUTE,
     from: "    if (!originOK(req)) return sendJson(res, 403, { error: 'origin not allowed' })\n    if (!contentTypeOK(req)) return sendJson(res, 415, { error: 'content-type must be application/json' })\n    try {\n      const body = await readBody(req)\n      const want = Array.isArray(body.packages)",
     to: "    try {\n      const body = await readBody(req)\n      const want = Array.isArray(body.packages)",
   },
 ]
 
 const backups = {}
-for (const f of [CLIENT, IDX]) {
+for (const f of [CLIENT, HEALTH_CORE, HEALTH_ROUTE]) {
   backups[f] = readFileSync(f, 'utf8')
 }
 

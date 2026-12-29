@@ -12,6 +12,7 @@
 按笔记第十四节：写完后要能通过变异测试。
 """
 import io
+import glob
 import re
 import json
 import os
@@ -28,6 +29,66 @@ import numpy as np
 import prosody as P
 
 failures = []
+
+
+def prosody_source():
+    """返回 prosody 实现的合并源码（供源码断言用）。
+
+    2026-12-29 拆分后，实现位于 lib/auris/ 包，lib/prosody.py 只是兼容
+    facade；这里按原 prosody.py 的段落顺序拼回全部实现，保持「某函数
+    之后到下一个 def」这类源码切片的原有含义，断言本身不变。
+    """
+    lib = os.path.join(ROOT, "lib")
+    rel = [
+        "prosody.py",
+        "auris/__init__.py",
+        "auris/config.py",
+        "auris/transcription.py",
+        "auris/anchors.py",
+        "auris/audio_io.py",
+        "auris/features/__init__.py",
+        "auris/features/pitch.py",
+        "auris/features/loudness.py",
+        "auris/features/spectral.py",
+        "auris/features/voice_activity.py",
+        "auris/analysis.py",
+        "auris/speakers.py",
+        "auris/baseline.py",
+        "auris/content_class.py",
+        "auris/changes.py",
+        "auris/sound_map.py",
+        "auris/report.py",
+        "auris/cli.py",
+    ]
+    parts = []
+    for name in rel:
+        with io.open(os.path.join(lib, name), encoding="utf-8") as f:
+            parts.append(f.read())
+    return "\n".join(parts)
+
+
+def host_source():
+    """返回 Host 实现的合并源码（供源码断言用）。
+
+    2026-12-29 Host 拆分后：index.js 只是薄入口，实现在 src/{contracts,core,host,modules}。
+    按目录顺序拼回全部 Host 源码，保持「某标记之后 N 字符」这类源码切片的原有含义，
+    断言本身不变。需要单文件时用 host_module()。
+    """
+    parts = []
+    with io.open(os.path.join(ROOT, "index.js"), encoding="utf-8") as f:
+        parts.append(f.read())
+    for sub in ("contracts", "core", "host", "modules"):
+        base = os.path.join(ROOT, "src", sub)
+        for path in sorted(glob.glob(os.path.join(base, "**", "*.js"), recursive=True)):
+            with io.open(path, encoding="utf-8") as f:
+                parts.append(f.read())
+    return "\n".join(parts)
+
+
+def host_module(rel):
+    """读取单个 Host 源文件（相对仓库根，例如 src/host/routes/analyze.js）。"""
+    with io.open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+        return f.read()
 
 
 def check(name, fn):
@@ -291,7 +352,7 @@ def t_caveat_in_summary():
 
 def t_caveat_in_receipt():
     """工具回执里必须有。"""
-    idx = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    idx = host_source()
     if "transcriptCaveat" not in idx:
         return "工具回执里没有 caveat"
     # 检查是不是在 transcript 展示处附近
@@ -301,7 +362,7 @@ def t_caveat_in_receipt():
 
 
 def t_caveat_in_md():
-    src = io.open(os.path.join(ROOT, "lib", "prosody.py"), encoding="utf-8").read()
+    src = prosody_source()
     if "transcriptCaveat" not in src:
         return "md 报告里没有"
     return True
@@ -470,7 +531,7 @@ def t_all_highlights_have_reason():
     使用者反馈：四条里三条带参照，基频那条没有。
     「没有区间，它就是一句判决。」
     """
-    src = io.open(os.path.join(ROOT, "lib", "prosody.py"), encoding="utf-8").read()
+    src = prosody_source()
     # 找「依据：」那行，看是不是 _hl[:3]
     for line in src.split("\n"):
         if "依据" in line and "join" in line:
@@ -488,7 +549,7 @@ def t_cross_check_declared():
     2026-11-30 加的 B+C：B=视频与转写各自出证据，C=无画面时标注。
     C 的依据：实测同一段视频 33 处里 15 处字幕是「无」——没字幕是常态。
     """
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
     i = src.find("name: 'toolbox_analyze'")
     if i < 0:
         return "找不到 toolbox_analyze"
@@ -510,7 +571,7 @@ def t_cross_check_rendered():
     这是「算了但没渲染」的防护——crossCheck 算了但 render 没印，
     和之前 entries / dshModels / semantic 三次踩的坑一样。
     """
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
     # 定位 render 段：从 render: 到 async execute
     i = src.find("name: 'toolbox_analyze'")
     j = src.find("async execute", i)
@@ -582,7 +643,7 @@ def t_ffmpeg_in_path():
     报告 4.3a：yt-dlp 分片下载要 ffmpeg 在 PATH 上，
     否则报 ffmpeg is not installed 并退回整条下载。
     """
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
     i = src.find("function pythonEnv(")
     if i < 0:
         return "找不到 pythonEnv"
@@ -613,7 +674,7 @@ def t_download_accepts_any_video():
     报告 4.3b：没有 ffmpeg 时 yt-dlp 写出 video.f30080.mp4，
     写死查 video.mp4 会把下载成功判成失败。
     """
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
     # 找预下载 close 回调那段
     i = src.find("child.on('close', (code) => {")
     if i < 0:
@@ -645,11 +706,15 @@ def t_analyze_awaits():
     报告第 2 条：没有 await 时 job 是 Promise，job.id 是 undefined，
     页面拿到 { analyzeId: undefined }，后续轮询 404。
     """
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
-    i = src.find("register('/xiyoungtools/analyze'")
+    src = host_source()
+    # 2026-12-29 Host 拆分：路由注册改用契约常量 ROUTES.analyze，路径值仍在
+    # src/contracts/routes.js 里；在路由所在模块里从注册行截到路由结束。
+    if "analyze: '/xiyoungtools/analyze'" not in src:
+        return "路由契约里没有 /xiyoungtools/analyze"
+    i = src.find("register(ROUTES.analyze")
     if i < 0:
         return "找不到 /analyze 路由"
-    j = src.find("async execute", i)
+    j = src.find("\n  })", i)
     seg = src[i:j] if j > i else src[i:i + 3000]
     if "await startAnalyze" not in seg:
         return "/analyze 路由没有 await startAnalyze（analyzeId 会是 undefined）"
@@ -667,8 +732,7 @@ def t_punct_added():
     反馈原话：「转写文字都是一堆糊在一起的文字，没有任何标点符号」。
     实测 Whisper 在中文短音频上常常一句标点都不给（95 字 0 标点）。
     """
-    p = os.path.join(ROOT, "lib", "prosody.py")
-    src = io.open(p, encoding="utf-8").read()
+    src = prosody_source()
     if "def _ensure_punctuated(" not in src:
         return "没有 _ensure_punctuated 实现"
     if "def _join_segments_with_punct(" not in src:
@@ -723,8 +787,7 @@ def t_punct_keeps_words():
 
 def t_no_initial_prompt():
     """不该靠 initial_prompt 让模型加标点（会改字）。"""
-    p = os.path.join(ROOT, "lib", "prosody.py")
-    src = io.open(p, encoding="utf-8").read()
+    src = prosody_source()
     i = src.find("model.transcribe(")
     if i < 0:
         return "找不到 model.transcribe 调用"
@@ -740,8 +803,7 @@ def t_caveat_names_backend():
     之前写死「SenseVoice」，用 Whisper 时也这么写，
     会让人以为后端没切成功。
     """
-    p = os.path.join(ROOT, "lib", "prosody.py")
-    src = io.open(p, encoding="utf-8").read()
+    src = prosody_source()
     if "def transcript_caveat(" not in src:
         return "没有 transcript_caveat() 函数"
     i = src.find("def transcript_caveat(")
@@ -760,7 +822,7 @@ def t_caveat_reaches_result():
     这是「算了但没读」的老坑：prosody.py 写了 transcriptCaveat，
     但 index.js 构建 result 时不读，render 永远走兜底字符串。
     """
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
     if src.count("transcriptCaveat") < 3:
         return "index.js 里 transcriptCaveat 少于 3 处（可能只渲染没读数据）"
     return True
@@ -773,8 +835,7 @@ print("=== 句级说话人标注（2026-12-05）===")
 
 def t_speaker_label_fn():
     """要有 label_speakers_by_f0 实现，且接进主流程。"""
-    p = os.path.join(ROOT, "lib", "prosody.py")
-    src = io.open(p, encoding="utf-8").read()
+    src = prosody_source()
     if "def label_speakers_by_f0(" not in src:
         return "没有 label_speakers_by_f0"
     # 必须真的在 main 里调用
@@ -862,7 +923,7 @@ def t_speaker_label_threshold():
 
     # 打印处不能再拿 0 兜底冒充读数。
     # 查代码，不查注释——注释里引用了旧写法（说明修了什麼），查原文会误报。
-    src = io.open(os.path.join(ROOT, "lib", "prosody.py"), encoding="utf-8").read()
+    src = prosody_source()
     code = "\n".join(line.split("#", 1)[0] for line in src.splitlines())
     if 'spk.get("threshold") or 0' in code:
         return "打印处还在用 spk.get(\"threshold\") or 0 把缺失抹成 0"
@@ -874,7 +935,7 @@ def t_speaker_label_in_receipt():
 
     查具体语句，不查词——注释里也有 speakerLabels，查词会骗过断言。
     """
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
     # 1) execute 里必须把 speakerLabels 放进 result
     if "speakerLabels: (data && Array.isArray(data.speakerLabels)" not in src:
         return "execute 没把 speakerLabels 放进回执"
@@ -985,7 +1046,7 @@ def t_no_content_loss():
     实测反例风险：如果重建句段时截断或去重过头，
     transcript 有但 segments 没有——agent 就永远看不到那几句。
     """
-    src = io.open(os.path.join(ROOT, "lib", "prosody.py"), encoding="utf-8").read()
+    src = prosody_source()
     # rebuild_sentences 必须真的把所有 chunks 用掉（不能 slice 掉尾巴）
     i = src.find("def rebuild_sentences(")
     if i < 0:
@@ -1065,7 +1126,7 @@ def t_anchor_no_fake_merge():
 
 def t_anchor_in_receipt():
     """锚点表要真的进工具回执。"""
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
     # 查整条赋值语句，不查子串——变异成 `false &&` 时子串还在（踩过多次）
     if "anchors: (data && Array.isArray(data.anchors))" not in src:
         return "execute 没把 anchors 放进回执（或条件被短路了）"
@@ -1169,7 +1230,7 @@ def t_whisper_word_timestamps():
     重算，最长段 21.00s → 7.96s，整秒戳 27/27 → 1/28。
     代价 +64% 耗时，用 XIYOUNG_WHISPER_WORD_TIMESTAMPS=0 可关。
     """
-    src = io.open(os.path.join(ROOT, "lib", "prosody.py"), encoding="utf-8").read()
+    src = prosody_source()
     i = src.find("result = model.transcribe(")
     if i < 0:
         return "找不到 model.transcribe 调用"
@@ -1186,7 +1247,7 @@ def t_whisper_word_timestamps():
         return "word_timestamps 没读 XIYOUNG_WHISPER_WORD_TIMESTAMPS"
 
     # Host 侧必须注入对应的 env
-    host = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    host = host_source()
     if "XIYOUNG_WHISPER_WORD_TIMESTAMPS" not in host:
         return "index.js 没注入 XIYOUNG_WHISPER_WORD_TIMESTAMPS"
     return True
@@ -1203,7 +1264,7 @@ def t_hop_adaptive():
     这条断言查代码路径存在，不真跑长音频（太慢）。
     行为正确性由 test_oscillation 和回归测试保证。
     """
-    src = io.open(os.path.join(ROOT, "lib", "prosody.py"), encoding="utf-8").read()
+    src = prosody_source()
 
     # 必须有按需逻辑
     if "LONG_AUDIO_SEC" not in src:
@@ -1236,7 +1297,7 @@ def t_skip_transcribe_on_silence():
     不误伤：已知有人声的样本 speech 占比都远大于 0
     （演讲 92.2%、唱歌 41.6%）。
     """
-    src = io.open(os.path.join(ROOT, "lib", "prosody.py"), encoding="utf-8").read()
+    src = prosody_source()
 
     if "no_speech_detected" not in src:
         return "没有 no_speech_detected 状态（跳过逻辑缺失）"
@@ -1267,7 +1328,7 @@ def t_language_adaptive():
 
     这条断言查代码里真的有检测 + 退让逻辑，不真跑（太慢）。
     """
-    src = io.open(os.path.join(ROOT, "lib", "prosody.py"), encoding="utf-8").read()
+    src = prosody_source()
 
     if "detect_language" not in src:
         return "没有调用 detect_language（英文会被翻译掉）"
@@ -1292,7 +1353,7 @@ def t_image_entry():
 
     所以图片走单独的 image_watch.py，原图直接交给视觉模型。
     """
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
 
     # 1) 要有图片后缀识别
     if "IMAGE_EXTS" not in src:
@@ -1328,7 +1389,9 @@ def t_image_entry():
         return "没有 readAnalyzeImage"
     if "image: image ?" not in src:
         return "回执里没有 image 字段"
-    r = src.find("render: (_args, value)")
+    # 2026-12-29 Host 拆分：别的工具也有 render: (_args, value)，要锚定到 analyzeTool
+    ai = src.find("const analyzeTool = {")
+    r = src.find("render: (_args, value)", ai)
     rb = src[r:r + 1200]
     if "value.image" not in rb:
         return "render 不认 image（图片结果不会显示）"
@@ -1348,7 +1411,7 @@ def t_analyze_reports_frame_content():
     现在由 toolbox_analyze 的 reportPath（report.md，video_watch.py 产出）承载。
     这里验证回执里确实给了报告路径，否则用户看不到逐格内容。
     """
-    idx = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    idx = host_source()
     i = idx.find("name: 'toolbox_analyze'")
     if i < 0:
         return "找不到 toolbox_analyze"
@@ -1369,7 +1432,7 @@ def t_transcript_no_truncate():
 
     使用者反馈：转写印一句就断了。
     """
-    idx = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    idx = host_source()
     if "String(a.transcript).slice(0, 200)" in idx:
         return "转写还是截断到 200 字"
     return True
@@ -1420,7 +1483,7 @@ def t_bili_allowed():
     使用者：「我跑的六步里，只有这一步是在替两个工具之间的缝付账」
     之前 toolbox_analyze 会抛错「B 站链接请用 video_summary」。
     """
-    idx = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    idx = host_source()
     if "B 站链接请用 video_summary" in idx:
         return "还在拒绝 B 站链接"
     if "const isBili" not in idx:
@@ -1440,7 +1503,7 @@ def t_bili_predownload():
         必须设 downloadedPath
         actualSource 必须读它
     """
-    idx = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    idx = host_source()
 
     # 1. 必须有 if (options.biliSource) 分支
     i = idx.find("if (options.biliSource)")
@@ -1472,7 +1535,7 @@ def t_bili_predownload():
 
 def t_async_start():
     """startAnalyze 必须是 async（要 await 下载）。"""
-    idx = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    idx = host_source()
     if "async function startAnalyze" not in idx:
         return "startAnalyze 不是 async"
     if "await startAnalyze(" not in idx:
@@ -1485,7 +1548,7 @@ def t_title_not_filename():
 
     使用者：「今天回执里标题就是文件名，因为我喂的是本地文件。」
     """
-    idx = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    idx = host_source()
     # render 里应该优先用 value.title
     if "const shownTitle = value.title" not in idx:
         return "render 没有优先用 title"
@@ -1497,7 +1560,7 @@ def t_title_not_filename():
 
 def t_title_in_schema():
     """title / uploader 要在 schema 里声明。"""
-    idx = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    idx = host_source()
     i = idx.find("const analyzeTool = {")
     if i < 0:
         return "找不到 analyzeTool"
@@ -1527,7 +1590,7 @@ def t_llm_optional():
 
     写成硬依赖会让插件在没 llm 服务的 DSH 上根本起不来。
     """
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
     # 2026-11-29 修正：DSH 没有 `export const optional` 这种 API（我猜错过）。
     # 可选服务的正确取法是 ctx.get('llm')，见 dsh-doc 的 Service access 说明。
     #
@@ -1540,14 +1603,17 @@ def t_llm_optional():
         return "llm 被写进了 inject（会是硬依赖）"
     if "ctx.get('llm')" not in src:
         return "没有用 ctx.get('llm') 取可选服务"
-    if "_dshLlm = llmFromCtx" not in src:
+    # 2026-12-29 Host 拆分：apply() 通过 configureModelServices 注入，models.js 落到 _dshLlm。
+    wired = ("_dshLlm = llmFromCtx" in src) or (
+        "configureModelServices({ llm: llmFromCtx })" in src and "_dshLlm = llm" in src)
+    if not wired:
         return "_dshLlm 没有被赋值（取到了但没用）"
     return True
 
 
 def t_dsh_guards():
     """所有 dsh 调用前必须有可用性判断。"""
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
     # dshGenerate 和 analyzeSemantics 都要先判
     i = src.find("async function dshGenerate(")
     j = src.find("async function analyzeSemantics(")
@@ -1565,7 +1631,7 @@ def t_dsh_guards():
 
 def t_semantic_default_off():
     """语义分析必须默认关闭——它花 token，不能偷偷扣钱。"""
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
     if "args.semantic === true" not in src:
         return "没有严格判 semantic === true"
     # 逐个人工看：每个 args.semantic 后面必须紧跟 === true
@@ -1593,7 +1659,7 @@ def t_semantic_features_not_emotion():
     模型输出的是「语气词（"啊"）；状语后置（"现在在深圳"）」这类
     带原文依据的语言特征，正好符合"给可核对依据、情绪由读者判断"。
     """
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
     i = src.find("async function analyzeSemantics(")
     seg = src[i:i + 3000]
 
@@ -1613,7 +1679,7 @@ def t_semantic_features_not_emotion():
 
 def t_two_tiers_in_doctor():
     """doctor 里要把两档都列出来，且写清时间成本。"""
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
     bad = []
     if "花 token" not in src:
         return "没有「花 token」这个说法"
@@ -1648,7 +1714,7 @@ def t_two_tiers_in_doctor():
 
 def t_config_has_dsh():
     """配置里要有 dshProvider / dshModel。"""
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
     bad = []
     if '"dshProvider"' not in src:
         bad.append("dshProvider")
@@ -1661,7 +1727,7 @@ def t_config_has_dsh():
 
 def t_health_reports_dsh():
     """health 要返回 dsh 相关字段（前端据此显示下拉）。"""
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
     bad = []
     if "dshLlmAvailable: dshLlmAvailable()" not in src:
         bad.append("dshLlmAvailable")
@@ -1874,7 +1940,7 @@ check("option 有 selected 属性", t_option_selected_attr)
 
 def t_model_roles_config():
     """配置里要有 dshTextModel / dshVisionModel。"""
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
     bad = []
     if '"dshTextModel"' not in src:
         bad.append("dshTextModel")
@@ -1889,7 +1955,7 @@ def t_model_role_fallback():
     这条最重要：升级上来的用户只配了 dshModel，
     如果代码强制要求 dshTextModel/dshVisionModel，他们一升级就不能用了。
     """
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
     i = src.find("async function dshGenerate(")
     if i < 0:
         return "找不到 dshGenerate"
@@ -1917,7 +1983,7 @@ def t_semantic_uses_text_role():
     默认 role 是 'text'，但显式传更清楚——
     以后加别的角色时不会因为默认值改了而走错。
     """
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
     i = src.find("async function analyzeSemantics(")
     if i < 0:
         return "找不到 analyzeSemantics"
@@ -1991,7 +2057,7 @@ def t_probe_judge_rules():
 
     这三条是实测验证过的（22 个模型，判据和人工判断全部一致）。
     """
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
     bad = []
     if "PROBE_SEG_WORDS" not in src:
         bad.append("没有分格词表")
@@ -2018,7 +2084,7 @@ def t_probe_collects_blockend():
     这是实测踩的坑：只收 delta 时 6 个可用模型被误判成不可用。
     probeModel 里必须有 block-end 分支。
     """
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
     i = src.find("async function probeModel")
     if i < 0:
         return "找不到 probeModel"
@@ -2050,7 +2116,7 @@ def t_probe_collects_blockend():
 
 def t_probe_routes():
     """探测路由必须存在，且「测全部」要有取消端点。"""
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
     bad = []
     if "'/xiyoungtools/model-probe'" not in src:
         bad.append("没有 model-probe 路由")
@@ -2096,7 +2162,7 @@ def t_probe_marks_by_verdict():
 
 def t_probe_persisted():
     """探测结果要存盘，不能每次重测。"""
-    src = io.open(os.path.join(ROOT, "index.js"), encoding="utf-8").read()
+    src = host_source()
     bad = []
     if "model-probe.json" not in src:
         bad.append("没有存储文件")
