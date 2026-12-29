@@ -7185,6 +7185,7 @@ function publicDiarizeResult(payload) {
   view.note = verdict.text
   view.windows = candidateMode && Array.isArray(payload.windows) ? payload.windows : []
   view.overlaps = candidateMode && Array.isArray(payload.overlaps) ? payload.overlaps : []
+  view.tracks = candidateMode && Array.isArray(payload.tracks) ? payload.tracks : []
   view.qaPairs = candidateMode && Array.isArray(payload.qaPairs) ? payload.qaPairs : []
   view.qaConflicts = candidateMode && Array.isArray(payload.qaConflicts) ? payload.qaConflicts : []
   view.clusterHints = candidateMode && payload.clusterHints && typeof payload.clusterHints === 'object' ? payload.clusterHints : {}
@@ -7215,6 +7216,8 @@ function diarizeToolResult(job) {
     segments: diagnostic && payload ? payload.segments : [],
     overlaps: diagnostic && payload && Array.isArray(payload.overlaps) ? payload.overlaps : [],
     overlapCount: diagnostic && payload && Array.isArray(payload.overlaps) ? payload.overlaps.length : 0,
+    tracks: diagnostic && payload && Array.isArray(payload.tracks) ? payload.tracks : [],
+    trackCount: diagnostic && payload && Array.isArray(payload.tracks) ? payload.tracks.length : 0,
     qaPairs: diagnostic && payload && Array.isArray(payload.qaPairs) ? payload.qaPairs : [],
     qaConflicts: diagnostic && payload && Array.isArray(payload.qaConflicts) ? payload.qaConflicts : [],
     clusterHints: diagnostic && payload && payload.clusterHints && typeof payload.clusterHints === 'object' ? payload.clusterHints : {},
@@ -7303,6 +7306,8 @@ const speakerDiarizeTool = {
         segments: { type: 'array' },
         overlaps: { type: 'array' },
         overlapCount: { type: 'integer' },
+        tracks: { type: 'array' },
+        trackCount: { type: 'integer' },
         qaPairs: { type: 'array' },
         qaConflicts: { type: 'array' },
         clusterHints: { type: 'object' },
@@ -7340,6 +7345,15 @@ const speakerDiarizeTool = {
       if (value.caveats && value.caveats.length) {
         lines.push('⚠ 解释与限制（不要据此确认真实人数）：')
         for (const c of value.caveats) lines.push('  · ' + c)
+        lines.push('')
+      }
+      if (value.tracks && value.tracks.length) {
+        lines.push('匿名候选组摘要（不是身份；编号只在本次运行内有效）：')
+        for (const t of value.tracks.slice(0, 12)) {
+          lines.push('  候选组 ' + (Number(t.speaker) + 1) + '：' + Number(t.segmentCount || 0)
+            + ' 段，共 ' + Number(t.totalSec || 0).toFixed(1) + ' 秒，跨度 '
+            + Number(t.start || 0).toFixed(2) + '–' + Number(t.end || 0).toFixed(2) + 's')
+        }
         lines.push('')
       }
       for (const seg of value.segments || []) {

@@ -83,6 +83,41 @@ def compute_overlaps(segments, min_sec=0.05):
     return out
 
 
+def compute_tracks(segments):
+    """按匿名候选组聚合本文件内的分段；编号只在本次运行有效，不是身份。"""
+    segs = sorted(
+        [s for s in (segments or []) if s.get("start") is not None and s.get("end") is not None],
+        key=lambda s: (float(s.get("start", 0)), float(s.get("end", 0)), int(s.get("speaker", 0))),
+    )
+    by = {}
+    for i, s in enumerate(segs):
+        cid = int(s.get("speaker", 0))
+        t = by.setdefault(cid, {
+            "speaker": cid,
+            "start": float(s.get("start", 0)),
+            "end": float(s.get("end", 0)),
+            "totalSec": 0.0,
+            "segmentIds": [],
+        })
+        t["start"] = min(t["start"], float(s.get("start", 0)))
+        t["end"] = max(t["end"], float(s.get("end", 0)))
+        t["totalSec"] += max(0.0, float(s.get("end", 0)) - float(s.get("start", 0)))
+        t["segmentIds"].append(i)
+    out = []
+    for cid in sorted(by):
+        t = by[cid]
+        out.append({
+            "speaker": cid,
+            "start": round(t["start"], 2),
+            "end": round(t["end"], 2),
+            "totalSec": round(t["totalSec"], 2),
+            "segmentCount": len(t["segmentIds"]),
+            "segmentIds": t["segmentIds"],
+            "note": "匿名候选组；编号只在本文件本次运行内有效，不是身份。",
+        })
+    return out
+
+
 AFFIRMATIVE_STARTS = (
     "对啊", "对的", "对", "是啊", "是的", "是", "嗯对", "嗯是", "嗯嗯",
     "好的", "好", "行", "可以", "不是", "没有", "没错", "OK", "ok",
@@ -715,6 +750,7 @@ def run_pyannote_backend(args):
         "groups": group_info,
         "segments": segments,
         "overlaps": compute_overlaps(segments),
+        "tracks": compute_tracks(segments),
         "windows": [],
     }
     attach_qa_hints(payload, args)
@@ -723,7 +759,7 @@ def run_pyannote_backend(args):
     if os.environ.get("XIYOUNG_RESULT_VERIFICATION") != "diarize-v1":
         payload["resultStatus"] = dict(review, status="unverified", reason="unsupported", trustworthy=False)
     if review["reason"] != "raw_candidate":
-        for field in ("speakerCount", "effectiveSpeakerCount", "groups", "segments", "overlaps", "windows"):
+        for field in ("speakerCount", "effectiveSpeakerCount", "groups", "segments", "overlaps", "tracks", "windows"):
             payload.pop(field, None)
         payload.update(trustworthy=False, overSplit=False, caveats=list(dict.fromkeys(review["caution"] + caveats)))
     with open(jp, "w", encoding="utf-8") as f:
@@ -1083,6 +1119,7 @@ def main():
         "groups": group_info,
         "segments": segments,
         "overlaps": compute_overlaps(segments),
+        "tracks": compute_tracks(segments),
         "windows": [
             {
                 "start": round(starts[i], 2),

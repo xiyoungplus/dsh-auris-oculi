@@ -14,6 +14,7 @@
 - `soundEvents` 增加 `quiet` 低电平/静音段事件（`medianDb`，不判断原因）；事件回执按 `kind` 展示，`soundEventQuery.kind` 可选 `tone` 或 `quiet`。
 - `speaker_diarize` 的候选成功输出新增 `overlaps[]` / `overlapCount`：不同匿名候选组在同一时段的相交区间；不判断真实身份或谁打断谁，保持 `unverified` 边界。
 - `speaker_diarize` 新增可选 `aligned`（逐行对齐 JSON）：检测同簇“疑问句→紧跟肯定回答”，输出 `qaPairs`/`qaConflicts`/`clusterHints` 候选提示；回执显式展示 `clusterHints` 的 `mixed` 和行号（低置信）；不生成名字，不改 `unverified`/`needs_review`。
+- `speaker_diarize` 候选输出新增 `tracks[]` / `trackCount`：按匿名候选组聚合本文件内的分段、总时长、跨度和 segmentIds；编号只在本次运行内有效，不是身份。
 - 这是 P1 声音事件时间轴的第一块，不做声源判断；可能把提示音、乐音、纯音都标成 `tone`，不能据此断言是门铃/手机等具体声源。
 - P0 任务 T1 从“安全弃答”变为成功；T2/T4 的混簇与冲突问题仍未解决。
 

@@ -121,10 +121,27 @@ def main():
             return "重叠短于 min_sec 不应返回: %r" % got
         return True
 
+    def t_anonymous_tracks():
+        import speaker_diarize as D
+        segs = [
+            {"speaker": 0, "start": 0.0, "end": 2.0},
+            {"speaker": 1, "start": 1.0, "end": 3.0},
+            {"speaker": 0, "start": 2.5, "end": 4.0},
+        ]
+        got = D.compute_tracks(segs)
+        if len(got) != 2:
+            return got
+        if got[0]["speaker"] != 0 or got[0]["segmentCount"] != 2 or abs(got[0]["totalSec"] - 3.5) > 1e-6:
+            return got[0]
+        if got[0]["end"] != 4.0 or got[1]["start"] != 1.0:
+            return got
+        return True
+
     check("默认后端仍是 resemblyzer（老行为不变）", t_default_is_old)
     check("未知后端被拒绝", t_bad_backend_rejected)
     check("pyannote 后端在真实语音上跑通并标 backend", t_pyannote_runs)
     check("重叠区间只列不同匿名候选组且过滤短片段", t_overlap_intervals)
+    check("匿名候选组摘要按组聚合且不丢跨度", t_anonymous_tracks)
 
     print()
     if fails:
