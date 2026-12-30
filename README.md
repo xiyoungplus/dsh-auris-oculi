@@ -12,9 +12,11 @@
 - **转写**：SenseVoice / Whisper，本地生成带时间点的文本；默认做繁简归一和标点还原。
 - **测量**：音高、响度、频谱、语速等客观数字，附逐字段适用范围和边界警告。
 - **全片地图**：`soundMap:true` 按 2 秒/格列响度、有没有人声、基频中位数和疑似在唱，适合两小时影片先定位再细听。
+- **声音事件**：`soundEvents` 列出稳定音调（`tone`）和低电平/静音段（`quiet`），可用 `soundEventQuery` 按 kind/频率/时间过滤；只作候选，不判断声源。
 - **锚点**：每句话可回指原音频秒数，方便复核和引用。
 - **画面**：视频抽帧拼图、视觉描述、OCR；音视频对照只标注，不裁决。
 - **比对**：`speaker_compare` 判断两条明确音频是否同一个人；`speaker_diarize` 只是不可靠的实验分组工具。
+- **实验分人提示**：`speaker_diarize` 候选可带重叠区间、匿名候选组摘要，以及可选对齐后的同簇问答冲突提示；仍不确认身份、不改变 `unverified` / `needs_review` 边界。
 
 **默认先给感知摘要。** `prosody_analyze` 默认 `detail:"brief"`，返回 `perceptionSummary`（声音类型、转写是否可用、变化点、少量本段描述、局部滑移提示、边界和下一步）；传 `detail:"full"` 才展开完整声学指标。`toolbox_analyze` 的声音侧也带 `perceptionSummary`。
 
@@ -28,7 +30,7 @@ dsh plugin --profile web add dsh-auris-oculi
 
 然后在 DSH 插件面板启用；配置与诊断在 **设置 → Auris Oculi 感知工具箱**，打开页面先点「检查环境」。依赖按功能装，详见[安装指南](docs/INSTALL.md)。最短依赖是 **ffmpeg**；韵律分析还需要 Python + librosa。
 
-当前版本 **0.32.5**，完整历史见 [CHANGELOG.md](CHANGELOG.md)。开发与测试先跑 `npm test`（含 client 构建检查）；测试矩阵见 [docs/TESTING.md](docs/TESTING.md)，结构约定见 [docs/architecture.md](docs/architecture.md)。
+当前版本 **0.40.0**（发布候选，尚未发布到 npm），完整历史见 [CHANGELOG.md](CHANGELOG.md)。开发与测试先跑 `npm test`（含 client 构建检查）；测试矩阵见 [docs/TESTING.md](docs/TESTING.md)，结构约定见 [docs/architecture.md](docs/architecture.md)。
 
 ## 八个工具
 

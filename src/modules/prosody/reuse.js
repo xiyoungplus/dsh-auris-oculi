@@ -196,6 +196,19 @@ function clearProsodyResultFiles(outDir) {
  * 把一次调用的参数收成稳定形状。只包含会影响 prosody.py 的字段；
  * 语义分析、曲线采样、是否返回原始 speaker 都不影响底层测量，不进入 key。
  */
+function normalizeSoundEventQuery(query) {
+  if (!query || typeof query !== 'object' || Array.isArray(query)) return null
+  const out = {}
+  if (query.kind !== undefined && query.kind !== null && query.kind !== '') out.kind = String(query.kind)
+  for (const key of ['minHz', 'maxHz', 'start', 'end', 'limit']) {
+    const raw = query[key]
+    if (raw === undefined || raw === null || raw === '') continue
+    const n = Number(raw)
+    if (Number.isFinite(n)) out[key] = n
+  }
+  return Object.keys(out).length ? out : null
+}
+
 function canonicalProsodyOptions(options = {}) {
   const out = {}
   const numeric = ['start', 'duration', 'f0Min', 'f0Max', 'hop', 'minPauseSec',
@@ -209,6 +222,7 @@ function canonicalProsodyOptions(options = {}) {
   out.noSpeaker = options.noSpeaker === true
   out.noTranscribe = options.noTranscribe === true
   out.soundMap = options.soundMap === true
+  out.soundEventQuery = normalizeSoundEventQuery(options.soundEventQuery)
   out.language = options.language ? String(options.language) : null
   return out
 }
@@ -283,4 +297,4 @@ async function startProsodyWithReuse(sourcePath, options = {}) {
   })
 }
 
-export { PROSODY_REUSE_MAX_ENTRIES, prosodyScriptHash, _prosodyRuntimeInfoCache, prosodyRuntimeInfo, prosodyModelFileState, prosodyRuntimeFingerprint, loadProsodyReuseIndex, saveProsodyReuseIndex, pruneProsodyReuseIndex, registerProsodyReuse, prosodyReuseFiles, clearProsodyResultFiles, canonicalProsodyOptions, findProsodyReuse, startProsodyWithReuse }
+export { PROSODY_REUSE_MAX_ENTRIES, prosodyScriptHash, _prosodyRuntimeInfoCache, prosodyRuntimeInfo, prosodyModelFileState, prosodyRuntimeFingerprint, loadProsodyReuseIndex, saveProsodyReuseIndex, pruneProsodyReuseIndex, registerProsodyReuse, prosodyReuseFiles, clearProsodyResultFiles, normalizeSoundEventQuery, canonicalProsodyOptions, findProsodyReuse, startProsodyWithReuse }

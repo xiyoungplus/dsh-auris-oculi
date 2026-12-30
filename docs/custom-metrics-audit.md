@@ -2,7 +2,7 @@
 
 > 上一轮把 `pitchOscillation` / `ref_hz` / `dbSwing` / `dbJitter` 标为「未验证」。
 > 这一轮逐个查了行业标准，结论如下。
-> **性质：研究记录（2026-12-02 历史快照）。** 结论仍作为指标边界依据保留；当前接口/行为以 [metrics-guide](metrics-guide.md)、[CHANGELOG](../CHANGELOG.md) 为准。源码已拆分到 `lib/auris/`，下文链接指向 0.32.5 的实际位置。
+> **性质：研究记录（2026-12-02 历史快照）。** 结论仍作为指标边界依据保留；当前接口/行为以 [metrics-guide](metrics-guide.md)、[CHANGELOG](../CHANGELOG.md) 为准。源码已拆分到 `lib/auris/`，下文链接指向 0.40.0 的实际位置。
 
 ## 一句话结论
 

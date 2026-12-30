@@ -124,6 +124,27 @@ function soundMapMedian(values) {
   return a.length % 2 ? a[mid] : (a[mid - 1] + a[mid]) / 2
 }
 
+function soundEventLines(events, meta = {}) {
+  const list = Array.isArray(events) ? events : []
+  const total = Number.isFinite(Number(meta.total)) ? Number(meta.total) : list.length
+  if (!list.length) {
+    return [meta.query ? '- 声音事件：没有匹配到过滤条件的事件。' : '- 声音事件：未检测到。']
+  }
+  const lines = ['- 声音事件：' + list.length + (total > list.length ? ' / ' + total : '') + ' 处']
+  for (const e of list.slice(0, 8)) {
+    const kind = String(e.kind || 'event')
+    const detail = kind === 'quiet'
+      ? (Number.isFinite(Number(e.medianDb)) ? '（中位 ' + Number(e.medianDb).toFixed(1) + ' dBFS）' : '')
+      : (Number(e.freqHz) ? ' ' + Number(e.freqHz).toFixed(1) + ' Hz' : ' 频率未知')
+        + (Number.isFinite(Number(e.peakRatio)) ? '（峰占比 ' + Number(e.peakRatio).toFixed(2) + '）' : '')
+    lines.push('  [' + kind + '] ' + Number(e.start || 0).toFixed(2) + '–' + Number(e.end || 0).toFixed(2)
+      + 's' + detail + '  ' + (e.note || '可能是候选事件，不能据此判断声源。'))
+  }
+  if (total > list.length || meta.truncated) lines.push('  …已截断：共 ' + total + ' 处，可加过滤条件或用 limit。')
+  else if (list.length > 8) lines.push('  …还有 ' + (list.length - 8) + ' 处，见 soundEvents。')
+  return lines
+}
+
 function soundMapLines(sm) {
   if (!sm || !Array.isArray(sm.bins)) return []
   const bins = sm.bins
@@ -138,6 +159,7 @@ function soundMapLines(sm) {
   lines.push('- 有人声：' + voiceBins + '/' + bins.length + ' 格'
     + '；响度中位 ' + (dbMed === null ? '—' : dbMed.toFixed(1) + ' dBFS')
     + '；基频中位 ' + (f0Med === null ? '—' : f0Med.toFixed(1) + ' Hz') + '。')
+  lines.push(...soundEventLines(sm.events, { total: sm.eventsTotal, truncated: sm.eventsTruncated, query: sm.soundEventQuery }))
   if (!runs.length) {
     lines.push('- 疑似在唱：未发现符合规则的 2 秒格（不等于没有歌，先看完整表或细听候选段）。')
   } else {
@@ -218,6 +240,10 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
   }
 
   const soundMap = (data && data.soundMap) || (summary && summary.soundMap) || null
+  const soundEvents = (data && data.soundEvents) || (summary && summary.soundEvents) || []
+  const soundEventsTotal = (data && data.soundEventsTotal) ?? (summary && summary.soundEventsTotal) ?? soundEvents.length
+  const soundEventsTruncated = Boolean((data && data.soundEventsTruncated) ?? (summary && summary.soundEventsTruncated))
+  const soundEventQuery = (data && data.soundEventQuery) || (summary && summary.soundEventQuery) || null
   const perceptionSummary = soundMap ? null : buildPerceptionSummary({
       summary,
       contentClass: (data && (data.contentClass || (data.summary && data.summary.contentClass))) || null,
@@ -241,6 +267,10 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
     detail: detail === 'full' ? 'full' : 'brief',
     perceptionSummary,
     soundMap,
+    soundEvents,
+    soundEventsTotal,
+    soundEventsTruncated,
+    soundEventQuery,
     // 指标口径随数走（功能缺口 #5）：每个数字的可比范围，工具注入、模型不参与
     comparability: prosodyComparability(),
     // P5：只列本次实际出现的测量字段的易误用红线；render 在数字前展示。
@@ -354,4 +384,4 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
   }
 }
 
-export { downsampleCurves, summarizeSpeaker, prosodyComparability, soundMapClock, soundMapMedian, soundMapLines, singingSegmentLines, prosodyToolResult }
+export { downsampleCurves, summarizeSpeaker, prosodyComparability, soundMapClock, soundMapMedian, soundEventLines, soundMapLines, singingSegmentLines, prosodyToolResult }

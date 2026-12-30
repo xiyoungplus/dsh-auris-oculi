@@ -5,6 +5,32 @@
 
 ---
 
+## 0.40.0
+
+**声音事件时间轴与检索、实验性匿名分人提示（重叠 / 问答冲突 / 候选组摘要）。** 本版为发布候选，尚未发布到 npm（npm 公开版本仍为 0.32.5）；重构、诊断与文档审计见下方「未发布」。
+
+### 0.40 · 稳定音调事件与实验分人提示
+
+- `prosody_analyze` 的 `soundMap` 新增 `soundMap.events`，并在 `summary`/顶层同步 `soundEvents*`：在 VAD 静音帧中用频谱主峰占比和频率稳定性检测稳定音调事件，返回 `start/end/freqHz/peakRatio/note`。
+- `prosody_analyze` / `toolbox_analyze` 新增 `soundEventQuery`：按 `kind`（tone / quiet）、`minHz`/`maxHz`、`start`/`end`、`limit` 过滤事件，返回 `soundEventsTotal`/`soundEventsTruncated`；查询进入复用键，不同过滤条件不会误用同一缓存。
+- `soundEvents` 增加 `quiet` 低电平/静音段事件（`medianDb`，不判断原因）；事件回执按 `kind` 展示，`soundEventQuery.kind` 可选 `tone` 或 `quiet`。
+- `speaker_diarize` 的候选成功输出新增 `overlaps[]` / `overlapCount`：不同匿名候选组在同一时段的相交区间；不判断真实身份或谁打断谁，保持 `unverified` / `needs_review` 边界。
+- `speaker_diarize` 新增可选 `aligned`（逐行对齐 JSON）：检测同簇“疑问句→紧跟肯定回答”，输出 `qaPairs`/`qaConflicts`/`clusterHints` 候选提示；回执显式展示 `clusterHints` 的 `mixed` 和行号（低置信）；不生成名字，不改 `unverified`/`needs_review`。
+- `speaker_diarize` 候选输出新增 `tracks[]` / `trackCount`：按匿名候选组聚合本文件内的分段、总时长、跨度和 segmentIds；编号只在本次运行内有效，不是身份。
+- 这是 P1 声音事件时间轴的第一块，不做声源判断；可能把提示音、乐音、纯音都标成 `tone`，不能据此断言是门铃/手机等具体声源。
+- 边界：声音事件与分人提示都只是候选，不判断具体声源、真实身份或谁打断谁；`overlaps`/`tracks`/`aligned` 提示不改变 `unverified` / `needs_review`，`tracks` 编号只在本次运行内有效。
+- P0 评测记录见外部 `auris-0.40-eval/RESULTS.md`（本次移植未复跑；仓库内不含评测材料，不引用其数字）。
+- 文档与版本：`package.json` 与当前版本文档同步为 0.40.0（发布候选，未发布到 npm）；README/README.en/TOOLS/TESTING 与 docs 索引补充 0.40 功能与边界。
+
+### 0.40 · 移植与验证
+
+- 按重构后的 `src/modules/prosody/*`、`src/modules/toolbox/*`、`src/modules/speakers/*`、`lib/auris/sound_map.py`、`lib/auris/cli.py`、`lib/speaker_diarize.py` 重放 P1/P2：`soundEvents`/`soundEventQuery` 与 `aligned` 问答冲突候选在拆分后的模块上行为一致。
+- 修复 `toolbox_analyze` 未把 `soundEventQuery` 传给 Python 的问题：`--sound-event-query` 现在透传，`audio.soundEvents`/`audio.soundEventQuery` 与 `prosody_analyze` 一致（用合成 2 秒 880Hz 纯音验证）。
+- `scripts/test_sound_events.mjs` 接入 `npm test`（`package.json` 的 `test` 链第 8 项）。
+- 2026-12-30 Bilibili E2E（`BV1Lc411n7vk`，30 秒素材）：24 步 **23 pass / 0 fail / 1 skip**，`findings=[]`；唯一 skip 是 `speaker_compare_campplus`（缺真实 CAM++ 模型）。新增 `p1_prosody_sound_event_query_tone`、`p1_toolbox_analyze_sound_event_query_tone`、`p2_speaker_diarize_aligned_qa` 三步。
+- 全量 JS 回归（`npm test` 的 9 项按同顺序用 `node` 逐项运行）全部 exit 0，`test-envcard.mjs` 通过；Python 侧 `test_oscillation`/`test_sound_map`/`test_requirements`/`test_diar_backend`/`regression_content_class` 通过（`testdata/` 相关 SKIP），`test_postprocess` 因缺 CT-Transformer 标点模型失败（已知环境限制），`check_after_restart.py` 5/6（缺 CAM++ 模型）+ 1 WARN（无活 DSH）。
+- 移植时修正了 `minHz`/`maxHz` 只作用于 `tone`（`quiet` 无频率，不再被当成 0 误杀）、无查询默认 `limit` 50、事件时间随 `--start` 偏移、`aligned` 相对路径解析，以及边界措辞统一为 `unverified`/`needs_review`（均为移植时修正，非原 0.40 已有）。
+
 ## 未发布
 
 ### 标准代码结构切分（纯重构，无功能变更）
@@ -25,11 +51,11 @@
 - `INSTALL.md`：包结构与开发流程按拆分后结构更新（`src/`、`lib/auris/`、`lib/*.mjs`、`scripts/build-client.mjs`）；数据目录改为实际的 `runs/clips/prosody/labels/diarize/analyze/anchors/cache`；修正「批量导入」与 `speaker_*` 工具数量表述；补 TESTING 链接。
 - `INTRO.md` / `UI.md` / `DETAIL.md` / `CONFIG.md` / `网络去向.md` / `声音方案.md` / `INTEGRATION.md` / `switch-mode.md`：修正把 `index.js`/`prosody.py`/`client.js` 当实现源码的旧表述，改为 `src/`、`lib/auris/`、`src/client/` 的正确位置；配置项分组改为 8 组；界面入口改为「设置 → 感知工具箱」；`video.maxSheets` 说明补 `maxSheetsHardCap` 默认 200；非言语覆盖数统一为 145/180（80.6%）。
 - 历史/研究文档（HANDOVER、0.30.2 体验报告、claims-validation、custom-metrics-audit、emotion-findings、diarization-landscape、sound-phase2-probes、video-path-audit）保留原文并加注历史快照边界；修复其中指向旧绝对路径的链接为仓库相对路径。
-- 不改代码、脚本、`package.json` 版本（仍 0.32.5）。
+- 不改代码、脚本与 `package.json` 版本（版本号同步见 0.40.0）。
 
 ### 重构后全量诊断修复
 
-- Bilibili 端到端诊断（`BV1Lc411n7vk`，30 秒素材）：21 步 **20 pass / 0 fail / 1 skip**；唯一 skip 是缺真实 CAM++ 模型。覆盖 `media_clip`、`prosody_analyze` brief/full/soundMap、`toolbox_analyze`、`speaker_compare`、`speaker_diarize`、`toolbox_job`、`toolbox_cache_clean`、`toolbox_doctor`、配置/health 与 client 构建。
+- Bilibili 端到端诊断（`BV1Lc411n7vk`，30 秒素材，2026-12-29 快照）：21 步 **20 pass / 0 fail / 1 skip**；唯一 skip 是缺真实 CAM++ 模型。覆盖 `media_clip`、`prosody_analyze` brief/full/soundMap、`toolbox_analyze`、`speaker_compare`、`speaker_diarize`、`toolbox_job`、`toolbox_cache_clean`、`toolbox_doctor`、配置/health 与 client 构建。
 - 修复 `src/host/index.js` 清理 effect 引用未定义 `batches`（改用 `analyzeJobs`/`diarizeJobs`）。
 - 修复 `lib/auris/speakers.py` 拆包后 CAM++ 模型根目录少退一层，以及 `*.onnx` 通配会把 diarize 的 eres2net 误当 CAM++ 的问题；只匹配文件名含 `campplus` 的 ONNX。
 - 修复 Resemblyzer 在 torch ≥ 2.6 下 `torch.load` 默认 `weights_only=True` 导致的 `VoiceEncoder` 构造失败；仅在加载可信本地权重期间临时兼容。

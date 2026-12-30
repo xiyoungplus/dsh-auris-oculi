@@ -1,6 +1,6 @@
 # Auris Oculi 文档索引
 
-当前版本 **0.32.5**。这里区分**当前指南**、**实现参考**、**研究/验证记录**和**历史快照**；旧实验数据不会自动代表当前接口或当前行为。当前行为以根 README、TOOLS、CONFIG、TESTING、CHANGELOG 为准。
+当前版本 **0.40.0**（发布候选，尚未发布到 npm）。这里区分**当前指南**、**实现参考**、**研究/验证记录**和**历史快照**；旧实验数据不会自动代表当前接口或当前行为。当前行为以根 README、TOOLS、CONFIG、TESTING、CHANGELOG 为准。
 
 ## 先读：当前指南
 
@@ -30,7 +30,7 @@
 
 ## 研究、验证与历史快照
 
-这些文档保留实验数据、当时的结论或历史实现记录，**不是当前 API 规范**；当前行为以根 README、TOOLS、CONFIG、TESTING、CHANGELOG 为准。文中出现的 `index.js` / `prosody.py` / `client.js` 等旧实现位置，在 0.32.5 已拆分为 `src/`、`lib/auris/`、`src/client/`（见 [架构说明](architecture.md)）。
+这些文档保留实验数据、当时的结论或历史实现记录，**不是当前 API 规范**；当前行为以根 README、TOOLS、CONFIG、TESTING、CHANGELOG 为准。文中出现的 `index.js` / `prosody.py` / `client.js` 等旧实现位置，在 0.40.0 已拆分为 `src/`、`lib/auris/`、`src/client/`（见 [架构说明](architecture.md)）。
 
 - [声音方案](声音方案.md)：2026-12-10 声音能力设计快照（转写/声学/锚点/声纹/非言语/语义），结论仍有效，接口细节以 TOOLS/metrics-guide 为准。
 - [说话人声纹可靠性](speaker-reliability.md)：跨人/同人阈值、音频长度、设备边界。
@@ -47,4 +47,5 @@
 ## 发布记录
 
 - 当前 npm `latest` 与 GitHub Release 以 [CHANGELOG.md](../CHANGELOG.md) 和 [GitHub Releases](https://github.com/xiyoungplus/dsh-auris-oculi/releases) 为准。
+- 当前 npm 公开版本仍为 **0.32.5**；仓库内的 **0.40.0** 是发布候选，尚未发布（未打 tag、未上线 npm）。
 - 发布前必须跑 `npm test`（含 client 构建检查）、`npm run audit:market`；发布使用 npm staged package + 维护者审核 2FA → 核实公开 → GitHub Release，不能直接 `npm publish`。详见 [INSTALL §2](INSTALL.md#二发布到-npm)。

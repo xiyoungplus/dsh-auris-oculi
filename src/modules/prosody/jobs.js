@@ -136,6 +136,7 @@ function startProsody(source, options = {}) {
   if (options.compare) args.push('--compare', String(options.compare))
   if (options.noSpeaker) args.push('--no-speaker')
   if (options.soundMap) args.push('--sound-map')
+  if (options.soundEventQuery) args.push('--sound-event-query', JSON.stringify(options.soundEventQuery))
   // 基频范围 / 转写语言 / hop：配置里有，但 agent 调用以前改不了。
   // prosody.py 本来就接受 --fmin / --fmax / --lang / --hop，这里只是补上传递。
   const fmin = Number(options.f0Min)

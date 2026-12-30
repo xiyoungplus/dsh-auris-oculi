@@ -244,7 +244,7 @@ prosody: {
 | 配置项 | 53 个（8 个分组，每个都有明确通路） |
 | 自动化测试 | `npm test`（含 Host/Client 构建检查）+ 可选的真实依赖/端到端回归（见 [TESTING.md](TESTING.md)） |
 
-**代码结构**（0.32.5，详见 [架构说明](architecture.md) 与 [模块索引](modules/README.md)）：
+**代码结构**（0.40.0，详见 [架构说明](architecture.md) 与 [模块索引](modules/README.md)）：
 
 ```text
 index.js       Host 薄入口：只 re-export src/host（name / inject / apply）

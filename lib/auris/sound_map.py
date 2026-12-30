@@ -9,6 +9,164 @@ from auris.config import _scipy_signal
 from auris.transcription import _is_singing_like
 
 
+def detect_tonal_events(y, sr, a, min_ratio=0.25, min_level=0.005, min_duration=0.1):
+    """找非语音的稳定音调事件（提示音、乐音、纯音）。
+
+    只看 VAD 判为 silence 的帧，避免把人声谐波当提示音；用频谱主峰占比
+    和连续频率稳定性做粗筛。事件只说明“有一个稳定音调”，不判断声源。
+    """
+    import numpy as _np
+    import librosa
+
+    state = a.get("state")
+    if state is None or len(y) == 0:
+        return []
+    hop_s = float(a.get("hop_s") or 0.05)
+    hop = max(1, int(round(sr * 0.05)))
+    n_fft = 2048
+    S = _np.abs(librosa.stft(y, n_fft=n_fft, hop_length=hop))
+    freqs = librosa.fft_frequencies(sr=sr, n_fft=n_fft)
+    times = librosa.times_like(S[0], sr=sr, hop_length=hop)
+    band = (freqs >= 150) & (freqs <= 4000)
+    S2 = S[band]
+    f2 = freqs[band]
+    if S2.size == 0:
+        return []
+
+    frames = []
+    for i, t in enumerate(times):
+        idx = min(len(state) - 1, max(0, int(round(float(t) / hop_s))))
+        if state[idx] != "silence":
+            continue
+        col = S2[:, i]
+        k = int(_np.argmax(col))
+        total = float(_np.sum(col ** 2))
+        if total <= 0:
+            continue
+        ratio = float(col[k] ** 2) / total
+        level = float(_np.sqrt(total / max(1, len(col))))
+        if ratio >= min_ratio and level >= min_level:
+            frames.append((float(t), float(f2[k]), ratio))
+
+    groups = []
+    for t, freq, ratio in frames:
+        if groups:
+            g = groups[-1]
+            if abs(freq - g["freq"]) <= max(15.0, 0.02 * g["freq"]) and t - g["last"] <= 0.12:
+                g["last"] = t
+                g["freqs"].append(freq)
+                g["ratios"].append(ratio)
+                continue
+        groups.append({"first": t, "last": t, "freq": freq, "freqs": [freq], "ratios": [ratio]})
+
+    out = []
+    for g in groups:
+        dur = g["last"] - g["first"]
+        if dur < min_duration:
+            continue
+        out.append({
+            "kind": "tone",
+            "start": round(g["first"], 2),
+            "end": round(g["last"], 2),
+            "freqHz": round(float(_np.median(g["freqs"])), 1),
+            "peakRatio": round(float(_np.median(g["ratios"])), 3),
+            "note": "稳定频谱峰；可能是提示音、乐音或纯音，不能据此判断声源。",
+        })
+    return out
+
+
+def filter_sound_events(events, query):
+    """按模型给的轻量条件过滤声音事件；返回 (events, total, truncated)。"""
+    events = list(events or [])
+    if not isinstance(query, dict):
+        query = {}
+    kind = str(query.get("kind") or "").strip().lower()
+    if kind in ("all", ""):
+        kind = ""
+    if kind and kind not in ("tone", "quiet"):
+        return [], 0, False
+    def num(key):
+        try:
+            v = query.get(key)
+            return float(v) if v is not None and v != "" else None
+        except (TypeError, ValueError):
+            return None
+    min_hz, max_hz = num("minHz"), num("maxHz")
+    start, end = num("start"), num("end")
+    try:
+        limit = int(query.get("limit") or 50)
+    except (TypeError, ValueError):
+        limit = 50
+    limit = max(1, min(limit, 200))
+    out = []
+    for e in events:
+        if kind and e.get("kind") != kind:
+            continue
+        # minHz/maxHz 只作用于 tone（有 freqHz 的事件）；quiet 没有频率，不能被当成 0 误杀。
+        if e.get("kind") == "tone" and e.get("freqHz") is not None:
+            freq = float(e.get("freqHz"))
+            if min_hz is not None and freq < min_hz:
+                continue
+            if max_hz is not None and freq > max_hz:
+                continue
+        if start is not None and float(e.get("end") or 0) < start:
+            continue
+        if end is not None and float(e.get("start") or 0) > end:
+            continue
+        out.append(e)
+    total = len(out)
+    return out[:limit], total, total > limit
+
+
+def detect_quiet_events(a, min_duration=0.3, max_db=-45.0):
+    """找连续的低电平/静音段（停顿、环境安静）。不判断原因或声源。"""
+    import numpy as _np
+    state = a.get("state")
+    db = a.get("db")
+    times = a.get("times")
+    if state is None or db is None or times is None:
+        return []
+    hop_s = float(a.get("hop_s") or 0.01)
+    groups = []
+    cur = None
+    for i in range(min(len(state), len(db), len(times))):
+        if state[i] == "silence" and float(db[i]) <= max_db:
+            if cur is None:
+                cur = {"first": float(times[i]), "last": float(times[i]), "db": [float(db[i])]}
+            else:
+                cur["last"] = float(times[i])
+                cur["db"].append(float(db[i]))
+        elif cur is not None:
+            groups.append(cur)
+            cur = None
+    if cur is not None:
+        groups.append(cur)
+    out = []
+    for g in groups:
+        dur = g["last"] - g["first"] + hop_s
+        if dur < min_duration:
+            continue
+        out.append({
+            "kind": "quiet",
+            "start": round(g["first"], 2),
+            "end": round(g["last"] + hop_s, 2),
+            "medianDb": round(float(_np.median(g["db"])), 1),
+            "note": "低电平/静音段；可能只是停顿或环境安静，不说明原因，也不等于录音质量差。",
+        })
+    return out
+
+
+def detect_sound_events(y, sr, a, offset_sec=0.0):
+    events = detect_tonal_events(y, sr, a) + detect_quiet_events(a)
+    offset = float(offset_sec or 0.0)
+    if offset:
+        for e in events:
+            e["start"] = round(float(e.get("start") or 0.0) + offset, 2)
+            e["end"] = round(float(e.get("end") or 0.0) + offset, 2)
+    events.sort(key=lambda e: (float(e.get("start") or 0), str(e.get("kind") or "")))
+    return events
+
+
 def _bin_pitch_jitter(f0, times, lo, hi, hop_s, ref_hz):
     """2 秒格内的轻量音高振荡估计；只用于 singingLike 的粗筛。"""
     import numpy as _np

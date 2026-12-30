@@ -189,7 +189,8 @@ const speakerDiarizeTool = {
         maximum: 20,
         description: '试验的说话人数上限假设；pyannote 按上限切分、占比筛选，不保证结果在该范围内。'
       },
-      waitSeconds: { type: 'integer', minimum: 10, maximum: 1800, description: '最多等多少秒，默认 300。' }
+      waitSeconds: { type: 'integer', minimum: 10, maximum: 1800, description: '最多等多少秒，默认 300。' },
+      aligned: { type: 'string', description: '可选：实验性逐行对齐 JSON（lines:[{t,text,speaker}]）。只加同簇问答结构冲突候选，不给名字，不改变 unverified/needs_review。' }
     },
     required: ['source']
   },
@@ -207,6 +208,14 @@ const speakerDiarizeTool = {
         speakerCount: { oneOf: [{ type: 'number' }, { type: 'null' }] },
         groups: { type: 'array' },
         segments: { type: 'array' },
+        overlaps: { type: 'array' },
+        overlapCount: { type: 'integer' },
+        tracks: { type: 'array' },
+        trackCount: { type: 'integer' },
+        qaPairs: { type: 'array' },
+        qaConflicts: { type: 'array' },
+        clusterHints: { type: 'object' },
+        qaError: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         // 2026-12-01 补：之前 schema 没写这些字段，宿主校验会剥掉它们
         caveats: { type: 'array' },
         resultStatus: { type: 'string' },
@@ -242,9 +251,46 @@ const speakerDiarizeTool = {
         for (const c of value.caveats) lines.push('  · ' + c)
         lines.push('')
       }
+      if (value.tracks && value.tracks.length) {
+        lines.push('匿名候选组摘要（不是身份；编号只在本次运行内有效）：')
+        for (const t of value.tracks.slice(0, 12)) {
+          lines.push('  候选组 ' + (Number(t.speaker) + 1) + '：' + Number(t.segmentCount || 0)
+            + ' 段，共 ' + Number(t.totalSec || 0).toFixed(1) + ' 秒，跨度 '
+            + Number(t.start || 0).toFixed(2) + '–' + Number(t.end || 0).toFixed(2) + 's')
+        }
+        lines.push('')
+      }
       for (const seg of value.segments || []) {
         lines.push('  ' + seg.start.toFixed(2) + 's – ' + seg.end.toFixed(2) + 's  候选组 ' + (seg.speaker + 1))
       }
+      if (value.overlaps && value.overlaps.length) {
+        lines.push('')
+        lines.push('重叠候选（只表示匿名候选组在同一时段有发言，不判断身份或谁打断谁）：')
+        for (const o of value.overlaps.slice(0, 12)) {
+          lines.push('  ' + Number(o.start || 0).toFixed(2) + 's – ' + Number(o.end || 0).toFixed(2)
+            + 's  候选组 ' + (o.speakers || []).map((x) => Number(x) + 1).join(' / '))
+        }
+        if (value.overlaps.length > 12) lines.push('  …还有 ' + (value.overlaps.length - 12) + ' 处，见 overlaps。')
+      }
+      if (value.qaConflicts && value.qaConflicts.length) {
+        lines.push('')
+        lines.push('同簇问答结构冲突（实验性提示；可能是混簇，不确认真实身份）：')
+        for (const q of value.qaConflicts.slice(0, 8)) {
+          lines.push('  行 ' + q.questionId + ' → 行 ' + q.answerId + '（候选组 '
+            + (Number(q.questionCluster) + 1) + '）：“' + String(q.questionText || '').slice(0, 40)
+            + '” → “' + String(q.answerText || '').slice(0, 40) + '”')
+        }
+      }
+      const hintEntries = Object.entries(value.clusterHints || {})
+      if (hintEntries.length) {
+        lines.push('')
+        lines.push('候选组结构提示（低置信，仅表示可能是混簇，不是身份）：')
+        for (const [cid, h] of hintEntries.slice(0, 8)) {
+          lines.push('  候选组 ' + (Number(cid) + 1) + ': mixed=true; 行 '
+            + (h.lineIds || []).join(' / ') + '; ' + (h.reason || '结构冲突'))
+        }
+      }
+      if (value.qaError) lines.push('  问答结构检查未完成：' + value.qaError)
       lines.push('')
       lines.push('候选时间边界和人数须人工核对，不是确定的说话人名单；要比较两条明确音频，用 speaker_compare。')
       lines.push('原始诊断文件：' + value.reportPath + '（不构成核验结论）')
@@ -262,12 +308,25 @@ const speakerDiarizeTool = {
     const running = activeDiarize()
     if (running) throw new Error('speaker_diarize: 已有分离在跑（' + running.id + '），请用 toolbox_job({ id }) 查询')
     const waitSeconds = Math.max(10, Math.min(1800, Number(args && args.waitSeconds) || 300))
+    // aligned 是相对/带引号的路径时，子进程 cwd 是 DIARIZE_ROOT，会静默找不到；
+    // 在这里先归一化为绝对路径并确认存在，避免只写进 qaError 而无人察觉。
+    let alignedPath = ''
+    if (args && args.aligned) {
+      const alignedRaw = String(args.aligned).trim().replace(/^"(.*)"$/, '$1').trim()
+      if (alignedRaw) {
+        alignedPath = path.resolve(alignedRaw)
+        if (!existsSync(alignedPath)) {
+          throw new Error('speaker_diarize: 找不到 aligned JSON 文件 ' + alignedPath)
+        }
+      }
+    }
     const job = startDiarize(parsed.kind === 'local' ? parsed.path : parsed.url, {
       window: args && args.window,
       backend: args && args.backend,
       speakers: args && args.speakers,
       minSpeakers: args && args.minSpeakers,
       maxSpeakers: args && args.maxSpeakers,
+      aligned: alignedPath,
     })
     const finished = await waitForDiarize(job, waitSeconds * 1000)
     return diarizeToolResult(finished)

@@ -1,6 +1,6 @@
 # 模块索引
 
-先读 [架构说明](../architecture.md)，再按需要进入对应模块。当前版本 **0.32.5**；测试与诊断入口见 [TESTING.md](../TESTING.md)。
+先读 [架构说明](../architecture.md)，再按需要进入对应模块。当前版本 **0.40.0**（发布候选，尚未发布到 npm）；测试与诊断入口见 [TESTING.md](../TESTING.md)。
 
 ## Host 侧
 
@@ -46,7 +46,7 @@
 
 - 只改一个模块的内部实现时，不需要改其他模块的 import。
 - 改模块导出表、工具参数、回执字段、配置键、路由或 Python CLI 输出时，视为公共契约变更：更新测试、文档和 CHANGELOG。
-- 不在其他模块里直接 import 某模块的私有文件；需要复用的纯逻辑先提升为 `src/contracts/`、`src/core/` 服务或 `lib/*.mjs`。当前仍存在的深层 import/横向依赖见 [架构 §3.1](../architecture.md#31-已知依赖债务0325-现状)。
+- 不在其他模块里直接 import 某模块的私有文件；需要复用的纯逻辑先提升为 `src/contracts/`、`src/core/` 服务或 `lib/*.mjs`。当前仍存在的深层 import/横向依赖见 [架构 §3.1](../architecture.md#31-已知依赖债务0400-现状)。
 - 新功能优先做成独立模块或实验模块，不要继续把逻辑堆进根 `index.js`、`lib/prosody.py` 或 `src/client/` 单文件。
 - 新增模块的最小清单：`src/modules/<name>/index.js`（导出表）→ 在 `src/host/tools.js` / `src/host/routes/` 装配 → 契约写入 `src/contracts/` → 测试接入 `npm test` → 更新本页、架构、CHANGELOG。
 - 改 Client：在 `src/client/` 新增/修改文件 → 在 `scripts/build-client.mjs` 的 `MODULES` 登记 → `node scripts/build-client.mjs` → `node scripts/test-client-build.mjs`。

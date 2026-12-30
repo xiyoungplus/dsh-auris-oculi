@@ -7,7 +7,7 @@ import { analyzeSemantics } from '../../core/models.js'
 import { normalizeSource } from '../../core/sources.js'
 import { startProsodyWithReuse } from './reuse.js'
 import { activeProsody, waitForProsody } from './jobs.js'
-import { prosodyToolResult, singingSegmentLines, soundMapLines } from './render.js'
+import { prosodyToolResult, singingSegmentLines, soundEventLines, soundMapLines } from './render.js'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { metricWarningLines } from '../../../lib/metric-guidance.mjs'
@@ -68,6 +68,19 @@ const prosodyAnalyzeTool = {
         type: 'boolean',
         description: '整条音频的便宜第一遍：2 秒/格输出响度、有没有人声、基频中位数、像不像在唱；跳过转写/声纹/MFCC，并落 sound-map.csv。',
       },
+      soundEventQuery: {
+        type: 'object',
+        description: '可选：只返回匹配的声音事件。kind 支持 tone（稳定音调）或 quiet（低电平/静音段）；minHz/maxHz 只过滤 tone；start/end 秒按时间重叠过滤；limit 默认 50（上限 200）。事件仍是候选，不判断声源。',
+        properties: {
+          kind: { type: 'string', enum: ['tone', 'quiet'] },
+          minHz: { type: 'number' },
+          maxHz: { type: 'number' },
+          start: { type: 'number' },
+          end: { type: 'number' },
+          limit: { type: 'integer', minimum: 1, maximum: 200 },
+        },
+        additionalProperties: false,
+      },
       start: { type: 'number', description: '从第几秒开始分析，默认从头。' },
       duration: { type: 'number', description: '分析多长，默认整段。' },
       includeCurves: { type: 'boolean', description: '是否返回逐帧曲线。默认 false——原数据 0.01 秒一帧，10 分钟音频约 3.2 MB，会撑爆上下文。需要看趋势时再开，并配 curveStep 降采样。' },
@@ -106,6 +119,10 @@ const prosodyAnalyzeTool = {
         detail: { type: 'string' },
         perceptionSummary: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         soundMap: { oneOf: [{ type: 'object' }, { type: 'null' }] },
+        soundEvents: { type: 'array' },
+        soundEventsTotal: { type: 'integer' },
+        soundEventsTruncated: { type: 'boolean' },
+        soundEventQuery: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         metricWarnings: { type: 'array' },
         caveats: { type: 'array' },
         suspectedNonSpeech: { type: 'boolean' },
@@ -176,6 +193,9 @@ const prosodyAnalyzeTool = {
           brief.push('♻ 本次结果由同内容、同条件的已分析结果复用（key：' + (value.reuseKey || '-') + '，来源任务：' + (value.reuseFromJob || '-') + '）')
         }
         brief.push(...perceptionSummaryLines(value.perceptionSummary))
+        if (Array.isArray(value.soundEvents) && value.soundEvents.length) {
+          brief.push(...soundEventLines(value.soundEvents, { total: value.soundEventsTotal, truncated: value.soundEventsTruncated, query: value.soundEventQuery }))
+        }
         if (value.transcript) {
           brief.push('', '【转写】', String(value.transcript))
           brief.push('  ⚠️ ' + (value.transcriptCaveat
@@ -214,6 +234,9 @@ const prosodyAnalyzeTool = {
       }
       if (value.perceptionSummary) {
         lines.push(...perceptionSummaryLines(value.perceptionSummary))
+      }
+      if (Array.isArray(value.soundEvents) && value.soundEvents.length) {
+        lines.push(...soundEventLines(value.soundEvents, { total: value.soundEventsTotal, truncated: value.soundEventsTruncated, query: value.soundEventQuery }))
       }
       lines.push(...metricWarningLines(value.metricWarnings))
     // 2026-11-28：一句话概览放最前。
@@ -530,6 +553,7 @@ const prosodyAnalyzeTool = {
       compare: comparePath,
       noSpeaker: args && args.noSpeaker === true,
       soundMap: args && args.soundMap === true,
+      soundEventQuery: args && args.soundEventQuery,
       f0Min: args && args.f0Min,
       f0Max: args && args.f0Max,
       language: args && args.language,

@@ -50,6 +50,11 @@ function publicDiarizeResult(payload) {
   view.overSplit = false
   view.note = verdict.text
   view.windows = candidateMode && Array.isArray(payload.windows) ? payload.windows : []
+  view.overlaps = candidateMode && Array.isArray(payload.overlaps) ? payload.overlaps : []
+  view.tracks = candidateMode && Array.isArray(payload.tracks) ? payload.tracks : []
+  view.qaPairs = candidateMode && Array.isArray(payload.qaPairs) ? payload.qaPairs : []
+  view.qaConflicts = candidateMode && Array.isArray(payload.qaConflicts) ? payload.qaConflicts : []
+  view.clusterHints = candidateMode && payload.clusterHints && typeof payload.clusterHints === 'object' ? payload.clusterHints : {}
   // 诊断接口也需要保留原始状态，但此处即使不给分段，也绝不给身份确认。
   return view
 }
@@ -75,6 +80,14 @@ function diarizeToolResult(job) {
     speakerCount: null, // 不把原始分组数当成核实人数。
     groups: diagnostic && payload ? payload.groups : [],
     segments: diagnostic && payload ? payload.segments : [],
+    overlaps: diagnostic && payload && Array.isArray(payload.overlaps) ? payload.overlaps : [],
+    overlapCount: diagnostic && payload && Array.isArray(payload.overlaps) ? payload.overlaps.length : 0,
+    tracks: diagnostic && payload && Array.isArray(payload.tracks) ? payload.tracks : [],
+    trackCount: diagnostic && payload && Array.isArray(payload.tracks) ? payload.tracks.length : 0,
+    qaPairs: diagnostic && payload && Array.isArray(payload.qaPairs) ? payload.qaPairs : [],
+    qaConflicts: diagnostic && payload && Array.isArray(payload.qaConflicts) ? payload.qaConflicts : [],
+    clusterHints: diagnostic && payload && payload.clusterHints && typeof payload.clusterHints === 'object' ? payload.clusterHints : {},
+    qaError: diagnostic && payload ? (payload.qaError || null) : null,
     // 可信度信号（2026-12-01 补）：python 侧算了 caveats / contrast / pairSpan，
     // 这里之前没捞出来，于是 speakerCount: 1 看起来像「真的只有一个人」。
     caveats: payload ? [...new Set([...(verdict.caution || []), ...(payload.caveats || [])])] : verdict.caution || [],

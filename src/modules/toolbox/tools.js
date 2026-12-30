@@ -9,7 +9,7 @@ import { JOB_KINDS, findJobAnyKind } from './job-kinds.js'
 import { activeAnalyze, analyzeToolResult, startAnalyze, waitForAnalyze } from './analyze.js'
 import { clips } from '../media-clip/jobs.js'
 import { normalizeSource } from '../../core/sources.js'
-import { singingSegmentLines, soundMapLines } from '../prosody/render.js'
+import { singingSegmentLines, soundEventLines, soundMapLines } from '../prosody/render.js'
 import { dirSize } from '../../core/fs.js'
 import { VIDEO_CACHE_ROOT } from '../../core/paths.js'
 import { cleanAll, cleanKind } from '../maintenance/cache.js'
@@ -56,6 +56,19 @@ const analyzeTool = {
       soundMap: {
         type: 'boolean',
         description: '只做整条音频的 2 秒声音地图（跳过转写、声纹、MFCC），适合两小时影片先找歌/找人声；配合 only:"audio" 使用。',
+      },
+      soundEventQuery: {
+        type: 'object',
+        description: '可选：只返回匹配的声音事件。kind 支持 tone（稳定音调）或 quiet（低电平/静音段）；minHz/maxHz 只过滤 tone；start/end 秒按时间重叠过滤；limit 默认 50（上限 200）。结果仍是候选，不判断声源。',
+        properties: {
+          kind: { type: 'string', enum: ['tone', 'quiet'] },
+          minHz: { type: 'number' },
+          maxHz: { type: 'number' },
+          start: { type: 'number' },
+          end: { type: 'number' },
+          limit: { type: 'integer', minimum: 1, maximum: 200 },
+        },
+        additionalProperties: false,
       },
       // 2026-12-02：去掉写死的 enum ['qwen3.5:4b']。
       // 之前 agent 没法选别的已装视觉模型（用户本机装了 Qwen3-vl:8b-instruct，
@@ -178,6 +191,9 @@ const analyzeTool = {
             for (const c of (a.changes || []).slice(0, 4)) lines.push('    ' + c.at.toFixed(2) + 's ' + c.note)
           }
         }
+        if (!a.soundMap && Array.isArray(a.soundEvents) && a.soundEvents.length) {
+          for (const line of soundEventLines(a.soundEvents, { total: a.soundEventsTotal, truncated: a.soundEventsTruncated, query: a.soundEventQuery })) lines.push('  ' + line)
+        }
         if (a.transcript) {
     // 2026-11-28：不再截断到 200 字。
     // 使用者反馈「转写印一句就断了」——截断会让人误以为只说了这些。
@@ -296,6 +312,7 @@ const analyzeTool = {
       timeoutSec: args && args.timeoutSec,
       concurrency: args && args.concurrency,
       soundMap: args && args.soundMap === true,
+      soundEventQuery: args && args.soundEventQuery,
       reuse: args && args.reuse !== false,
     })
     const waitSeconds = Math.max(30, Math.min(3600, Number(args && args.waitSeconds) || 900))

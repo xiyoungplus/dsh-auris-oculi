@@ -18,7 +18,7 @@ from auris.content_class import _classify_content, _music_diagnose, detect_non_s
 from auris.features.loudness import speaking_rate
 from auris.features.spectral import mfcc_distance, mfcc_features, mfcc_verdict
 from auris.report import _local_pitch_summary, pick_highlights, to_jsonable, write_markdown
-from auris.sound_map import build_sound_map, write_sound_map_csv
+from auris.sound_map import build_sound_map, detect_sound_events, filter_sound_events, write_sound_map_csv
 from auris.speakers import cosine_similarity, speaker_embedding, speaker_verdict
 from auris.transcription import attach_segments, finalize_transcript_output, find_sensevoice_model, has_meaningful_text, label_speakers_by_f0, transcribe, transcript_caveat
 
@@ -60,12 +60,23 @@ def main():
                     help="跳过 MFCC 声纹特征")
     ap.add_argument("--sound-map", action="store_true",
                     help="只生成整条音频的 2 秒声音地图：跳过转写、声纹、MFCC，输出 sound-map.csv")
+    ap.add_argument("--sound-event-query", default=None,
+                    help="可选：JSON 对象，按 kind/minHz/maxHz/start/end/limit 过滤声音事件")
     ap.add_argument("--baseline", default=None,
                     help="基线文件（labels.json 或 batch.json），给了就算相对量")
     ap.add_argument("--compare", default=None,
                     help="给另一个音频路径，比较两者的说话人相似度")
     ap.add_argument("--lang", default=None, help="转写语言（默认取配置 XIYOUNG_AUDIO_LANGUAGE，回落 zh）")
     args = ap.parse_args()
+    raw_sound_event_query = args.sound_event_query
+    args.sound_event_query = None
+    if raw_sound_event_query:
+        try:
+            parsed_query = json.loads(raw_sound_event_query)
+            if isinstance(parsed_query, dict):
+                args.sound_event_query = parsed_query
+        except Exception as exc:
+            raise SystemExit("--sound-event-query 不是合法 JSON：%s" % str(exc)[:120])
 
     # 参数没给就从配置取（配置来自 Host 注入的环境变量）。
     # 之前 fmin/fmax/lang 的默认值是硬编码常量，所以 XIYOUNG_AUDIO_F0_MIN /
@@ -126,10 +137,22 @@ def main():
             offset_sec=(args.start or 0.0),
             bin_sec=2.0,
         )
+        all_sound_events = detect_sound_events(y, sr, a, offset_sec=(args.start or 0.0))
+        sound_events, sound_events_total, sound_events_truncated = filter_sound_events(
+            all_sound_events, args.sound_event_query
+        )
+        sm["events"] = sound_events
+        sm["eventsTotal"] = sound_events_total
+        sm["eventsTruncated"] = sound_events_truncated
+        sm["soundEventQuery"] = args.sound_event_query
         csv_path = os.path.join(args.outdir, "sound-map.csv")
         sm["csvFile"] = csv_path
         write_sound_map_csv(csv_path, sm)
         summary["soundMap"] = sm
+        summary["soundEvents"] = sound_events
+        summary["soundEventsTotal"] = sound_events_total
+        summary["soundEventsTruncated"] = sound_events_truncated
+        summary["soundEventQuery"] = args.sound_event_query
         summary["analysisMode"] = "soundMap"
         summary["transcriptStatus"] = "skipped"
         payload = {
@@ -140,6 +163,10 @@ def main():
             "refHz": a.get("ref_hz"),
             "summary": summary,
             "soundMap": sm,
+            "soundEvents": sound_events,
+            "soundEventsTotal": sound_events_total,
+            "soundEventsTruncated": sound_events_truncated,
+            "soundEventQuery": args.sound_event_query,
             "curves": None,
         }
         json_path = os.path.join(args.outdir, "prosody.json")
@@ -152,6 +179,14 @@ def main():
     print("[prosody] 汇总", flush=True)
     summary = segment_summary(a, a["times"])
     curves = to_jsonable(a)
+    all_sound_events = detect_sound_events(y, sr, a, offset_sec=(args.start or 0.0))
+    sound_events, sound_events_total, sound_events_truncated = filter_sound_events(
+        all_sound_events, args.sound_event_query
+    )
+    summary["soundEvents"] = sound_events
+    summary["soundEventsTotal"] = sound_events_total
+    summary["soundEventsTruncated"] = sound_events_truncated
+    summary["soundEventQuery"] = args.sound_event_query
 
     # 语音转文字：有模型就转，转不了不影响分析结果
     transcript = None
@@ -439,6 +474,10 @@ def main():
         "hop": curves["hop"],
         "refHz": curves["refHz"],
         "summary": summary,
+        "soundEvents": sound_events,
+        "soundEventsTotal": sound_events_total,
+        "soundEventsTruncated": sound_events_truncated,
+        "soundEventQuery": args.sound_event_query,
         "transcript": transcript,
         "segments": segments,
         "transcriptPostprocess": summary.get("transcriptPostprocess"),

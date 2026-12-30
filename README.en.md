@@ -12,9 +12,11 @@ A local audio/video perception layer for DeepSeek Harness agents: verifiable tra
 - **Transcription** — SenseVoice or Whisper, local, with timestamps and default punctuation/simplified-Chinese postprocessing.
 - **Measurements** — pitch, loudness, spectrum, speaking rate, with per-field scope warnings.
 - **Full-length sound map** — `soundMap:true` gives a 2-second grid of loudness, voice presence, median pitch, and likely singing, so a two-hour film can be located before detailed listening.
+- **Sound events** — `soundEvents` lists stable tones (`tone`) and low-level/silence spans (`quiet`), filterable with `soundEventQuery` by kind, frequency, or time; candidates only, with no sound-source verdict.
 - **Anchors** — every text unit points back to seconds in the original audio.
 - **Vision** — video contact sheets, local/remote vision descriptions, OCR; audio/transcript cross-check annotations are not verdicts.
 - **Speaker comparison** — `speaker_compare` compares two explicit audio clips. `speaker_diarize` is an unreliable experimental grouping tool, not a trusted speaker roster.
+- **Experimental diarization hints** — `speaker_diarize` candidates may include overlap spans, anonymous track summaries, and optional same-cluster Q&A conflict hints from aligned lines; still no identity confirmation and the `unverified` / `needs_review` boundary is unchanged.
 
 **Default receipt is a perception summary.** `prosody_analyze` defaults to `detail:"brief"`: `perceptionSummary` (sound kind, transcript usability, changes, a few within-clip descriptors, local pitch-glide hints, limits, and follow-up checks) plus transcript. Pass `detail:"full"` for complete acoustic metrics. `toolbox_analyze` audio also carries `perceptionSummary`.
 
@@ -28,7 +30,7 @@ dsh plugin --profile web add dsh-auris-oculi
 
 Enable it in the DSH plugin panel. Settings and diagnostics live under **Settings → Auris Oculi**; run the environment check first. ffmpeg is the minimum media dependency; prosody analysis also needs Python + librosa. See [installation guide](docs/INSTALL.md) (Chinese).
 
-Current version **0.32.5**; see [CHANGELOG.md](CHANGELOG.md).
+Current version **0.40.0** (release candidate, not yet published to npm); see [CHANGELOG.md](CHANGELOG.md).
 
 ## Eight tools
 

@@ -108,7 +108,7 @@ prosody_analyze({ source: "movie.mp4", soundMap: true }) // 整片 2 秒声音�
 toolbox_analyze({ source: "movie.mp4", only: "audio", soundMap: true })
 ```
 
-**全片声音地图（soundMap）**：`soundMap:true` 是给两小时影片先找歌/找人声的便宜第一遍。按 **2 秒/格** 输出 `soundMap.bins[]`：`start`/`end`、`dbFS`（本格 RMS dBFS）、`voiceRatio`（VAD 非静音帧占比）、`hasVoice`、`f0Median`（有基频帧的中位数，没有就 null）、`singingLike`。同时落一份 `sound-map.csv`（路径在 `soundMap.csvFile`）；`soundMap.singingRuns` 是连续 >=2 格（至少 4 秒）的疑似唱段。`singingLike` 是保守规则粗筛，不是概率；短促唱句可能漏掉，单格只用于定位，不能替代细听或完整分析。地图模式不会生成转写、声纹或 MFCC；挑中后用 `start`/`duration` 再跑正常 `prosody_analyze`。
+**全片声音地图（soundMap）**：`soundMap:true` 是给两小时影片先找歌/找人声的便宜第一遍。按 **2 秒/格** 输出 `soundMap.bins[]`：`start`/`end`、`dbFS`（本格 RMS dBFS）、`voiceRatio`（VAD 非静音帧占比）、`hasVoice`、`f0Median`（有基频帧的中位数，没有就 null）、`singingLike`。同时落一份 `sound-map.csv`（路径在 `soundMap.csvFile`）；`soundMap.singingRuns` 是连续 >=2 格（至少 4 秒）的疑似唱段。`soundMap.events` / 顶层 `soundEvents` 列出声音事件：`kind:"tone"`（`start`/`end`、`freqHz`、`peakRatio`、`note`，稳定频谱峰，不判断是提示音、乐音还是纯音）和 `kind:"quiet"`（低电平/静音段，`medianDb`，不说明原因）。可用 `soundEventQuery` 按 `kind`（tone/quiet）、`minHz`/`maxHz`、`start`/`end`、`limit` 过滤；返回 `soundEventsTotal`/`soundEventsTruncated`，过滤条件也进入复用键。`singingLike` 是保守规则粗筛，不是概率；短促唱句可能漏掉，单格只用于定位，不能替代细听或完整分析。地图模式不会生成转写、声纹或 MFCC；挑中后用 `start`/`duration` 再跑正常 `prosody_analyze`。
 
 默认 `detail:"brief"` 先返回 `perceptionSummary` + 转写，不铺开全部数字。需要完整声学指标时传 `detail:"full"`；此时仍返回下面四组：
 
@@ -305,6 +305,12 @@ speaker_diarize({ source: "meeting.mp4" })
 `needs_review / raw_candidate`（实验性未确认候选），返回受人数约束的原始分组，
 `speakerCount`/`effectiveSpeakerCount` 仍不作为真实人数。候选仍需人工核对时间边界和归属。
 候选失败或过分割也不建议让用户猜人数反复试验。
+
+pyannote 候选成功时还会返回 `overlaps[]`（和 `overlapCount`）：不同匿名候选组在同一时段的相交区间，字段为 `start`/`end`/`duration`/`speakers`/`segmentIds`。它只表示“候选组在这段都有发言”，**不判断真实身份，也不判断谁打断谁**；没有重叠也不等于簇内没有混人。该字段不改变 `unverified` / `needs_review` 边界。
+
+可选 `aligned` 参数接受逐行对齐 JSON（`lines:[{t,text,speaker}]`）。它只做同簇“疑问句→紧跟肯定回答”的结构检查，返回 `qaPairs` / `qaConflicts` / `clusterHints`（行号从 0 开始）。这是候选提示，不是身份或混簇定论；自问自答、反问、转述都可能误报，仍需人工听音核对。
+
+候选成功输出还带 `tracks[]` / `trackCount`：按匿名候选组聚合本文件内的分段、`totalSec`、跨度和 `segmentIds`。`tracks` 的编号只在本次运行内有效，不能当真实身份，也不保证跨文件/跨窗口稳定。
 
 实测：真实 2 人对话被判成 1 人（整段并成一段），单人录音被判成 2 人。
 根因不是聚类算法，是 Resemblyzer 嵌入在这类音频上区分力不足——

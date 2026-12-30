@@ -12,6 +12,15 @@
  *     （brief / full / soundMap）/ toolbox_analyze(only:audio, soundMap) /
  *     speaker_compare / speaker_diarize(pyannote, speakers:2) /
  *     toolbox_job（running + done + list）/ toolbox_cache_clean。
+ *   - 0.40 P1/P2 补充：
+ *     · p1_prosody_sound_event_query_tone / p1_toolbox_analyze_sound_event_query_tone
+ *       —— ffmpeg 合成 2 秒 880Hz/16k/单声道 WAV，用 soundEventQuery 过滤声音事件，
+ *       分别验证 prosody_analyze 与 toolbox_analyze(only:audio) 的
+ *       soundEvents/soundEventsTotal/soundEventsTruncated/soundEventQuery。
+ *     · p2_speaker_diarize_aligned_qa
+ *       —— speaker_diarize(pyannote, speakers:2, aligned:<tmp>/aligned-qa.json)：
+ *       resultStatus 仍为 needs_review，qaPairs/qaConflicts/clusterHints 非空，
+ *       渲染含同簇问答结构冲突/候选组结构提示，且不出现身份确认措辞。
  *   - 跑 client 构建检查脚本；用 mock ctx 调 apply() 捕获路由并实际请求
  *     health / config，并触发 effect 清理回调。
  *
@@ -72,6 +81,10 @@ const BILI_URL = 'https://www.bilibili.com/video/' + BVID
 const SEG_A = path.join(MEDIA_DIR, 'seg_a.mp3')
 const SEG_B = path.join(MEDIA_DIR, 'seg_b.mp3')
 const SEG_C = path.join(MEDIA_DIR, 'seg_c.mp3')
+// P1：ffmpeg 合成的 2 秒 880Hz 纯音（16k 单声道 WAV），每次运行覆盖重建。
+const TONE_WAV = path.join(MEDIA_DIR, 'tone_880.wav')
+// P2：实验性逐行对齐 JSON（同簇疑问句→肯定回答），只用于加结构冲突候选。
+const ALIGNED_JSON = path.join(TMP_ROOT, 'aligned-qa.json')
 
 // ---------------------------------------------------------------------------
 // 1) 隔离环境：必须在 import 插件模块之前设置（paths.js 在模块加载时读 env）
@@ -98,9 +111,30 @@ process.env.XIYOUNG_SENSEVOICE_DIR = SENSEVOICE_DIR
 // runtime.js 用 PATH 找 ffmpeg/ffprobe/yt-dlp
 process.env.PATH = [path.dirname(FFMPEG), path.dirname(YTDLP), process.env.PATH || ''].join(path.delimiter)
 for (const key of ['XIYOUNG_PUNCTUATION_DIR']) delete process.env[key]
-for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy']) {
-  // 网络直连可用时不要带代理；用户 shell 里若设了也统一走临时值
-  if (!process.env[key]) continue
+// 代理：Python / yt-dlp 的 urllib 在 Windows 上会回退读取注册表里的系统代理
+// （HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings\ProxyServer）。
+// 如果那台代理没在监听（代理客户端没开），下载会直接 WinError 10061，而 curl/node 直连明明可用。
+// 因此：调用方没有显式设代理环境变量时强制直连；显式设了 HTTP(S)_PROXY 则保持原样。
+// 注意插件 src/core/runtime.js pythonEnv() 的子进程环境白名单里没有 NO_PROXY（只透传
+// PYTHONPATH 等），所以不能只设 process.env.NO_PROXY：还得用 PYTHONPATH 注入一个
+// sitecustomize.py 给所有 Python 子进程（含 pip 启动器 yt-dlp.exe）设 NO_PROXY。
+const HAS_PROXY_ENV = ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'ALL_PROXY', 'all_proxy']
+  .some((key) => Boolean(process.env[key]))
+let PROXY_SHIM_DIR = null
+if (!HAS_PROXY_ENV) {
+  process.env.NO_PROXY = '*'
+  process.env.no_proxy = '*'
+  PROXY_SHIM_DIR = path.join(TMP_ROOT, 'pyshim-proxy')
+  mkdirSync(PROXY_SHIM_DIR, { recursive: true })
+  writeFileSync(path.join(PROXY_SHIM_DIR, 'sitecustomize.py'), [
+    '# 由 scripts/e2e-diagnostic.mjs 生成：系统注册表代理不可达时让 Python / yt-dlp 走直连。',
+    'import os',
+    "os.environ.setdefault('NO_PROXY', '*')",
+    "os.environ.setdefault('no_proxy', '*')",
+    '',
+  ].join('\n'), 'utf8')
+  const prevPyPath = process.env.PYTHONPATH
+  process.env.PYTHONPATH = PROXY_SHIM_DIR + (prevPyPath ? path.delimiter + prevPyPath : '')
 }
 
 // 临时配置：不读用户真实 config.json；speaker.backend=auto 用于验证自动选择
@@ -137,7 +171,10 @@ const report = {
       XIYOUNG_SENSEVOICE_DIR: SENSEVOICE_DIR,
       XIYOUNG_ANCHOR_ROOT: process.env.XIYOUNG_ANCHOR_ROOT,
       XIYOUNG_LABEL_ROOT: process.env.XIYOUNG_LABEL_ROOT,
+      NO_PROXY: process.env.NO_PROXY || null,
+      PYTHONPATH: process.env.PYTHONPATH || null,
     },
+    proxyBypass: { hasProxyEnv: HAS_PROXY_ENV, forcedNoProxy: !HAS_PROXY_ENV, pythonShimDir: PROXY_SHIM_DIR },
     media: { segA: SEG_A, segB: SEG_B, segC: SEG_C },
   },
   steps: [],
@@ -173,6 +210,12 @@ function renderCheck(tool, args, value) {
   } catch (error) {
     return { ok: false, error: String(error && error.stack ? error.stack : error).slice(0, 1200) }
   }
+}
+
+// 与 renderCheck 同一条渲染链路，但返回完整文本（用于逐字断言渲染里的措辞）。
+function renderFullText(tool, args, value) {
+  const blocks = tool.output && typeof tool.output.render === 'function' ? tool.output.render(args, value) : null
+  return Array.isArray(blocks) ? blocks.map((b) => (b && b.text) || '').join('\n') : String(blocks)
 }
 
 function assert(cond, message) {
@@ -555,6 +598,47 @@ await step('prosody_soundmap', async () => {
   }
 })
 
+await step('p1_prosody_sound_event_query_tone', async () => {
+  // 0.40 P1：声音事件过滤。临时用 ffmpeg 合成 2 秒 880Hz / 16k / 单声道 WAV，
+  // 传 soundEventQuery {kind:'tone', minHz:700, maxHz:1000, limit:1}，
+  // 断言回执 soundEvents 含 tone 且 freqHz≈880，total/truncated/query 正确。
+  const gen = spawnSync(FFMPEG, [
+    '-y', '-hide_banner', '-loglevel', 'error',
+    '-f', 'lavfi', '-i', 'sine=frequency=880:duration=2',
+    '-ar', '16000', '-ac', '1', TONE_WAV,
+  ], { encoding: 'utf8', timeout: 60000 })
+  assert(gen.status === 0 && existsSync(TONE_WAV), 'ffmpeg tone synth failed (exit ' + gen.status + '): ' + tail(gen.stderr, 300))
+  const query = { kind: 'tone', minHz: 700, maxHz: 1000, limit: 1 }
+  const args = { source: TONE_WAV, soundEventQuery: query, reuse: false }
+  const v = await T.prosody_analyze.execute(args)
+  assert(v.ok === true && v.status === 'done', 'prosody not done: ' + v.status + ' ' + (v.error || ''))
+  assert(Array.isArray(v.soundEvents) && v.soundEvents.length > 0, 'soundEvents empty: ' + JSON.stringify(v.soundEvents))
+  const tone = v.soundEvents.find((e) => e && e.kind === 'tone')
+  assert(tone, 'no tone event in soundEvents: ' + JSON.stringify(v.soundEvents))
+  assert(Math.abs(Number(tone.freqHz) - 880) <= 20, 'tone freqHz not ~880: ' + tone.freqHz)
+  assert(v.soundEvents.every((e) => e && e.kind === 'tone'), 'soundEvents not filtered to kind=tone: ' + JSON.stringify(v.soundEvents.map((e) => e && e.kind)))
+  assert(v.soundEvents.length <= 1, 'limit=1 not honored: ' + v.soundEvents.length)
+  assert(v.soundEventsTotal === 1, 'soundEventsTotal expected 1, got ' + v.soundEventsTotal)
+  assert(v.soundEventsTruncated === false, 'soundEventsTruncated expected false, got ' + v.soundEventsTruncated)
+  const q = v.soundEventQuery
+  assert(q && q.kind === 'tone' && q.minHz === 700 && q.maxHz === 1000 && q.limit === 1,
+    'soundEventQuery echo wrong: ' + JSON.stringify(q))
+  const files = existsSync(v.outDir) ? readdirSync(v.outDir) : []
+  return {
+    ok: v.ok, prosodyId: v.prosodyId, status: v.status, source: v.source, duration: v.summary ? v.summary.duration : null,
+    toneWav: { path: TONE_WAV, bytes: statSync(TONE_WAV).size },
+    soundEvents: v.soundEvents, soundEventsTotal: v.soundEventsTotal,
+    soundEventsTruncated: v.soundEventsTruncated, soundEventQuery: v.soundEventQuery,
+    contentClass: v.contentClass, suspectedNonSpeech: v.suspectedNonSpeech,
+    transcript: clipText(v.transcript, 120), outDir: v.outDir, files,
+    render: renderCheck(T.prosody_analyze, args, v),
+    __check: assert(v.ok === true, 'ok') || assert(tone && Math.abs(Number(tone.freqHz) - 880) <= 20, 'freqHz')
+      || assert(v.soundEventsTotal === 1 && v.soundEventsTruncated === false, 'total/truncated')
+      || assert(v.soundEventQuery && v.soundEventQuery.kind === 'tone', 'query echo')
+      || assert(renderCheck(T.prosody_analyze, args, v).ok, 'render failed'),
+  }
+})
+
 await step('speaker_compare_same_file', async () => {
   const args = { a: SEG_A, b: SEG_A }
   let v
@@ -721,6 +805,73 @@ await step('speaker_diarize_pyannote_auto_unverified', async () => {
   }
 })
 
+await step('p2_speaker_diarize_aligned_qa', async () => {
+  // 0.40 P2：aligned 逐行对齐 JSON → 同簇问答结构冲突候选。
+  // aligned 只是实验性提示，不改变 unverified/needs_review 边界，也不给真实身份。
+  // 同簇疑问句→肯定回答（speaker 0）+ 另一个簇的同簇问答（speaker 1），
+  // 保证 qaPairs（含跨簇对）与 qaConflicts（只含同簇对）都非空。
+  writeFileSync(ALIGNED_JSON, JSON.stringify({
+    lines: [
+      { t: 0, text: '是不是这样？', speaker: 0 },
+      { t: 1, text: '对的', speaker: 0 },
+      { t: 2, text: '那你怎么看？', speaker: 1 },
+      { t: 3, text: '可以', speaker: 1 },
+    ],
+  }, null, 2), 'utf8')
+  const args = { source: SEG_B, backend: 'pyannote', speakers: 2, aligned: ALIGNED_JSON, waitSeconds: 300 }
+  const v = await T.speaker_diarize.execute(args)
+  if (v.status !== 'done' && /找不到 diarization 模型/.test(String(v.error || '') + String(v.note || ''))) {
+    return {
+      __status: 'skip',
+      reason: 'pyannote 模型不在 plugin/models（需要 pyannote-segmentation-3-0.onnx + 3dspeaker-eres2net-en.onnx）',
+      status: v.status, error: clipText(v.error, 500), aligned: ALIGNED_JSON,
+    }
+  }
+  assert(v.status === 'done', 'diarize job status: ' + v.status + ' ' + (v.error || v.note || ''))
+  assert(v.ok === true, 'diarize ok: ' + v.ok)
+  // aligned 不改变协议边界：显式 speakers:2 仍应是 needs_review（不是 unverified，也不是“已确认”）。
+  assert(v.resultStatus === 'needs_review', 'resultStatus changed by aligned: ' + v.resultStatus)
+  assert(v.trustworthy === true, 'trustworthy should stay true for verified candidate')
+  assert(Array.isArray(v.overlaps), 'overlaps not array: ' + typeof v.overlaps)
+  assert(Array.isArray(v.tracks), 'tracks not array: ' + typeof v.tracks)
+  assert(v.overlaps.length > 0, 'overlaps empty: cannot render 重叠候选')
+  assert(v.tracks.length > 0, 'tracks empty: cannot render 匿名候选组摘要')
+  assert(Array.isArray(v.qaPairs) && v.qaPairs.length > 0, 'qaPairs empty: ' + JSON.stringify(v.qaPairs))
+  assert(Array.isArray(v.qaConflicts) && v.qaConflicts.length > 0, 'qaConflicts empty: ' + JSON.stringify(v.qaConflicts))
+  const hints = v.clusterHints && typeof v.clusterHints === 'object' ? v.clusterHints : {}
+  const hintKeys = Object.keys(hints)
+  assert(hintKeys.length > 0, 'clusterHints empty: ' + JSON.stringify(hints))
+  // 对应簇：aligned 里同簇问答的簇 id 0 必须出现在 clusterHints。
+  assert(hintKeys.includes('0'), 'clusterHints missing cluster 0: ' + JSON.stringify(hintKeys))
+  assert(v.qaConflicts.every((c) => c && c.sameCluster === true), 'qaConflicts should only contain same-cluster pairs: ' + JSON.stringify(v.qaConflicts))
+  const text = renderFullText(T.speaker_diarize, args, v)
+  for (const needle of ['匿名候选组摘要', '重叠候选', '同簇问答结构冲突', '候选组结构提示']) {
+    assert(text.includes(needle), 'render missing "' + needle + '"')
+  }
+  const forbidden = ['身份已确认', '已验证', '就是同一个人']
+  const hits = forbidden.filter((w) => text.includes(w))
+  assert(hits.length === 0, 'render contains identity confirmation wording: ' + hits.join(' / '))
+  return {
+    ok: v.ok, diarizeId: v.diarizeId, status: v.status, stage: v.stage, duration: v.duration,
+    resultStatus: v.resultStatus, trustworthy: v.trustworthy, diarizeBackend: v.diarizeBackend,
+    aligned: ALIGNED_JSON,
+    overlapsCount: v.overlaps.length, tracksCount: v.tracks.length,
+    tracks: v.tracks.map((t) => ({ speaker: t.speaker, segmentCount: t.segmentCount, totalSec: t.totalSec })),
+    firstOverlap: v.overlaps[0] || null,
+    qaPairsCount: v.qaPairs.length, qaConflictsCount: v.qaConflicts.length,
+    qaPairs: v.qaPairs.slice(0, 4), qaConflicts: v.qaConflicts.slice(0, 4),
+    clusterHints: hints, clusterHintKeys: hintKeys, qaError: v.qaError || null,
+    renderChars: text.length, renderIncludes: { summary: text.includes('匿名候选组摘要'), overlaps: text.includes('重叠候选'), qaConflicts: text.includes('同簇问答结构冲突'), clusterHints: text.includes('候选组结构提示') },
+    renderForbiddenHits: hits,
+    outDir: v.outDir, reportPath: v.reportPath, reportExists: existsSync(v.reportPath || ''),
+    error: clipText(v.error, 300), note: clipText(v.note, 300),
+    render: renderCheck(T.speaker_diarize, args, v),
+    __check: assert(v.resultStatus === 'needs_review', 'needs_review') || assert(v.qaConflicts && v.qaConflicts.length > 0, 'qaConflicts')
+      || assert(hintKeys.includes('0'), 'clusterHints') || assert(hits.length === 0, 'identity wording')
+      || assert(renderCheck(T.speaker_diarize, args, v).ok, 'render failed'),
+  }
+})
+
 await step('toolbox_analyze_audio_only_running_and_done', async () => {
   const args = { source: SEG_C, only: 'audio', reuse: false, waitSeconds: 180 }
   const pending = T.toolbox_analyze.execute(args)
@@ -805,6 +956,45 @@ await step('toolbox_analyze_soundmap', async () => {
     error: v.error, outDir: v.outDir,
     render: renderCheck(T.toolbox_analyze, args, v),
     __check: assert(v.ok === true, 'ok') || assert(v.audio.soundMap && v.audio.soundMap.bins.length > 0, 'soundMap') || assert(renderCheck(T.toolbox_analyze, args, v).ok, 'render failed'),
+  }
+})
+
+await step('p1_toolbox_analyze_sound_event_query_tone', async () => {
+  // 0.40 P1 修复回归：toolbox_analyze 之前没把 --sound-event-query 传给 prosody.py。
+  // 同一条 880Hz 纯音 + 同样的 soundEventQuery，only:'audio' + reuse:false 强制真跑。
+  assert(existsSync(TONE_WAV), 'tone WAV missing (p1_prosody_sound_event_query_tone must run first)')
+  const query = { kind: 'tone', minHz: 700, maxHz: 1000, limit: 1 }
+  const args = { source: TONE_WAV, only: 'audio', soundEventQuery: query, reuse: false, waitSeconds: 180 }
+  const v = await T.toolbox_analyze.execute(args)
+  assert(v.ok === true && v.status === 'done', 'analyze not done: ' + v.status + ' ' + (v.error || ''))
+  assert(v.video === null, 'video should be null with only:audio')
+  assert(v.audio && Array.isArray(v.audio.soundEvents), 'audio.soundEvents missing: ' + JSON.stringify(v.audio && Object.keys(v.audio)))
+  assert(v.audio.soundEvents.length > 0, 'audio.soundEvents empty (--sound-event-query not forwarded to prosody.py?)')
+  const tone = v.audio.soundEvents.find((e) => e && e.kind === 'tone')
+  assert(tone, 'no tone event in audio.soundEvents: ' + JSON.stringify(v.audio.soundEvents))
+  assert(Math.abs(Number(tone.freqHz) - 880) <= 20, 'audio tone freqHz not ~880: ' + tone.freqHz)
+  assert(v.audio.soundEvents.every((e) => e && e.kind === 'tone'), 'audio.soundEvents not filtered to kind=tone: ' + JSON.stringify(v.audio.soundEvents.map((e) => e && e.kind)))
+  assert(v.audio.soundEvents.length <= 1, 'limit=1 not honored: ' + v.audio.soundEvents.length)
+  assert(v.audio.soundEventQuery && v.audio.soundEventQuery.kind === 'tone'
+    && v.audio.soundEventQuery.minHz === 700 && v.audio.soundEventQuery.maxHz === 1000 && v.audio.soundEventQuery.limit === 1,
+    'audio.soundEventQuery empty or wrong: ' + JSON.stringify(v.audio.soundEventQuery))
+  assert(v.audio.soundEventsTotal === 1, 'audio.soundEventsTotal expected 1, got ' + v.audio.soundEventsTotal)
+  assert(v.audio.soundEventsTruncated === false, 'audio.soundEventsTruncated expected false, got ' + v.audio.soundEventsTruncated)
+  assert(v.audio.reused === false, 'expected fresh audio analysis (reuse:false)')
+  return {
+    ok: v.ok, analyzeId: v.analyzeId, status: v.status, source: v.source,
+    audio: {
+      soundEvents: v.audio.soundEvents, soundEventsTotal: v.audio.soundEventsTotal,
+      soundEventsTruncated: v.audio.soundEventsTruncated, soundEventQuery: v.audio.soundEventQuery,
+      reused: v.audio.reused, duration: v.audio.duration,
+      contentClass: v.audio.contentClass, suspectedNonSpeech: v.audio.suspectedNonSpeech,
+      transcript: clipText(v.audio.transcript, 120),
+    },
+    video: v.video, error: v.error, outDir: v.outDir,
+    render: renderCheck(T.toolbox_analyze, args, v),
+    __check: assert(v.ok === true, 'ok') || assert(tone && Math.abs(Number(tone.freqHz) - 880) <= 20, 'freqHz')
+      || assert(v.audio.soundEventQuery && v.audio.soundEventQuery.kind === 'tone', 'soundEventQuery echo')
+      || assert(renderCheck(T.toolbox_analyze, args, v).ok, 'render failed'),
   }
 })
 
@@ -945,6 +1135,84 @@ await step('toolbox_cache_clean_all_final', async () => {
     'speaker_diarize(pyannote, speakers:2) 的实际返回是 resultStatus=needs_review / trustworthy=true（startDiarize 给子进程注入 XIYOUNG_RESULT_VERIFICATION=diarize-v1，且 countSource=call 通过 diarizeReview 的 verified 校验），不是 unverified；unverified 出现在不给 speakers 的自动估计调用（speaker_diarize_pyannote_auto_unverified 步骤）。',
     '本次为验证 pyannote 路径，临时把 handover 的 plugin/models/{pyannote-segmentation-3-0.onnx,3dspeaker-eres2net-en.onnx} 复制到 repo 的 models/（被 .gitignore 的 models/*.onnx 忽略），测完删除；仓库本身 models/ 只有 README.md。',
   ]
+
+  // ---- 0.40 P1/P2 新增步骤的归因与备注 ----
+  const toneProsody = findStep('p1_prosody_sound_event_query_tone')
+  const toneAnalyze = findStep('p1_toolbox_analyze_sound_event_query_tone')
+  const alignedStep = findStep('p2_speaker_diarize_aligned_qa')
+
+  if (toneProsody && toneProsody.status === 'pass' && toneProsody.detail) {
+    const d = toneProsody.detail
+    const t = (d.soundEvents || []).find((e) => e && e.kind === 'tone') || null
+    report.notes.push(
+      '0.40 P1（p1_prosody_sound_event_query_tone）：ffmpeg 合成 2 秒 880Hz/16k/单声道 WAV（' + d.toneWav.path + '），'
+      + 'prosody_analyze 传 soundEventQuery={kind:"tone",minHz:700,maxHz:1000,limit:1} → soundEvents 含 tone，'
+      + 'freqHz=' + (t ? t.freqHz : 'n/a') + 'Hz，soundEventsTotal=' + d.soundEventsTotal
+      + '，soundEventsTruncated=' + d.soundEventsTruncated + '，soundEventQuery 回显=' + JSON.stringify(d.soundEventQuery) + '。'
+    )
+  } else if (toneProsody && toneProsody.status === 'fail') {
+    report.findings.push({
+      id: 'prosody-sound-event-query',
+      severity: 'high',
+      area: 'src/modules/prosody/{tools,jobs}.js + lib/auris/cli.py soundEventQuery/soundEvents',
+      summary: 'prosody_analyze 的 soundEventQuery 过滤没有按预期返回 tone 事件（freqHz≈880、total/truncated/query 回显）。',
+      repro: 'prosody_analyze({ source: <ffmpeg sine 880Hz 2s 16k mono wav>, soundEventQuery: { kind: "tone", minHz: 700, maxHz: 1000, limit: 1 }, reuse: false })',
+      expected: 'soundEvents=[{kind:"tone", freqHz≈880}]、soundEventsTotal=1、soundEventsTruncated=false、soundEventQuery 回显查询',
+      actual: clipText(String(toneProsody.error || JSON.stringify(toneProsody.detail || {})), 800),
+    })
+  }
+
+  if (toneAnalyze && toneAnalyze.status === 'pass' && toneAnalyze.detail) {
+    const a = toneAnalyze.detail.audio || {}
+    const t = (a.soundEvents || []).find((e) => e && e.kind === 'tone') || null
+    report.notes.push(
+      '0.40 P1（p1_toolbox_analyze_sound_event_query_tone）：toolbox_analyze({only:"audio", soundEventQuery:{kind:"tone",minHz:700,maxHz:1000,limit:1}, reuse:false}) '
+      + '的 audio.soundEvents 同样被过滤（freqHz=' + (t ? t.freqHz : 'n/a') + 'Hz，total=' + a.soundEventsTotal
+      + '，truncated=' + a.soundEventsTruncated + '），audio.soundEventQuery 回显=' + JSON.stringify(a.soundEventQuery)
+      + ' → 之前 toolbox_analyze 漏传 --sound-event-query 的问题已修复。'
+    )
+  } else if (toneAnalyze && toneAnalyze.status === 'fail') {
+    report.findings.push({
+      id: 'toolbox-analyze-sound-event-query',
+      severity: 'high',
+      area: 'src/modules/toolbox/analyze.js 音频流水线 --sound-event-query 传参',
+      summary: 'toolbox_analyze(only:"audio", soundEventQuery) 没把过滤后的声音事件带回：audio.soundEvents 为空/未过滤，或 audio.soundEventQuery 为空（--sound-event-query 未传到 prosody.py）。',
+      repro: 'toolbox_analyze({ source: <ffmpeg sine 880Hz 2s 16k mono wav>, only: "audio", soundEventQuery: { kind: "tone", minHz: 700, maxHz: 1000, limit: 1 }, reuse: false })',
+      expected: 'audio.soundEvents 含 1 条 tone（freqHz≈880），audio.soundEventQuery 回显查询，audio.soundEventsTotal=1',
+      actual: clipText(String(toneAnalyze.error || JSON.stringify(toneAnalyze.detail || {})), 800),
+    })
+  }
+
+  if (alignedStep && alignedStep.status === 'pass' && alignedStep.detail) {
+    const d = alignedStep.detail
+    report.notes.push(
+      '0.40 P2（p2_speaker_diarize_aligned_qa）：speaker_diarize(pyannote, speakers:2, aligned:' + d.aligned + ') '
+      + '的 resultStatus 仍为 ' + d.resultStatus + '（aligned 只加同簇问答结构冲突候选，不改变 unverified/needs_review 边界）；'
+      + 'overlaps=' + d.overlapsCount + ' 段、tracks=' + d.tracksCount + ' 组、qaPairs=' + d.qaPairsCount
+      + '、qaConflicts=' + d.qaConflictsCount + '、clusterHints 簇=' + JSON.stringify(d.clusterHintKeys)
+      + '；渲染含 匿名候选组摘要/重叠候选/同簇问答结构冲突/候选组结构提示，且无身份确认措辞。'
+    )
+  } else if (alignedStep && alignedStep.status === 'fail') {
+    report.findings.push({
+      id: 'diarize-aligned-qa-hints',
+      severity: 'medium',
+      area: 'src/modules/speakers/{jobs,render,tools}.js + lib/speaker_diarize.py attach_qa_hints',
+      summary: 'speaker_diarize 的 aligned 逐行对齐 JSON 没有产出/渲染同簇问答结构冲突候选，或改变了 resultStatus 边界/渲染出现身份确认措辞。',
+      repro: 'speaker_diarize({ source: seg_b.mp3, backend: "pyannote", speakers: 2, aligned: <aligned-qa.json with 同簇疑问句→肯定回答> })',
+      expected: 'resultStatus=needs_review；overlaps/tracks 为数组；qaPairs/qaConflicts 非空；clusterHints 含簇 "0"；渲染含 匿名候选组摘要/重叠候选/同簇问答结构冲突/候选组结构提示，且不含 身份已确认/已验证/就是同一个人',
+      actual: clipText(String(alignedStep.error || JSON.stringify(alignedStep.detail || {})), 800),
+    })
+  }
+
+  if (report.meta.proxyBypass && report.meta.proxyBypass.forcedNoProxy) {
+    report.notes.push(
+      '环境（本次运行）：shell 里没有 HTTP(S)_PROXY，但 Windows 注册表 ProxyEnable=1 / ProxyServer=127.0.0.1:7892 且该端口无人监听；'
+      + 'Python/yt-dlp 的 urllib 会回退读注册表代理 → media_clip(B 站 URL) 报 WinError 10061（curl/node 直连正常）。'
+      + '脚本因此在「无显式代理环境变量」时强制直连：process.env.NO_PROXY=*，并用 PYTHONPATH 注入 '
+      + report.meta.proxyBypass.pythonShimDir + '/sitecustomize.py（插件 pythonEnv() 白名单不含 NO_PROXY，只透传 PYTHONPATH；'
+      + 'yt-dlp.exe 是 pip 的 Python 启动器，同样吃这个 shim）。未改系统代理设置。'
+    )
+  }
 }
 
 const counts = { pass: 0, fail: 0, skip: 0 }

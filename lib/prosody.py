@@ -79,7 +79,10 @@ from auris.changes import (
     summarize_segments, detect_changes, summarize_changes, _osc_spans, mark_glide_overlap,
     _pitch_glides, segment_summary,
 )
-from auris.sound_map import _bin_pitch_jitter, build_sound_map, write_sound_map_csv
+from auris.sound_map import (
+    _bin_pitch_jitter, build_sound_map, write_sound_map_csv,
+    detect_tonal_events, filter_sound_events, detect_quiet_events, detect_sound_events,
+)
 from auris.cli import main
 
 

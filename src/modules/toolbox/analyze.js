@@ -315,6 +315,7 @@ async function startAnalyze(source, options = {}) {
       duration: options.duration,
       noTranscribe: options.noTranscribe === true,
       soundMap: options.soundMap === true,
+      soundEventQuery: options.soundEventQuery,
     })
     const found = await findProsodyReuse({
       sourcePath: actualSource,
@@ -349,6 +350,7 @@ async function startAnalyze(source, options = {}) {
       if (audioOptions.duration !== null) audioArgs.push('--duration', String(audioOptions.duration))
       if (audioOptions.noTranscribe) audioArgs.push('--no-transcribe')
       if (audioOptions.soundMap) audioArgs.push('--sound-map')
+      if (audioOptions.soundEventQuery) audioArgs.push('--sound-event-query', JSON.stringify(audioOptions.soundEventQuery))
       const child = spawn(PYTHON, audioArgs, {
         cwd: ANALYZE_ROOT,
         env: pythonEnv(modelEnvOverrides(options)),
@@ -642,6 +644,10 @@ function analyzeToolResult(job) {
     audio: audio ? {
       perceptionSummary: audioPerception,
       soundMap: (summary && summary.soundMap) || null,
+      soundEvents: (audio && audio.soundEvents) || (summary && summary.soundEvents) || [],
+      soundEventsTotal: (audio && audio.soundEventsTotal) ?? (summary && summary.soundEventsTotal) ?? ((audio && audio.soundEvents) || (summary && summary.soundEvents) || []).length,
+      soundEventsTruncated: Boolean((audio && audio.soundEventsTruncated) ?? (summary && summary.soundEventsTruncated)),
+      soundEventQuery: (audio && audio.soundEventQuery) || (summary && summary.soundEventQuery) || null,
       transcript: audio.transcript || null,
       transcriptStatus: audio.transcriptStatus || (summary && summary.transcriptStatus) || null,
       segments: Array.isArray(audio.segments) ? audio.segments : [],

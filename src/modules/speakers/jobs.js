@@ -93,6 +93,8 @@ function startDiarize(source, options = {}) {
   // 2026-12-01：后端可选。不传就用环境变量里的 speaker.diarizeBackend，
   // 默认 resemblyzer——老行为完全不变。
   if (resolvedBackend) args.push('--backend', resolvedBackend)
+  // 子进程 cwd 是 DIARIZE_ROOT，相对路径会找不到文件；统一归一化为绝对路径。
+  if (options.aligned) args.push('--aligned', path.resolve(String(options.aligned)))
   // 已知说话人数：调用参数优先，其次读配置，0/不填 = 自动估计。
   // pyannote 后端对人数提示很敏感：自动估计会严重过分割。
   const nspk = Number(options.speakers) || Number(cfg('speaker', 'diarizeSpeakers', 0) || 0)

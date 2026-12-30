@@ -1,8 +1,8 @@
 {
   "meta": {
     "task": "task-5 Bilibili 端到端功能诊断",
-    "startedAt": "2026-12-29T15:04:53.909Z",
-    "finishedAt": "2026-12-29T15:06:06.097Z",
+    "startedAt": "2026-12-30T09:01:48.585Z",
+    "finishedAt": "2026-12-30T09:03:11.914Z",
     "repo": "E:\\dsh-auris-oculi",
     "baseline": null,
     "gitHead": null,
@@ -21,7 +21,14 @@
       "XIYOUNG_YTDLP": "C:\\Users\\Young\\.dsh\\plugins-data\\xiyoung-tools\\bin\\yt-dlp.exe",
       "XIYOUNG_SENSEVOICE_DIR": "C:\\Users\\Young\\.dsh\\speech-to-text\\sensevoice\\models\\sensevoice-onnx",
       "XIYOUNG_ANCHOR_ROOT": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\anchors",
-      "XIYOUNG_LABEL_ROOT": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\labels"
+      "XIYOUNG_LABEL_ROOT": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\labels",
+      "NO_PROXY": "*",
+      "PYTHONPATH": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\pyshim-proxy"
+    },
+    "proxyBypass": {
+      "hasProxyEnv": false,
+      "forcedNoProxy": true,
+      "pythonShimDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\pyshim-proxy"
     },
     "media": {
       "segA": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\media\\seg_a.mp3",
@@ -44,7 +51,7 @@
     {
       "name": "toolbox_doctor",
       "status": "pass",
-      "ms": 4396,
+      "ms": 4249,
       "detail": {
         "ok": true,
         "dependencies": {
@@ -133,7 +140,7 @@
     {
       "name": "client_build_check",
       "status": "pass",
-      "ms": 37,
+      "ms": 41,
       "detail": {
         "exitCode": 0,
         "signal": null,
@@ -144,7 +151,7 @@
     {
       "name": "client_test_build",
       "status": "pass",
-      "ms": 579,
+      "ms": 560,
       "detail": {
         "exitCode": 0,
         "signal": null,
@@ -236,12 +243,12 @@
     {
       "name": "media_clip_local",
       "status": "pass",
-      "ms": 8266,
+      "ms": 8232,
       "detail": {
         "ok": true,
-        "clipId": "20261229150459-87989cbb",
+        "clipId": "20261230090153-5aac4fb6",
         "status": "done",
-        "outputPath": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\clips\\20261229150459-87989cbb\\e2e-local-a.mp3",
+        "outputPath": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\clips\\20261230090153-5aac4fb6\\e2e-local-a.mp3",
         "outputName": "e2e-local-a.mp3",
         "outputBytes": 721811,
         "start": 0,
@@ -260,14 +267,14 @@
         },
         "error": null,
         "logTail": [
-          "size=     512kB time=00:00:24.05 bitrate= 174.3kbits/s speed=  48x",
-          "size=     705kB time=00:00:30.01 bitrate= 192.4kbits/s speed=48.2x",
+          "size=     512kB time=00:00:24.13 bitrate= 173.8kbits/s speed=48.3x",
+          "size=     705kB time=00:00:30.01 bitrate= 192.4kbits/s speed=48.4x",
           "video:0kB audio:704kB subtitle:0kB other streams:0kB global headers:0kB muxing overhead: 0.115399%",
           "[clip] 完成 e2e-local-a.mp3（705 KB）",
-          "[clip] 已交给韵律分析：20261229150459-c74a5012"
+          "[clip] 已交给韵律分析：20261230090154-981d8af6"
         ],
         "autoProsody": {
-          "id": "20261229150459-c74a5012",
+          "id": "20261230090154-981d8af6",
           "kind": "prosody",
           "status": "done",
           "ok": true,
@@ -278,17 +285,17 @@
         "render": {
           "ok": true,
           "chars": 146,
-          "head": "已截取：e2e-local-a.mp3（705 KB）\nE:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\clips\\20261229150459-87989cbb\\e2e-local-a.mp3"
+          "head": "已截取：e2e-local-a.mp3（705 KB）\nE:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\clips\\20261230090153-5aac4fb6\\e2e-local-a.mp3"
         }
       }
     },
     {
       "name": "prosody_full_fresh",
       "status": "pass",
-      "ms": 7408,
+      "ms": 6598,
       "detail": {
         "ok": true,
-        "prosodyId": "20261229150507-1a011523",
+        "prosodyId": "20261230090201-46c929e3",
         "status": "done",
         "detail": "full",
         "reused": false,
@@ -334,6 +341,10 @@
           "voicedRuns",
           "transcript",
           "segments",
+          "soundEvents",
+          "soundEventsTotal",
+          "soundEventsTruncated",
+          "soundEventQuery",
           "transcriptPostprocess",
           "rawTranscriptChars",
           "speakerLabelNote",
@@ -385,7 +396,7 @@
           "dim": 256
         },
         "speakerError": null,
-        "outDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\prosody\\20261229150507-1a011523",
+        "outDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\prosody\\20261230090201-46c929e3",
         "files": [
           "anchors.json",
           "decoded.wav",
@@ -397,23 +408,23 @@
         ],
         "render": {
           "ok": true,
-          "chars": 2976,
-          "head": "韵律分析完成（20261229150507-1a011523）：30.01 秒\n【感知摘要】\n- 声音类型：人声说话。\n- 时长：约 30.0 秒；转写分段：5 个。\n- 转写：可用（自动识别；引用前核对原音频）；文字后处理：降级保留原文。\n- 变化点：共 2 处（停顿 2 次）。\n  首个变化点：5.18 秒，停顿 0.5 秒。\n- 本段语速：约 4.7 字/秒（仅本段内描述，不直接等于“说话快/慢”）。\n- 本段静音占比：约 12%。\n- 局部音高：7 次 ≥3 半音滑移，↑0/↓7，最大 8 半音，4.74–4.96s ↓3.5；完整基频/振荡/全部滑移看 detail:\"full\"。\n- 边界：这些是自动转写和声学测量得到的可核对描述，不是完整听感。 不能据此判断情绪、态度、身份、真实说话人数或跨设备嗓音质量。 本段语速、静音占比等只描述这段录音；不能直接当作跨录音比较。 静音占比 …[+2576 chars]"
+          "chars": 3058,
+          "head": "韵律分析完成（20261230090201-46c929e3）：30.01 秒\n【感知摘要】\n- 声音类型：人声说话。\n- 时长：约 30.0 秒；转写分段：5 个。\n- 转写：可用（自动识别；引用前核对原音频）；文字后处理：降级保留原文。\n- 变化点：共 2 处（停顿 2 次）。\n  首个变化点：5.18 秒，停顿 0.5 秒。\n- 本段语速：约 4.7 字/秒（仅本段内描述，不直接等于“说话快/慢”）。\n- 本段静音占比：约 12%。\n- 局部音高：7 次 ≥3 半音滑移，↑0/↓7，最大 8 半音，4.74–4.96s ↓3.5；完整基频/振荡/全部滑移看 detail:\"full\"。\n- 边界：这些是自动转写和声学测量得到的可核对描述，不是完整听感。 不能据此判断情绪、态度、身份、真实说话人数或跨设备嗓音质量。 本段语速、静音占比等只描述这段录音；不能直接当作跨录音比较。 静音占比 …[+2658 chars]"
         }
       }
     },
     {
       "name": "prosody_brief_reused",
       "status": "pass",
-      "ms": 19,
+      "ms": 13,
       "detail": {
         "ok": true,
-        "prosodyId": "20261229150514-058c09f4",
+        "prosodyId": "20261230090208-7534c10e",
         "status": "done",
         "detail": "brief",
         "reused": true,
-        "reuseKey": "cee25ff1f05be53b99fc6b68f59ff74050343e38fbedb7ee3f33e9fd9392c88d",
-        "reuseFromJob": "20261229150507-1a011523",
+        "reuseKey": "e7c9cc558dbdd7507500d9559b0fa8639f4c0e094c4e27cabd78cbacddfbd45f",
+        "reuseFromJob": "20261230090201-46c929e3",
         "perceptionSummaryKeys": [
           "version",
           "kind",
@@ -432,23 +443,23 @@
         "transcript": "嗯，旁边有一个小城叫利川，他呢要宣传自己，嗯，于是他就人家也是花钱打广告。结果最后这好事办成坏事儿，利川的这个旅游局长什么的，现在已经公开向重庆道歉。但是呢他觉得我很委。我很委屈，他说纯粹是因为今天的中国人忘记了中华语言文字的真谛，却用了什么？却用了什么网络的语言去理解之我们的本意，他们的本意就说我靠重庆呃，什么。",
         "render": {
           "ok": true,
-          "chars": 987,
-          "head": "韵律分析完成（20261229150514-058c09f4）：30.01 秒\n♻ 本次结果由同内容、同条件的已分析结果复用（key：cee25ff1f05be53b99fc6b68f59ff74050343e38fbedb7ee3f33e9fd9392c88d，来源任务：20261229150507-1a011523）\n【感知摘要】\n- 声音类型：人声说话。\n- 时长：约 30.0 秒；转写分段：5 个。\n- 转写：可用（自动识别；引用前核对原音频）；文字后处理：降级保留原文。\n- 变化点：共 2 处（停顿 2 次）。\n  首个变化点：5.18 秒，停顿 0.5 秒。\n- 本段语速：约 4.7 字/秒（仅本段内描述，不直接等于“说话快/慢”）。\n- 本段静音占比：约 12%。\n- 局部音高：7 次 ≥3 半音滑移，↑0/↓7，最大 8 半音，4.74–4.96s ↓3.5；完整基频/振荡 …[+587 chars]"
+          "chars": 1069,
+          "head": "韵律分析完成（20261230090208-7534c10e）：30.01 秒\n♻ 本次结果由同内容、同条件的已分析结果复用（key：e7c9cc558dbdd7507500d9559b0fa8639f4c0e094c4e27cabd78cbacddfbd45f，来源任务：20261230090201-46c929e3）\n【感知摘要】\n- 声音类型：人声说话。\n- 时长：约 30.0 秒；转写分段：5 个。\n- 转写：可用（自动识别；引用前核对原音频）；文字后处理：降级保留原文。\n- 变化点：共 2 处（停顿 2 次）。\n  首个变化点：5.18 秒，停顿 0.5 秒。\n- 本段语速：约 4.7 字/秒（仅本段内描述，不直接等于“说话快/慢”）。\n- 本段静音占比：约 12%。\n- 局部音高：7 次 ≥3 半音滑移，↑0/↓7，最大 8 半音，4.74–4.96s ↓3.5；完整基频/振荡 …[+669 chars]"
         }
       }
     },
     {
       "name": "prosody_soundmap",
       "status": "pass",
-      "ms": 4037,
+      "ms": 4051,
       "detail": {
         "ok": true,
-        "prosodyId": "20261229150514-a7a98e08",
+        "prosodyId": "20261230090208-367d502f",
         "status": "done",
         "soundMap": {
           "bins": 16,
           "binSec": 2,
-          "csvFile": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\prosody\\20261229150514-a7a98e08\\sound-map.csv",
+          "csvFile": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\prosody\\20261230090208-367d502f\\sound-map.csv",
           "firstBin": {
             "start": 0,
             "end": 2,
@@ -469,18 +480,73 @@
           "prosody.json",
           "sound-map.csv"
         ],
-        "outDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\prosody\\20261229150514-a7a98e08",
+        "outDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\prosody\\20261230090208-367d502f",
         "render": {
           "ok": true,
-          "chars": 555,
-          "head": "【全片声音地图】2 秒/格，共 16 格；完整表在 soundMap.bins（CSV：E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\prosody\\20261229150514-a7a98e08\\sound-map.csv）。\n- 有人声：15/16 格；响度中位 -17.1 dBFS；基频中位 136.4 Hz。\n- 疑似在唱：2 段：\n  00:06–00:12（3 格） 响度 -17.0 dBFS · 有人声 3/3 · 基频 154.7 Hz\n  00:18–00:24（3 格） 响度 -16.2 dBFS · 有人声 3/3 · 基频 146.0 Hz\n- 提示：2 秒一格。dbFS 是本格 RMS 的 dBFS；voiceRatio 是 VAD 非静音帧占比；f0Median  …[+155 chars]"
+          "chars": 637,
+          "head": "【全片声音地图】2 秒/格，共 16 格；完整表在 soundMap.bins（CSV：E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\prosody\\20261230090208-367d502f\\sound-map.csv）。\n- 有人声：15/16 格；响度中位 -17.1 dBFS；基频中位 136.4 Hz。\n- 声音事件：1 处\n  [tone] 29.15–29.25s 156.2 Hz（峰占比 0.33）  稳定频谱峰；可能是提示音、乐音或纯音，不能据此判断声源。\n- 疑似在唱：2 段：\n  00:06–00:12（3 格） 响度 -17.0 dBFS · 有人声 3/3 · 基频 154.7 Hz\n  00:18–00:24（3 格） 响度 -16.2 dBFS · 有人声  …[+237 chars]"
+        }
+      }
+    },
+    {
+      "name": "p1_prosody_sound_event_query_tone",
+      "status": "pass",
+      "ms": 4880,
+      "detail": {
+        "ok": true,
+        "prosodyId": "20261230090212-3d14a7fe",
+        "status": "done",
+        "source": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\media\\tone_880.wav",
+        "duration": 2.01,
+        "toneWav": {
+          "path": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\media\\tone_880.wav",
+          "bytes": 64078
+        },
+        "soundEvents": [
+          {
+            "kind": "tone",
+            "start": 0,
+            "end": 2,
+            "freqHz": 882.8,
+            "peakRatio": 0.563,
+            "note": "稳定频谱峰；可能是提示音、乐音或纯音，不能据此判断声源。"
+          }
+        ],
+        "soundEventsTotal": 1,
+        "soundEventsTruncated": false,
+        "soundEventQuery": {
+          "kind": "tone",
+          "minHz": 700,
+          "maxHz": 1000,
+          "limit": 1
+        },
+        "contentClass": {
+          "kind": "nonSpeech",
+          "trustworthy": false,
+          "note": "整段不像人声，下面的数字不可信"
+        },
+        "suspectedNonSpeech": true,
+        "transcript": null,
+        "outDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\prosody\\20261230090212-3d14a7fe",
+        "files": [
+          "anchors.json",
+          "decoded.wav",
+          "job.json",
+          "job.log",
+          "prosody.json",
+          "prosody.md"
+        ],
+        "render": {
+          "ok": true,
+          "chars": 725,
+          "head": "⚠ 疑似非人声——以下只是诊断摘要，不能当人声数据用\n  · 基频跨度只有 0.00 半音，整段音高几乎不动（人声通常在 5 个半音以上）\n  · 整段状态切换 0.00 次/秒（人声通常 1.5-3.6），说明没有换气、没有辅音、没有停顿\n  · 语音转写为空或只有标点\n\n韵律分析完成（20261230090212-3d14a7fe）：2.01 秒\n【感知摘要】\n- 声音类型：疑似非人声/噪声。\n- 时长：约 2.0 秒；转写分段：1 个。\n- 转写：不可用或未生成（只有标点或语气词）。\n- 变化点：共 1 处（停顿 1 次）。\n  首个变化点：0 秒，停顿 2.0 秒。\n- 本段语速：约 1.3 字/秒（仅本段内描述，不直接等于“说话快/慢”）。\n- 本段静音占比：约 100%。\n- 局部音高：未检测到 ≥3 半音滑移；完整基频/振荡/全部滑移看 detail:\"full\"。\n- 边界 …[+325 chars]"
         }
       }
     },
     {
       "name": "speaker_compare_same_file",
       "status": "pass",
-      "ms": 3347,
+      "ms": 3141,
       "detail": {
         "ok": true,
         "backend": "resemblyzer",
@@ -542,7 +608,7 @@
     {
       "name": "speaker_compare_different_segments",
       "status": "pass",
-      "ms": 3329,
+      "ms": 3149,
       "detail": {
         "ok": true,
         "backend": "resemblyzer",
@@ -604,7 +670,7 @@
     {
       "name": "speaker_compare_campplus",
       "status": "skip",
-      "ms": 671,
+      "ms": 624,
       "detail": {
         "reason": "CAM++ 真实模型文件缺失：plugin/models 下只有 pyannote/eres2net 两个 diarize 模型，没有 campplus；skip 为预期",
         "toolError": "speaker_compare: 说话人嵌入算不出来",
@@ -618,7 +684,7 @@
     {
       "name": "speaker_compare_resemblyzer_torch_shim",
       "status": "pass",
-      "ms": 6625,
+      "ms": 6468,
       "detail": {
         "sameFile": {
           "backend": "resemblyzer",
@@ -647,10 +713,10 @@
     {
       "name": "speaker_diarize_pyannote_speakers2",
       "status": "pass",
-      "ms": 5493,
+      "ms": 5478,
       "detail": {
         "ok": true,
-        "diarizeId": "20261229150532-b3826e95",
+        "diarizeId": "20261230090230-8922e461",
         "status": "done",
         "stage": "已完成",
         "duration": 30,
@@ -712,30 +778,30 @@
         ],
         "error": null,
         "note": "已返回实验性分组候选，不能当作最终归属或人数结论；请人工核对。",
-        "outDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\diarize\\20261229150532-b3826e95",
-        "reportPath": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\diarize\\20261229150532-b3826e95\\diarization.md",
+        "outDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\diarize\\20261230090230-8922e461",
+        "reportPath": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\diarize\\20261230090230-8922e461\\diarization.md",
         "reportExists": true,
         "logTail": [
           "[diar] 后端：pyannote（sherpa-onnx）",
           "[diar] 时长 30.00 秒",
           "[diar] 分离中（模型推理，CPU 较慢，10 分钟音频约 3 分钟）...",
-          "[diar] 已写 E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\diarize\\20261229150532-b3826e95\\diarization.json",
-          "[diar] 已写 E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\diarize\\20261229150532-b3826e95\\diarization.md",
+          "[diar] 已写 E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\diarize\\20261230090230-8922e461\\diarization.json",
+          "[diar] 已写 E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\diarize\\20261230090230-8922e461\\diarization.md",
           "[diar] done"
         ],
         "render": {
           "ok": true,
-          "chars": 526,
-          "head": "实验性候选分组（非最终归属，非核实人数）\n已返回实验性分组候选，不能当作最终归属或人数结论；请人工核对。\n\n⚠ 解释与限制（不要据此确认真实人数）：\n  · 实验性候选分组；不是已核对的发言人名单。要比较两个指定的声音，用 speaker_compare。\n  · 分组数与候选归属未经人工核验，不能当作真实人数或发言人名单；判断两个指定声音请用 speaker_compare。\n\n  0.03s – 7.91s  候选组 1\n  0.03s – 1.58s  候选组 2\n  3.15s – 4.76s  候选组 2\n  9.35s – 29.97s  候选组 1\n  12.42s – 12.86s  候选组 2\n  21.48s – 21.82s  候选组 2\n\n候选时间边界和人数须人工核对，不是确定的说话人名单；要比较两条明确音频，用 speaker_compare。\n原始诊断文件：E: …[+126 chars]"
+          "chars": 773,
+          "head": "实验性候选分组（非最终归属，非核实人数）\n已返回实验性分组候选，不能当作最终归属或人数结论；请人工核对。\n\n⚠ 解释与限制（不要据此确认真实人数）：\n  · 实验性候选分组；不是已核对的发言人名单。要比较两个指定的声音，用 speaker_compare。\n  · 分组数与候选归属未经人工核验，不能当作真实人数或发言人名单；判断两个指定声音请用 speaker_compare。\n\n匿名候选组摘要（不是身份；编号只在本次运行内有效）：\n  候选组 1：2 段，共 28.5 秒，跨度 0.03–29.97s\n  候选组 2：4 段，共 3.9 秒，跨度 0.03–21.82s\n\n  0.03s – 7.91s  候选组 1\n  0.03s – 1.58s  候选组 2\n  3.15s – 4.76s  候选组 2\n  9.35s – 29.97s  候选组 1\n  12.42s – 12.86 …[+373 chars]"
         }
       }
     },
     {
       "name": "speaker_diarize_pyannote_auto_unverified",
       "status": "pass",
-      "ms": 2741,
+      "ms": 2733,
       "detail": {
-        "elapsedMs": 2741,
+        "elapsedMs": 2731,
         "waitSeconds": 10,
         "waitedFullTimeout": false,
         "ok": false,
@@ -770,11 +836,146 @@
       }
     },
     {
+      "name": "p2_speaker_diarize_aligned_qa",
+      "status": "pass",
+      "ms": 5482,
+      "detail": {
+        "ok": true,
+        "diarizeId": "20261230090238-65eca284",
+        "status": "done",
+        "stage": "已完成",
+        "duration": 30,
+        "resultStatus": "needs_review",
+        "trustworthy": true,
+        "diarizeBackend": "pyannote",
+        "aligned": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\aligned-qa.json",
+        "overlapsCount": 4,
+        "tracksCount": 2,
+        "tracks": [
+          {
+            "speaker": 0,
+            "segmentCount": 2,
+            "totalSec": 28.5
+          },
+          {
+            "speaker": 1,
+            "segmentCount": 4,
+            "totalSec": 3.94
+          }
+        ],
+        "firstOverlap": {
+          "start": 0.03,
+          "end": 1.58,
+          "duration": 1.55,
+          "speakers": [
+            0,
+            1
+          ],
+          "segmentIds": [
+            0,
+            1
+          ],
+          "note": "候选组重叠；只表示两个匿名候选组在同一时段有发言，不判断真实身份或谁打断谁。"
+        },
+        "qaPairsCount": 2,
+        "qaConflictsCount": 2,
+        "qaPairs": [
+          {
+            "questionId": 0,
+            "answerId": 1,
+            "questionText": "是不是这样？",
+            "answerText": "对的",
+            "questionCluster": 0,
+            "answerCluster": 0,
+            "sameCluster": true,
+            "reason": "qa_adjacency_same_cluster"
+          },
+          {
+            "questionId": 2,
+            "answerId": 3,
+            "questionText": "那你怎么看？",
+            "answerText": "可以",
+            "questionCluster": 1,
+            "answerCluster": 1,
+            "sameCluster": true,
+            "reason": "qa_adjacency_same_cluster"
+          }
+        ],
+        "qaConflicts": [
+          {
+            "questionId": 0,
+            "answerId": 1,
+            "questionText": "是不是这样？",
+            "answerText": "对的",
+            "questionCluster": 0,
+            "answerCluster": 0,
+            "sameCluster": true,
+            "reason": "qa_adjacency_same_cluster"
+          },
+          {
+            "questionId": 2,
+            "answerId": 3,
+            "questionText": "那你怎么看？",
+            "answerText": "可以",
+            "questionCluster": 1,
+            "answerCluster": 1,
+            "sameCluster": true,
+            "reason": "qa_adjacency_same_cluster"
+          }
+        ],
+        "clusterHints": {
+          "0": {
+            "acousticCluster": "0",
+            "mixed": true,
+            "reason": "qa_adjacency_same_cluster",
+            "lineIds": [
+              0,
+              1
+            ],
+            "note": "同一匿名候选簇内出现疑问句→肯定回答；可能是混簇，不确认真实身份。"
+          },
+          "1": {
+            "acousticCluster": "1",
+            "mixed": true,
+            "reason": "qa_adjacency_same_cluster",
+            "lineIds": [
+              2,
+              3
+            ],
+            "note": "同一匿名候选簇内出现疑问句→肯定回答；可能是混簇，不确认真实身份。"
+          }
+        },
+        "clusterHintKeys": [
+          "0",
+          "1"
+        ],
+        "qaError": null,
+        "renderChars": 1016,
+        "renderIncludes": {
+          "summary": true,
+          "overlaps": true,
+          "qaConflicts": true,
+          "clusterHints": true
+        },
+        "renderForbiddenHits": [],
+        "outDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\diarize\\20261230090238-65eca284",
+        "reportPath": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\diarize\\20261230090238-65eca284\\diarization.md",
+        "reportExists": true,
+        "error": null,
+        "note": "已返回实验性分组候选，不能当作最终归属或人数结论；请人工核对。",
+        "render": {
+          "ok": true,
+          "chars": 1016,
+          "head": "实验性候选分组（非最终归属，非核实人数）\n已返回实验性分组候选，不能当作最终归属或人数结论；请人工核对。\n\n⚠ 解释与限制（不要据此确认真实人数）：\n  · 实验性候选分组；不是已核对的发言人名单。要比较两个指定的声音，用 speaker_compare。\n  · 分组数与候选归属未经人工核验，不能当作真实人数或发言人名单；判断两个指定声音请用 speaker_compare。\n\n匿名候选组摘要（不是身份；编号只在本次运行内有效）：\n  候选组 1：2 段，共 28.5 秒，跨度 0.03–29.97s\n  候选组 2：4 段，共 3.9 秒，跨度 0.03–21.82s\n\n  0.03s – 7.91s  候选组 1\n  0.03s – 1.58s  候选组 2\n  3.15s – 4.76s  候选组 2\n  9.35s – 29.97s  候选组 1\n  12.42s – 12.86 …[+616 chars]"
+        }
+      }
+    },
+    {
       "name": "toolbox_analyze_audio_only_running_and_done",
       "status": "pass",
-      "ms": 7335,
+      "ms": 7324,
       "detail": {
-        "analyzeId": "20261229150540-46c4674b",
+        "analyzeId": "20261230090244-47e7b86d",
         "status": "done",
         "title": null,
         "uploader": null,
@@ -813,7 +1014,7 @@
         "video": null,
         "error": null,
         "note": null,
-        "outDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\analyze\\20261229150540-46c4674b",
+        "outDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\analyze\\20261230090244-47e7b86d",
         "listWhileRunning": {
           "count": 1,
           "runningFound": true
@@ -821,7 +1022,7 @@
         "toolboxJobWhileRunning": {
           "ok": false,
           "kind": "analyze",
-          "id": "20261229150540-46c4674b",
+          "id": "20261230090244-47e7b86d",
           "status": "running",
           "stage": "准备中",
           "progress": {
@@ -835,7 +1036,7 @@
         "toolboxJobAfterDone": {
           "ok": true,
           "kind": "analyze",
-          "id": "20261229150540-46c4674b",
+          "id": "20261230090244-47e7b86d",
           "status": "done",
           "stage": "已完成"
         },
@@ -849,14 +1050,14 @@
     {
       "name": "toolbox_analyze_audio_reuse",
       "status": "pass",
-      "ms": 18,
+      "ms": 25,
       "detail": {
-        "analyzeId": "20261229150548-423b7124",
+        "analyzeId": "20261230090251-80277dd0",
         "status": "done",
         "audio": {
           "reused": true,
-          "reuseKey": "cee25ff1f05be53b99fc6b68f59ff74050343e38fbedb7ee3f33e9fd9392c88d",
-          "reuseFromJob": "20261229150507-1a011523",
+          "reuseKey": "e7c9cc558dbdd7507500d9559b0fa8639f4c0e094c4e27cabd78cbacddfbd45f",
+          "reuseFromJob": "20261230090201-46c929e3",
           "duration": 30.01,
           "f0Median": 135.18756939162452,
           "perceptionSummaryKeys": [
@@ -877,24 +1078,24 @@
           "transcriptStatus": "ok"
         },
         "error": null,
-        "outDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\analyze\\20261229150548-423b7124",
+        "outDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\analyze\\20261230090251-80277dd0",
         "render": {
           "ok": true,
-          "chars": 1035,
-          "head": "分析完成：seg_a.mp3\n\n【声音】\n  ♻ 复用已有声音结果（来源任务 20261229150507-1a011523，key cee25ff1f05be53b99fc6b68f59ff74050343e38fbedb7ee3f33e9fd9392c88d）\n  【感知摘要】\n  - 声音类型：人声说话。\n  - 时长：约 30.0 秒；转写分段：5 个。\n  - 转写：可用（自动识别；引用前核对原音频）；文字后处理：降级保留原文。\n  - 变化点：共 2 处（停顿 2 次）。\n    首个变化点：5.18 秒，停顿 0.5 秒。\n  - 本段语速：约 4.7 字/秒（仅本段内描述，不直接等于“说话快/慢”）。\n  - 本段静音占比：约 12%。\n  - 局部音高：7 次 ≥3 半音滑移，↑0/↓7，最大 8 半音，4.74–4.96s ↓3.5；完整基频/振荡/全部滑移看 deta …[+635 chars]"
+          "chars": 1121,
+          "head": "分析完成：seg_a.mp3\n\n【声音】\n  ♻ 复用已有声音结果（来源任务 20261230090201-46c929e3，key e7c9cc558dbdd7507500d9559b0fa8639f4c0e094c4e27cabd78cbacddfbd45f）\n  【感知摘要】\n  - 声音类型：人声说话。\n  - 时长：约 30.0 秒；转写分段：5 个。\n  - 转写：可用（自动识别；引用前核对原音频）；文字后处理：降级保留原文。\n  - 变化点：共 2 处（停顿 2 次）。\n    首个变化点：5.18 秒，停顿 0.5 秒。\n  - 本段语速：约 4.7 字/秒（仅本段内描述，不直接等于“说话快/慢”）。\n  - 本段静音占比：约 12%。\n  - 局部音高：7 次 ≥3 半音滑移，↑0/↓7，最大 8 半音，4.74–4.96s ↓3.5；完整基频/振荡/全部滑移看 deta …[+721 chars]"
         }
       }
     },
     {
       "name": "toolbox_analyze_soundmap",
       "status": "pass",
-      "ms": 3666,
+      "ms": 3652,
       "detail": {
-        "analyzeId": "20261229150548-b9104e86",
+        "analyzeId": "20261230090251-9e1c752a",
         "status": "done",
         "audio": {
           "soundMapBins": 15,
-          "soundMapCsv": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\analyze\\20261229150548-b9104e86\\audio\\sound-map.csv",
+          "soundMapCsv": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\analyze\\20261230090251-9e1c752a\\audio\\sound-map.csv",
           "singingRuns": 0,
           "perceptionSummary": null,
           "transcript": null,
@@ -902,11 +1103,58 @@
           "duration": 30.05
         },
         "error": null,
-        "outDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\analyze\\20261229150548-b9104e86",
+        "outDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\analyze\\20261230090251-9e1c752a",
         "render": {
           "ok": true,
-          "chars": 630,
-          "head": "分析完成：seg_b.mp3\n\n【声音】\n  【全片声音地图】2 秒/格，共 15 格；完整表在 soundMap.bins（CSV：E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\analyze\\20261229150548-b9104e86\\audio\\sound-map.csv）。\n  - 有人声：15/15 格；响度中位 -17.3 dBFS；基频中位 146.7 Hz。\n  - 疑似在唱：未发现符合规则的 2 秒格（不等于没有歌，先看完整表或细听候选段）。\n  - 提示：2 秒一格。dbFS 是本格 RMS 的 dBFS；voiceRatio 是 VAD 非静音帧占比；f0Median 只统计有基频的帧；singingLike 是保守规则提示（高浊音、低切换、有微颤，且至少连续 2  …[+230 chars]"
+          "chars": 645,
+          "head": "分析完成：seg_b.mp3\n\n【声音】\n  【全片声音地图】2 秒/格，共 15 格；完整表在 soundMap.bins（CSV：E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\analyze\\20261230090251-9e1c752a\\audio\\sound-map.csv）。\n  - 有人声：15/15 格；响度中位 -17.3 dBFS；基频中位 146.7 Hz。\n  - 声音事件：未检测到。\n  - 疑似在唱：未发现符合规则的 2 秒格（不等于没有歌，先看完整表或细听候选段）。\n  - 提示：2 秒一格。dbFS 是本格 RMS 的 dBFS；voiceRatio 是 VAD 非静音帧占比；f0Median 只统计有基频的帧；singingLike 是保守规则提示（高浊音、低 …[+245 chars]"
+        }
+      }
+    },
+    {
+      "name": "p1_toolbox_analyze_sound_event_query_tone",
+      "status": "pass",
+      "ms": 5492,
+      "detail": {
+        "ok": true,
+        "analyzeId": "20261230090255-43a03cd1",
+        "status": "done",
+        "source": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\media\\tone_880.wav",
+        "audio": {
+          "soundEvents": [
+            {
+              "kind": "tone",
+              "start": 0,
+              "end": 2,
+              "freqHz": 882.8,
+              "peakRatio": 0.563,
+              "note": "稳定频谱峰；可能是提示音、乐音或纯音，不能据此判断声源。"
+            }
+          ],
+          "soundEventsTotal": 1,
+          "soundEventsTruncated": false,
+          "soundEventQuery": {
+            "kind": "tone",
+            "minHz": 700,
+            "maxHz": 1000,
+            "limit": 1
+          },
+          "reused": false,
+          "duration": 2.01,
+          "contentClass": {
+            "kind": "nonSpeech",
+            "trustworthy": false,
+            "note": "整段不像人声，下面的数字不可信"
+          },
+          "transcript": null
+        },
+        "video": null,
+        "error": null,
+        "outDir": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\analyze\\20261230090255-43a03cd1",
+        "render": {
+          "ok": true,
+          "chars": 781,
+          "head": "分析完成：tone_880.wav\n\n【声音】\n  【感知摘要】\n  - 声音类型：疑似非人声/噪声。\n  - 时长：约 2.0 秒；转写分段：1 个。\n  - 转写：不可用或未生成（只有标点或语气词）。\n  - 变化点：共 1 处（停顿 1 次）。\n    首个变化点：0 秒，停顿 2.0 秒。\n  - 本段语速：约 1.3 字/秒（仅本段内描述，不直接等于“说话快/慢”）。\n  - 本段静音占比：约 100%。\n  - 局部音高：未检测到 ≥3 半音滑移；完整基频/振荡/全部滑移看 detail:\"full\"。\n  - 边界：这些是自动转写和声学测量得到的可核对描述，不是完整听感。 不能据此判断情绪、态度、身份、真实说话人数或跨设备嗓音质量。 本段语速、静音占比等只描述这段录音；不能直接当作跨录音比较。 静音占比只表示本段无声时长比例，不等于录音质量差或背景噪音多。\n  - 下一步可核 …[+381 chars]"
         }
       }
     },
@@ -916,104 +1164,118 @@
       "ms": 1,
       "detail": {
         "ok": true,
-        "count": 10,
+        "count": 13,
         "byKind": {
-          "analyze": 3,
-          "diarize": 2,
-          "prosody": 4,
+          "analyze": 4,
+          "diarize": 3,
+          "prosody": 5,
           "clip": 1
         },
         "sample": [
           {
             "kind": "analyze",
-            "id": "20261229150548-b9104e86",
+            "id": "20261230090255-43a03cd1",
             "status": "done",
             "stage": "已完成",
-            "createdAt": 1798556748336
+            "createdAt": 1798621375411
           },
           {
             "kind": "analyze",
-            "id": "20261229150548-423b7124",
+            "id": "20261230090251-9e1c752a",
             "status": "done",
             "stage": "已完成",
-            "createdAt": 1798556748318
+            "createdAt": 1798621371758
           },
           {
             "kind": "analyze",
-            "id": "20261229150540-46c4674b",
+            "id": "20261230090251-80277dd0",
             "status": "done",
             "stage": "已完成",
-            "createdAt": 1798556740984
+            "createdAt": 1798621371733
+          },
+          {
+            "kind": "analyze",
+            "id": "20261230090244-47e7b86d",
+            "status": "done",
+            "stage": "已完成",
+            "createdAt": 1798621364410
           },
           {
             "kind": "diarize",
-            "id": "20261229150538-4d0ff111",
+            "id": "20261230090238-65eca284",
+            "status": "done",
+            "stage": "已完成",
+            "createdAt": 1798621358926
+          },
+          {
+            "kind": "diarize",
+            "id": "20261230090236-281356c5",
             "status": "unverified",
             "stage": "已完成",
-            "createdAt": 1798556738241
+            "createdAt": 1798621356193
           },
           {
             "kind": "diarize",
-            "id": "20261229150532-b3826e95",
+            "id": "20261230090230-8922e461",
             "status": "done",
             "stage": "已完成",
-            "createdAt": 1798556732747
+            "createdAt": 1798621350714
           },
           {
             "kind": "prosody",
-            "id": "20261229150514-a7a98e08",
+            "id": "20261230090212-3d14a7fe",
             "status": "done",
             "stage": "已完成",
-            "createdAt": 1798556714738
+            "createdAt": 1798621332493
           },
           {
             "kind": "prosody",
-            "id": "20261229150514-058c09f4",
+            "id": "20261230090208-367d502f",
             "status": "done",
-            "stage": "复用结果（key cee25ff1f05be53b99fc6b68f59ff74050343e38fbedb7ee3f33e9fd9392c88d，复制 4 个文件）",
-            "createdAt": 1798556714720
+            "stage": "已完成",
+            "createdAt": 1798621328398
           },
           {
             "kind": "prosody",
-            "id": "20261229150507-1a011523",
+            "id": "20261230090208-7534c10e",
             "status": "done",
-            "stage": "已完成",
-            "createdAt": 1798556707451
+            "stage": "复用结果（key e7c9cc558dbdd7507500d9559b0fa8639f4c0e094c4e27cabd78cbacddfbd45f，复制 4 个文件）",
+            "createdAt": 1798621328386
           },
           {
             "kind": "prosody",
-            "id": "20261229150459-c74a5012",
+            "id": "20261230090201-46c929e3",
             "status": "done",
             "stage": "已完成",
-            "createdAt": 1798556699742
+            "createdAt": 1798621321932
           },
           {
-            "kind": "clip",
-            "id": "20261229150459-87989cbb",
+            "kind": "prosody",
+            "id": "20261230090154-981d8af6",
             "status": "done",
-            "stage": "已交给韵律分析：20261229150459-c74a5012",
-            "createdAt": 1798556699041
+            "stage": "已完成",
+            "createdAt": 1798621314256
           }
         ],
         "render": {
           "ok": true,
-          "chars": 591,
-          "head": "最近 10 个任务：\n  analyze  20261229150548-b9104e86  done · 已完成\n  analyze  20261229150548-423b7124  done · 已完成\n  analyze  20261229150540-46c4674b  done · 已完成\n  diarize  20261229150538-4d0ff111  unverified · 已完成\n  diarize  20261229150532-b3826e95  done · 已完成\n  prosody  20261229150514-a7a98e08  done · 已完成\n  prosody  20261229150514-058c09f4  done · 复用结果（key cee25ff1f05be53b99fc6b68f59ff74050343e38fbedb7ee3 …[+191 chars]"
+          "chars": 732,
+          "head": "最近 13 个任务：\n  analyze  20261230090255-43a03cd1  done · 已完成\n  analyze  20261230090251-9e1c752a  done · 已完成\n  analyze  20261230090251-80277dd0  done · 已完成\n  analyze  20261230090244-47e7b86d  done · 已完成\n  diarize  20261230090238-65eca284  done · 已完成\n  diarize  20261230090236-281356c5  unverified · 已完成\n  diarize  20261230090230-8922e461  done · 已完成\n  prosody  20261230090212-3d14a7fe  done · 已完成\n  proso …[+332 chars]"
         }
       }
     },
     {
       "name": "media_clip_bilibili_url",
       "status": "pass",
-      "ms": 13852,
+      "ms": 10970,
       "detail": {
         "ok": true,
-        "clipId": "20261229150552-237ca011",
+        "clipId": "20261230090300-2d70d51e",
         "status": "done",
         "source": "https://www.bilibili.com/video/BV1Lc411n7vk",
         "start": 60,
         "duration": 20,
-        "outputPath": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\clips\\20261229150552-237ca011\\e2e-bili-60s.mp4",
+        "outputPath": "E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\clips\\20261230090300-2d70d51e\\e2e-bili-60s.mp4",
         "outputName": "e2e-bili-60s.mp4",
         "outputBytes": 1086594,
         "media": {
@@ -1029,17 +1291,17 @@
         },
         "error": null,
         "logTail": [
-          "[libx264 @ 000001da92d3c100] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 31% 36% 13%  2%  4%  3%  5%  3%  3%",
-          "[libx264 @ 000001da92d3c100] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu: 32% 34%  8%  3%  4%  5%  5%  4%  5%",
-          "[libx264 @ 000001da92d3c100] i8c dc,h,v,p: 37% 29% 25%  9%",
-          "[libx264 @ 000001da92d3c100] Weighted P-Frames: Y:2.0% UV:2.0%",
-          "[libx264 @ 000001da92d3c100] kb/s:233.76",
-          "[aac @ 000001da92d03400] Qavg: 290.082",
+          "[libx264 @ 000001cdfc80c580] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 31% 36% 13%  2%  4%  3%  5%  3%  3%",
+          "[libx264 @ 000001cdfc80c580] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu: 32% 34%  8%  3%  4%  5%  5%  4%  5%",
+          "[libx264 @ 000001cdfc80c580] i8c dc,h,v,p: 37% 29% 25%  9%",
+          "[libx264 @ 000001cdfc80c580] Weighted P-Frames: Y:2.0% UV:2.0%",
+          "[libx264 @ 000001cdfc80c580] kb/s:233.76",
+          "[aac @ 000001cdfc7d3480] Qavg: 290.082",
           "[clip] 完成 e2e-bili-60s.mp4（1061 KB）",
-          "[clip] 已交给韵律分析：20261229150559-2fab24fc"
+          "[clip] 已交给韵律分析：20261230090305-b298a20b"
         ],
         "autoProsody": {
-          "id": "20261229150559-2fab24fc",
+          "id": "20261230090305-b298a20b",
           "kind": "prosody",
           "status": "done",
           "ok": true,
@@ -1049,27 +1311,27 @@
         "render": {
           "ok": true,
           "chars": 149,
-          "head": "已截取：e2e-bili-60s.mp4（1061 KB）\nE:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\clips\\20261229150552-237ca011\\e2e-bili-60s.mp4"
+          "head": "已截取：e2e-bili-60s.mp4（1061 KB）\nE:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\out\\clips\\20261230090300-2d70d51e\\e2e-bili-60s.mp4"
         }
       }
     },
     {
       "name": "toolbox_cache_clean",
       "status": "pass",
-      "ms": 32,
+      "ms": 17,
       "detail": {
         "prosody": {
           "ok": true,
           "kind": "prosody",
-          "freedBytes": 3520824,
-          "touched": 4,
+          "freedBytes": 3584902,
+          "touched": 5,
           "removedJobs": 0
         },
         "analyze": {
           "ok": true,
           "kind": "analyze",
-          "freedBytes": 1920156,
-          "touched": 2,
+          "freedBytes": 1984234,
+          "touched": 3,
           "removedJobs": 0
         },
         "cache": {
@@ -1094,19 +1356,19 @@
         "render": {
           "ok": true,
           "chars": 14,
-          "head": "已清理，释放 3438 KB"
+          "head": "已清理，释放 3501 KB"
         }
       }
     },
     {
       "name": "toolbox_cache_clean_all_final",
       "status": "pass",
-      "ms": 201,
+      "ms": 13,
       "detail": {
         "ok": true,
-        "freedBytes": 5799311,
-        "touched": 12,
-        "removedJobs": 12,
+        "freedBytes": 6857027,
+        "touched": 15,
+        "removedJobs": 15,
         "parts": [
           {
             "ok": true,
@@ -1118,30 +1380,30 @@
           {
             "ok": true,
             "kind": "clips",
-            "freedBytes": 1828061,
+            "freedBytes": 1828025,
             "touched": 2,
             "removedJobs": 2
           },
           {
             "ok": true,
             "kind": "prosody",
-            "freedBytes": 1350470,
-            "touched": 5,
-            "removedJobs": 5
+            "freedBytes": 1395588,
+            "touched": 6,
+            "removedJobs": 6
           },
           {
             "ok": true,
             "kind": "analyze",
-            "freedBytes": 690275,
-            "touched": 3,
-            "removedJobs": 3
+            "freedBytes": 726177,
+            "touched": 4,
+            "removedJobs": 4
           },
           {
             "ok": true,
             "kind": "diarize",
-            "freedBytes": 1930505,
-            "touched": 2,
-            "removedJobs": 2
+            "freedBytes": 2907237,
+            "touched": 3,
+            "removedJobs": 3
           }
         ],
         "gone": {
@@ -1151,7 +1413,7 @@
         "render": {
           "ok": true,
           "chars": 24,
-          "head": "已清理，释放 5663 KB，删除 12 个任务"
+          "head": "已清理，释放 6696 KB，删除 15 个任务"
         }
       }
     }
@@ -1159,17 +1421,21 @@
   "findings": [],
   "notes": [
     "speaker_diarize(pyannote, speakers:2) 的实际返回是 resultStatus=needs_review / trustworthy=true（startDiarize 给子进程注入 XIYOUNG_RESULT_VERIFICATION=diarize-v1，且 countSource=call 通过 diarizeReview 的 verified 校验），不是 unverified；unverified 出现在不给 speakers 的自动估计调用（speaker_diarize_pyannote_auto_unverified 步骤）。",
-    "本次为验证 pyannote 路径，临时把 handover 的 plugin/models/{pyannote-segmentation-3-0.onnx,3dspeaker-eres2net-en.onnx} 复制到 repo 的 models/（被 .gitignore 的 models/*.onnx 忽略），测完删除；仓库本身 models/ 只有 README.md。"
+    "本次为验证 pyannote 路径，临时把 handover 的 plugin/models/{pyannote-segmentation-3-0.onnx,3dspeaker-eres2net-en.onnx} 复制到 repo 的 models/（被 .gitignore 的 models/*.onnx 忽略），测完删除；仓库本身 models/ 只有 README.md。",
+    "0.40 P1（p1_prosody_sound_event_query_tone）：ffmpeg 合成 2 秒 880Hz/16k/单声道 WAV（E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\media\\tone_880.wav），prosody_analyze 传 soundEventQuery={kind:\"tone\",minHz:700,maxHz:1000,limit:1} → soundEvents 含 tone，freqHz=882.8Hz，soundEventsTotal=1，soundEventsTruncated=false，soundEventQuery 回显={\"kind\":\"tone\",\"minHz\":700,\"maxHz\":1000,\"limit\":1}。",
+    "0.40 P1（p1_toolbox_analyze_sound_event_query_tone）：toolbox_analyze({only:\"audio\", soundEventQuery:{kind:\"tone\",minHz:700,maxHz:1000,limit:1}, reuse:false}) 的 audio.soundEvents 同样被过滤（freqHz=882.8Hz，total=1，truncated=false），audio.soundEventQuery 回显={\"kind\":\"tone\",\"minHz\":700,\"maxHz\":1000,\"limit\":1} → 之前 toolbox_analyze 漏传 --sound-event-query 的问题已修复。",
+    "0.40 P2（p2_speaker_diarize_aligned_qa）：speaker_diarize(pyannote, speakers:2, aligned:E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\aligned-qa.json) 的 resultStatus 仍为 needs_review（aligned 只加同簇问答结构冲突候选，不改变 unverified/needs_review 边界）；overlaps=4 段、tracks=2 组、qaPairs=2、qaConflicts=2、clusterHints 簇=[\"0\",\"1\"]；渲染含 匿名候选组摘要/重叠候选/同簇问答结构冲突/候选组结构提示，且无身份确认措辞。",
+    "环境（本次运行）：shell 里没有 HTTP(S)_PROXY，但 Windows 注册表 ProxyEnable=1 / ProxyServer=127.0.0.1:7892 且该端口无人监听；Python/yt-dlp 的 urllib 会回退读注册表代理 → media_clip(B 站 URL) 报 WinError 10061（curl/node 直连正常）。脚本因此在「无显式代理环境变量」时强制直连：process.env.NO_PROXY=*，并用 PYTHONPATH 注入 E:\\Young\\Documents\\deepseek-harness\\default-workspace\\.auris-e2e-tmp\\pyshim-proxy/sitecustomize.py（插件 pythonEnv() 白名单不含 NO_PROXY，只透传 PYTHONPATH；yt-dlp.exe 是 pip 的 Python 启动器，同样吃这个 shim）。未改系统代理设置。"
   ],
   "summary": {
-    "total": 21,
-    "pass": 20,
+    "total": 24,
+    "pass": 23,
     "fail": 0,
     "skip": 1,
     "failed": [],
     "skipped": [
       "speaker_compare_campplus"
     ],
-    "totalMs": 72076
+    "totalMs": 83216
   }
 }

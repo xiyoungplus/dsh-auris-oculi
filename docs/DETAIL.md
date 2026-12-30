@@ -3,7 +3,7 @@
 这里只放「功能说明之外」的内容：算法怎么做的、阈值怎么定的、实测数字。
 功能怎么用看 [README](../README.md) 与 [工具手册](TOOLS.md)，踩过的坑看 [HANDOVER](HANDOVER.md)（历史记录）。
 
-> 实现位置（0.32.5）：算法在 `lib/auris/`（`analysis.py`、`features/*`、`content_class.py`、`speakers.py` 等），
+> 实现位置（0.40.0）：算法在 `lib/auris/`（`analysis.py`、`features/*`、`content_class.py`、`speakers.py` 等），
 > `lib/prosody.py` 只保留兼容 facade + CLI。文中提到的函数名仍可在 `lib/auris/` 中找到。
 
 ---

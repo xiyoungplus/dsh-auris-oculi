@@ -1,7 +1,7 @@
 # 视频分析路径审计（2026-12-02）
 
 > **落地状态（2026-12-10）**：下方「方案 A」已执行——`video.maxSheets` 默认从 12 提到 **48**
-> （`BUILTIN_DEFAULTS` 与「均衡」预设，0.32.5 中位于 `src/contracts/config-schema.js`；「高配」预设提到 64），
+> （`BUILTIN_DEFAULTS` 与「均衡」预设，0.40.0 中位于 `src/contracts/config-schema.js`；「高配」预设提到 64），
 > 详见 `CHANGELOG.md` 0.30.0 与 `docs/UI.md`。方案 B（画面覆盖度回执）此前已落地。
 > 本文件保留为审计证据，其中的 12 是**审计时**的状态，勿当作当前默认。
 > **性质：研究/审计记录（2026-12-02 历史快照）。** 当前接口/行为以 [TOOLS](TOOLS.md)、[CONFIG](CONFIG.md)、[CHANGELOG](../CHANGELOG.md) 为准。

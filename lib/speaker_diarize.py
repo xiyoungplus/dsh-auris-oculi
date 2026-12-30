@@ -54,6 +54,146 @@ def publishability(backend, status, *, trustworthy=False, constraint=None, segme
         "entryAction": "compare_audio",
     }
 
+
+def compute_overlaps(segments, min_sec=0.05):
+    """列出不同匿名候选组之间的重叠区间；不判断谁在说，也不把重叠当身份。"""
+    segs = sorted(
+        [s for s in (segments or []) if s.get("start") is not None and s.get("end") is not None],
+        key=lambda s: (float(s.get("start", 0)), float(s.get("end", 0)), int(s.get("speaker", 0))),
+    )
+    out = []
+    for i in range(len(segs)):
+        a = segs[i]
+        for j in range(i + 1, len(segs)):
+            b = segs[j]
+            if int(a.get("speaker", 0)) == int(b.get("speaker", 0)):
+                continue
+            start = max(float(a.get("start", 0)), float(b.get("start", 0)))
+            end = min(float(a.get("end", 0)), float(b.get("end", 0)))
+            if end - start < min_sec:
+                continue
+            out.append({
+                "start": round(start, 2),
+                "end": round(end, 2),
+                "duration": round(end - start, 2),
+                "speakers": sorted([int(a.get("speaker", 0)), int(b.get("speaker", 0))]),
+                "segmentIds": [i, j],
+                "note": "候选组重叠；只表示两个匿名候选组在同一时段有发言，不判断真实身份或谁打断谁。",
+            })
+    return out
+
+
+def compute_tracks(segments):
+    """按匿名候选组聚合本文件内的分段；编号只在本次运行有效，不是身份。"""
+    segs = sorted(
+        [s for s in (segments or []) if s.get("start") is not None and s.get("end") is not None],
+        key=lambda s: (float(s.get("start", 0)), float(s.get("end", 0)), int(s.get("speaker", 0))),
+    )
+    by = {}
+    for i, s in enumerate(segs):
+        cid = int(s.get("speaker", 0))
+        t = by.setdefault(cid, {
+            "speaker": cid,
+            "start": float(s.get("start", 0)),
+            "end": float(s.get("end", 0)),
+            "totalSec": 0.0,
+            "segmentIds": [],
+        })
+        t["start"] = min(t["start"], float(s.get("start", 0)))
+        t["end"] = max(t["end"], float(s.get("end", 0)))
+        t["totalSec"] += max(0.0, float(s.get("end", 0)) - float(s.get("start", 0)))
+        t["segmentIds"].append(i)
+    out = []
+    for cid in sorted(by):
+        t = by[cid]
+        out.append({
+            "speaker": cid,
+            "start": round(t["start"], 2),
+            "end": round(t["end"], 2),
+            "totalSec": round(t["totalSec"], 2),
+            "segmentCount": len(t["segmentIds"]),
+            "segmentIds": t["segmentIds"],
+            "note": "匿名候选组；编号只在本文件本次运行内有效，不是身份。",
+        })
+    return out
+
+
+AFFIRMATIVE_STARTS = (
+    "对啊", "对的", "对", "是啊", "是的", "是", "嗯对", "嗯是", "嗯嗯",
+    "好的", "好", "行", "可以", "不是", "没有", "没错", "OK", "ok",
+)
+WH_WORDS = ("是不是", "怎么", "为什么", "什么", "哪", "谁", "几", "多少", "行不行", "好不好", "对不对")
+
+
+def is_question(text):
+    t = str(text or "").strip()
+    if not t:
+        return False
+    if "?" in t or "？" in t or t.endswith("吗"):
+        return True
+    if t.endswith("呢") and any(w in t for w in WH_WORDS):
+        return True
+    return t.endswith(("什么", "怎么", "为什么", "怎么办", "哪", "谁", "多少", "行不行", "好不好", "对不对"))
+
+
+def is_answer(text):
+    t = str(text or "").strip().lstrip("，。、 ")
+    return bool(t) and len(t) <= 30 and t.startswith(AFFIRMATIVE_STARTS)
+
+
+def detect_qa_conflicts(lines):
+    """同簇疑问句→紧跟肯定回答：结构冲突候选，不判断真实说话人。"""
+    out = []
+    for i in range(len(lines) - 1):
+        q, a = lines[i], lines[i + 1]
+        if not is_question(q.get("text", "")) or not is_answer(a.get("text", "")):
+            continue
+        same = q.get("speaker") == a.get("speaker")
+        out.append({
+            "questionId": i,
+            "answerId": i + 1,
+            "questionText": q.get("text", ""),
+            "answerText": a.get("text", ""),
+            "questionCluster": q.get("speaker"),
+            "answerCluster": a.get("speaker"),
+            "sameCluster": bool(same),
+            "reason": "qa_adjacency_same_cluster" if same else "qa_adjacency_cross_cluster",
+        })
+    return out
+
+
+def attach_qa_hints(payload, args):
+    aligned = getattr(args, "aligned", None)
+    if not aligned:
+        return
+    try:
+        with open(aligned, encoding="utf-8") as f:
+            doc = json.load(f)
+        lines = doc.get("lines") if isinstance(doc, dict) else doc
+        if not isinstance(lines, list):
+            raise ValueError("aligned JSON 需要 {lines:[...]} 或数组")
+        pairs = detect_qa_conflicts(lines)
+        conflicts = [p for p in pairs if p["sameCluster"]]
+        hints = {}
+        for p in conflicts:
+            cid = str(p.get("questionCluster"))
+            h = hints.setdefault(cid, {
+                "acousticCluster": cid,
+                "mixed": True,
+                "reason": "qa_adjacency_same_cluster",
+                "lineIds": [],
+                "note": "同一匿名候选簇内出现疑问句→肯定回答；可能是混簇，不确认真实身份。",
+            })
+            h["lineIds"].extend([p["questionId"], p["answerId"]])
+        for h in hints.values():
+            h["lineIds"] = sorted(set(h["lineIds"]))
+        payload["qaPairs"] = pairs
+        payload["qaConflicts"] = conflicts
+        payload["clusterHints"] = hints
+    except Exception as exc:
+        payload["qaError"] = str(exc)[:200]
+
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)  # lib/ 的上一级 = 插件根目录
 sys.path.insert(0, ROOT)
@@ -609,14 +749,17 @@ def run_pyannote_backend(args):
         "caveats": caveats,
         "groups": group_info,
         "segments": segments,
+        "overlaps": compute_overlaps(segments),
+        "tracks": compute_tracks(segments),
         "windows": [],
     }
+    attach_qa_hints(payload, args)
     jp = os.path.join(args.outdir, "diarization.json")
     payload["resultStatus"] = review
     if os.environ.get("XIYOUNG_RESULT_VERIFICATION") != "diarize-v1":
         payload["resultStatus"] = dict(review, status="unverified", reason="unsupported", trustworthy=False)
     if review["reason"] != "raw_candidate":
-        for field in ("speakerCount", "effectiveSpeakerCount", "groups", "segments", "windows"):
+        for field in ("speakerCount", "effectiveSpeakerCount", "groups", "segments", "overlaps", "tracks", "windows"):
             payload.pop(field, None)
         payload.update(trustworthy=False, overSplit=False, caveats=list(dict.fromkeys(review["caution"] + caveats)))
     with open(jp, "w", encoding="utf-8") as f:
@@ -658,6 +801,19 @@ def run_pyannote_backend(args):
     for s in segments:
         L.append("- **说话人 %d** %.2fs – %.2fs（%.1fs）" % (
             s["speaker"] + 1, s["start"], s["end"], s["end"] - s["start"]))
+    overlaps = payload.get("overlaps") or []
+    if overlaps:
+        L.append("")
+        L.append("## 重叠候选")
+        L.append("")
+        L.append("> 只表示两个匿名候选组在同一时段有发言；不判断真实身份，也不判断谁打断谁。")
+        L.append("")
+        for o in overlaps[:20]:
+            L.append("- %.2fs – %.2fs（%.2fs）：说话人 %s" % (
+                o["start"], o["end"], o["duration"],
+                " / ".join(str(x + 1) for x in o["speakers"])))
+        if len(overlaps) > 20:
+            L.append("- …还有 %d 处，见 diarization.json 的 overlaps。" % (len(overlaps) - 20))
     if caveats:
         L.append("")
         L.append("## 注意")
@@ -690,6 +846,8 @@ def main():
                     help="说话人数上限（pyannote 后端用）。只知道范围时用。")
     ap.add_argument("--threshold", type=float, default=None,
                     help="pyannote 自动聚类的阈值，默认 0.5。")
+    ap.add_argument("--aligned", default=None,
+                    help="可选：逐行对齐 JSON（lines:[{t,text,speaker}]）；只加同簇问答冲突候选，不改 unverified")
     args = ap.parse_args()
 
     os.makedirs(args.outdir, exist_ok=True)
@@ -960,6 +1118,8 @@ def main():
         "caveats": caveats,
         "groups": group_info,
         "segments": segments,
+        "overlaps": compute_overlaps(segments),
+        "tracks": compute_tracks(segments),
         "windows": [
             {
                 "start": round(starts[i], 2),
@@ -970,6 +1130,7 @@ def main():
             for i in range(len(wins))
         ],
     }
+    attach_qa_hints(payload, args)
     jp = os.path.join(args.outdir, "diarization.json")
     review = publishability("resemblyzer", "ok")
     payload["resultStatus"] = review
