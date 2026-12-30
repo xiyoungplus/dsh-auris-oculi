@@ -1029,6 +1029,360 @@ check('P0 配置接口重新开启并持久化', () => (
 check('P0 audio.postprocess 内置默认开启', () => (
   /const BUILTIN_DEFAULTS = \{[\s\S]*?"postprocess": true,/.test(HOST_SRC)))
 
+// ---------------------------------------------------------------------
+// 安装/环境门槛 P0 修复（2026-12-30，B1/B2/B3/B4/B5/B13）
+//
+// 这些断言都走真实代码路径：doctor 的 execute、config 的 GET 路由、
+// probeSenseVoiceModel / findYtDlp / modelDownloadUrls。
+// ---------------------------------------------------------------------
+console.log('\n=== B5 toolbox_doctor：返回值必须是无损 JSON ===')
+{
+  const { toLosslessJson, resolveVadBackendState } = await import(
+    pathToFileURL(path.join(ROOT, 'src/modules/toolbox/tools.js')).href)
+  const doctor = toolsSeen.find((d) => d.name === 'toolbox_doctor')
+  check('toolbox_doctor 已注册', () => (doctor ? true : '没找到'))
+  if (doctor) {
+    const v = await doctor.execute({})
+    // 递归找 undefined / NaN / Infinity / 不可序列化类型。
+    // 之前 transcribeModel.packages / modelKey 是 undefined 属性，
+    // JSON.stringify 会丢键，DSH 判 `value is not lossless JSON`。
+    const bad = []
+    const walk = (val, p) => {
+      if (val === undefined) { bad.push(p + ' = undefined'); return }
+      if (typeof val === 'number' && !Number.isFinite(val)) { bad.push(p + ' = ' + String(val)); return }
+      if (typeof val === 'function' || typeof val === 'symbol' || typeof val === 'bigint') {
+        bad.push(p + ' 类型是 ' + typeof val)
+        return
+      }
+      if (!val || typeof val !== 'object') return
+      if (Array.isArray(val)) {
+        val.forEach((item, i) => walk(item, p + '[' + i + ']'))
+        return
+      }
+      for (const k of Object.keys(val)) walk(val[k], p + '.' + k)
+    }
+    walk(v, 'doctor')
+    check('execute({}) 递归无 undefined/NaN/Infinity', () => (
+      bad.length === 0 ? true : '发现 ' + bad.length + ' 处：' + bad.slice(0, 5).join('; ')))
+    check('JSON.stringify 往返不丢语义', () => {
+      const round = JSON.stringify(JSON.parse(JSON.stringify(v)))
+      return round === JSON.stringify(v) ? true : '往返后不一致（有键被丢/值被改）'
+    })
+    const tm = (v.dependencies || {}).transcribeModel || {}
+    check('transcribeModel 的 packages/modelKey 只在有值时存在', () => {
+      const undef = ['packages', 'modelKey'].filter((k) => (k in tm) && tm[k] === undefined)
+      return undef.length === 0 ? true : '仍有 undefined 属性：' + undef.join(',')
+    })
+    check('transcribeModel.packages 若存在必须是数组', () => (
+      !('packages' in tm) || Array.isArray(tm.packages)
+        ? true : 'packages=' + JSON.stringify(tm.packages)))
+
+    // B2：VAD 可见性（用户机器 silero/webrtc 都不可用 → RMS 兜底）
+    const vad = (v.dependencies || {}).vad
+    check('doctor 有 vad 依赖项且是 optional', () => (
+      vad && vad.optional === true ? true : 'vad=' + JSON.stringify(vad)))
+    check('VAD 缺失时说明回退 RMS 并推荐 webrtcvad-wheels', () => {
+      if (!vad) return '没有 vad 项'
+      if (vad.ok) return true
+      const text = String(vad.value || '') + ' ' + String(vad.fix || '')
+      if (!/RMS/.test(text)) return '没提 RMS 回退：' + text.slice(0, 120)
+      if (!/webrtcvad-wheels/.test(text)) return '没推荐 webrtcvad-wheels'
+      if (!Array.isArray(vad.packages) || !vad.packages.includes('webrtcvad-wheels')) {
+        return 'packages 没带 webrtcvad-wheels：' + JSON.stringify(vad.packages)
+      }
+      if (vad.autoInstall !== true) return 'autoInstall 不是 true'
+      return true
+    })
+    check('VAD 不是硬门槛（features 里没有 VAD 项）', () => (
+      !Object.keys(v.features || {}).some((k) => /vad/i.test(k))
+        ? true : 'features 里出现了 VAD：' + Object.keys(v.features || {}).join(',')))
+
+    // 2026-12-30 复核：doctor 的 vad 必须跟 Python resolve_vad_backend() 同规则，
+    // 不能只看「有没有 silero/webrtc 包」。
+    const { probePythonDeps } = await import(pathToFileURL(path.join(ROOT, 'src/core/health.js')).href)
+    const { cfg } = await import(pathToFileURL(path.join(ROOT, 'src/core/config.js')).href)
+    const expectedVad = () => {
+      const py = probePythonDeps()
+      return resolveVadBackendState({
+        want: cfg('audio', 'vadBackend', 'auto'),
+        silero: Boolean(py.silero_vad && py.silero_vad.ok),
+        webrtc: Boolean(py.webrtcvad && py.webrtcvad.ok),
+      })
+    }
+    check('doctor 的 vad 报告 configured/backend 且与 resolve 规则一致', () => {
+      const exp = expectedVad()
+      const d = vad || {}
+      const wantOk = exp.backend !== 'rms' || exp.configured === 'rms'
+      if (d.configured !== exp.configured) return 'configured=' + d.configured + ' 期望 ' + exp.configured
+      if (d.backend !== exp.backend) return 'backend=' + d.backend + ' 期望 ' + exp.backend
+      if (d.ok !== wantOk) return 'ok=' + d.ok + ' 期望 ' + wantOk + '（backend=' + d.backend + '）'
+      return true
+    })
+
+    // 配置成 webrtcvad 但只有 silero 时，Python 会回退 rms —— doctor 不能报可用。
+    const setVadBackend = async (value) => call('POST', '/xiyoungtools/config', {
+      body: { patch: { audio: { vadBackend: value } } },
+    })
+    await setVadBackend('webrtcvad')
+    const vWeb = await doctor.execute({})
+    const expWeb = expectedVad()
+    check('配置 webrtcvad 时 doctor 按实际后端报告（含只有 silero 的场景）', () => {
+      const d = (vWeb.dependencies || {}).vad || {}
+      const wantOk = expWeb.backend !== 'rms' || expWeb.configured === 'rms'
+      if (d.configured !== 'webrtcvad' || d.backend !== expWeb.backend || d.ok !== wantOk) {
+        return JSON.stringify({ configured: d.configured, backend: d.backend, ok: d.ok, exp: expWeb })
+      }
+      if (expWeb.silero && !expWeb.webrtc) {
+        // 关键反例：只有 silero，配置 webrtcvad → 实际 rms → ok=false + 说明 RMS
+        if (d.ok !== false || d.backend !== 'rms') return '只有 silero 时仍误报可用：' + JSON.stringify(d)
+        if (!/RMS|能量阈值/.test(String(d.value || ''))) return 'value 没说明回退 RMS：' + String(d.value)
+      }
+      return true
+    })
+    await setVadBackend('rms')
+    const vRms = await doctor.execute({})
+    check('配置 rms 时 doctor 标 ok 且 value 说明是能量阈值兜底', () => {
+      const d = (vRms.dependencies || {}).vad || {}
+      if (d.configured !== 'rms' || d.backend !== 'rms') return JSON.stringify(d)
+      if (d.ok !== true) return '手动配 rms 应算 ok：' + JSON.stringify(d)
+      if (!/RMS|能量阈值/.test(String(d.value || ''))) return 'value 没说明是能量阈值：' + String(d.value)
+      return true
+    })
+    await setVadBackend('auto')
+  }
+
+  // VAD 规则纯函数：与 lib/auris/features/voice_activity.py resolve_vad_backend() 对齐
+  const vadCases = [
+    // [want, silero, webrtc, 期望 configured, 期望 backend]
+    ['auto', true, false, 'auto', 'silero'],
+    ['auto', false, true, 'auto', 'webrtcvad'],
+    ['auto', true, true, 'auto', 'silero'],
+    ['auto', false, false, 'auto', 'rms'],
+    ['webrtcvad', true, false, 'webrtcvad', 'rms'], // 复核点：只有 silero 不能算可用
+    ['webrtcvad', true, true, 'webrtcvad', 'webrtcvad'],
+    ['silero', true, true, 'silero', 'silero'],
+    ['silero', false, true, 'silero', 'rms'], // Python 不会自动换成 webrtcvad
+    ['rms', true, true, 'rms', 'rms'],
+    ['WebRTCVAD', false, true, 'webrtcvad', 'webrtcvad'],
+    ['nonsense', false, false, 'auto', 'rms'],
+  ]
+  check('resolveVadBackendState 与 Python 规则逐项一致', () => {
+    const bad = []
+    for (const [want, silero, webrtc, expCfg, expBackend] of vadCases) {
+      const got = resolveVadBackendState({ want, silero, webrtc })
+      if (got.configured !== expCfg || got.backend !== expBackend) {
+        bad.push(want + '/' + silero + '/' + webrtc + ' → ' + JSON.stringify(got)
+          + '（期望 ' + expCfg + '/' + expBackend + '）')
+      }
+    }
+    return bad.length ? bad.slice(0, 3).join('; ') : true
+  })
+
+  // 清理器本身的行为（不依赖探测结果）：undefined 键删除、NaN/Infinity → null
+  const clean = toLosslessJson({
+    a: undefined,
+    b: NaN,
+    c: Infinity,
+    d: [undefined, 1, -Infinity],
+    e: { f: undefined, g: 'x' },
+  })
+  check('toLosslessJson 删除 undefined 键并把非有限数变 null', () => (
+    !('a' in clean) && clean.b === null && clean.c === null
+      && clean.d[0] === null && clean.d[1] === 1 && clean.d[2] === null
+      && !('f' in clean.e) && clean.e.g === 'x'
+      ? true : JSON.stringify(clean)))
+
+  // 复核补修：__proto__ 必须保留为自有键（不能改原型）；稀疏数组空洞补 null
+  const protoDirty = JSON.parse('{"__proto__":{"polluted":true},"a":1}')
+  const protoClean = toLosslessJson(protoDirty)
+  check('toLosslessJson 保留 __proto__ 自有键且不污染原型', () => {
+    if (!Object.prototype.hasOwnProperty.call(protoClean, '__proto__')) return '自有键 __proto__ 丢了'
+    if (protoClean.a !== 1) return 'a 丢了'
+    if (Object.getPrototypeOf(protoClean) !== Object.prototype) return '结果的原型被改了'
+    if (({}).polluted !== undefined) return 'Object.prototype 被污染'
+    const json = JSON.parse(JSON.stringify(protoClean))
+    return Object.prototype.hasOwnProperty.call(json, '__proto__') ? true : 'JSON 往返丢了 __proto__'
+  })
+  const sparse = [1, , 3]
+  const sparseClean = toLosslessJson(sparse)
+  check('toLosslessJson 把稀疏数组空洞补成 null 并保留长度', () => (
+    sparseClean.length === 3 && (0 in sparseClean) && (1 in sparseClean)
+      && (2 in sparseClean) && sparseClean[1] === null && sparseClean[2] === 3
+      ? true : JSON.stringify(sparseClean)))
+}
+
+console.log('\n=== B4 SenseVoice 模型候选目录 / yt-dlp 环境变量 ===')
+{
+  const { probeSenseVoiceModel } = await import(pathToFileURL(path.join(ROOT, 'src/core/health.js')).href)
+  const { findYtDlp, pythonEnv } = await import(pathToFileURL(path.join(ROOT, 'src/core/runtime.js')).href)
+
+  const savedSvEnv = process.env.XIYOUNG_SENSEVOICE_DIR
+  const savedUserProfile = process.env.USERPROFILE
+  const savedHome = process.env.HOME
+  delete process.env.XIYOUNG_SENSEVOICE_DIR
+
+  // 复核补修：DSH_HOME 自定义时，legacy ~/.dsh/speech-to-text/... 里的模型仍要能识别。
+  // 用假 home（USERPROFILE/HOME 指向临时目录）避免碰真实用户目录。
+  const fakeHome = path.join(SANDBOX, 'fake-home')
+  const legacySv = path.join(fakeHome, '.dsh', 'speech-to-text', 'sensevoice', 'models', 'sensevoice-onnx')
+  mkdirSync(legacySv, { recursive: true })
+  writeFileSync(path.join(legacySv, 'model.int8.onnx'), 'x')
+  writeFileSync(path.join(legacySv, 'tokens.txt'), 'x')
+  process.env.USERPROFILE = fakeHome
+  process.env.HOME = fakeHome
+  const svLegacy = probeSenseVoiceModel()
+  check('legacy ~/.dsh 模型候选能被识别（DSH_HOME 自定义时）', () => (
+    svLegacy.ok && svLegacy.dir === legacySv ? true : JSON.stringify(svLegacy)))
+  check('checked 包含 legacy ~/.dsh 候选', () => (
+    (svLegacy.checked || []).some((c) => c.dir === legacySv)
+      ? true : 'checked=' + JSON.stringify((svLegacy.checked || []).map((c) => c.dir))))
+
+  // 用户手动放到 ~/.dsh/xiyoungtools/speech-to-text/... 的模型必须能识别（优先于 legacy）
+  const toolboxSv = path.join(HOME, 'speech-to-text', 'sensevoice', 'models', 'sensevoice-onnx')
+  mkdirSync(toolboxSv, { recursive: true })
+  writeFileSync(path.join(toolboxSv, 'model.int8.onnx'), 'x')
+  writeFileSync(path.join(toolboxSv, 'tokens.txt'), 'x')
+  const sv = probeSenseVoiceModel()
+  check('TOOLBOX_HOME 下的模型能被识别', () => (
+    sv.ok && sv.dir === toolboxSv ? true : JSON.stringify(sv)))
+  check('checked 列出所有候选（DSH_HOME / TOOLBOX_HOME / legacy 都在）', () => {
+    const dirs = (sv.checked || []).map((c) => c.dir)
+    const wantDsh = path.join(SANDBOX, 'speech-to-text', 'sensevoice', 'models', 'sensevoice-onnx')
+    return dirs.includes(wantDsh) && dirs.includes(toolboxSv) && dirs.includes(legacySv)
+      ? true : 'checked=' + JSON.stringify(dirs)
+  })
+  // 显式环境变量仍然最优先
+  const envSv = path.join(SANDBOX, 'custom-sensevoice')
+  mkdirSync(envSv, { recursive: true })
+  writeFileSync(path.join(envSv, 'model.int8.onnx'), 'x')
+  writeFileSync(path.join(envSv, 'tokens.txt'), 'x')
+  process.env.XIYOUNG_SENSEVOICE_DIR = envSv
+  const sv2 = probeSenseVoiceModel()
+  check('XIYOUNG_SENSEVOICE_DIR 仍然最优先', () => (
+    sv2.ok && sv2.dir === envSv ? true : JSON.stringify(sv2)))
+  if (savedUserProfile === undefined) delete process.env.USERPROFILE
+  else process.env.USERPROFILE = savedUserProfile
+  if (savedHome === undefined) delete process.env.HOME
+  else process.env.HOME = savedHome
+  if (savedSvEnv === undefined) delete process.env.XIYOUNG_SENSEVOICE_DIR
+  else process.env.XIYOUNG_SENSEVOICE_DIR = savedSvEnv
+
+  // findYtDlp：XIYOUNG_YTDLP 最优先，和 Python find_ytdlp() 对齐
+  const fakeYtdlp = path.join(SANDBOX, 'fake-yt-dlp.exe')
+  writeFileSync(fakeYtdlp, 'x')
+  const savedYtEnv = process.env.XIYOUNG_YTDLP
+  process.env.XIYOUNG_YTDLP = fakeYtdlp
+  check('findYtDlp 优先返回 XIYOUNG_YTDLP', () => (
+    findYtDlp() === fakeYtdlp ? true : '得到 ' + String(findYtDlp())))
+  process.env.XIYOUNG_YTDLP = path.join(SANDBOX, 'not-there.exe')
+  check('XIYOUNG_YTDLP 指向不存在的文件时忽略（继续走 PATH/AppData）', () => (
+    findYtDlp() !== path.join(SANDBOX, 'not-there.exe') ? true : '返回了不存在的路径'))
+  process.env.XIYOUNG_YTDLP = fakeYtdlp
+  const pyEnv = pythonEnv()
+  check('pythonEnv 透传 XIYOUNG_YTDLP 给 Python 子进程', () => (
+    pyEnv.XIYOUNG_YTDLP === fakeYtdlp ? true : 'XIYOUNG_YTDLP=' + String(pyEnv.XIYOUNG_YTDLP)))
+  if (savedYtEnv === undefined) delete process.env.XIYOUNG_YTDLP
+  else process.env.XIYOUNG_YTDLP = savedYtEnv
+}
+
+console.log('\n=== B3 模型下载源：镜像 / 单模型 URL 覆盖 ===')
+{
+  const { DOWNLOADABLE_MODELS, modelDownloadUrls, modelDownloadFileName, fetchFirstAvailable } = await import(
+    pathToFileURL(path.join(ROOT, 'src/modules/maintenance/download-models.js')).href)
+  const model = DOWNLOADABLE_MODELS.sensevoice
+  const fileName = model.url.split('/').pop()
+  const savedMirror = process.env.XIYOUNG_MODEL_MIRROR
+  const savedUrl = process.env.XIYOUNG_MODEL_URL_SENSEVOICE
+  delete process.env.XIYOUNG_MODEL_MIRROR
+  delete process.env.XIYOUNG_MODEL_URL_SENSEVOICE
+  check('默认只有官方地址', () => {
+    const urls = modelDownloadUrls('sensevoice', model)
+    return urls.length === 1 && urls[0] === model.url ? true : JSON.stringify(urls)
+  })
+  process.env.XIYOUNG_MODEL_MIRROR = 'https://mirror.example.com/models/, https://mirror2.example.com/x'
+  check('XIYOUNG_MODEL_MIRROR 支持多个前缀且官方地址兜底', () => {
+    const urls = modelDownloadUrls('sensevoice', model)
+    return urls[0] === 'https://mirror.example.com/models/' + fileName
+      && urls[1] === 'https://mirror2.example.com/x/' + fileName
+      && urls[urls.length - 1] === model.url
+      ? true : JSON.stringify(urls)
+  })
+  process.env.XIYOUNG_MODEL_URL_SENSEVOICE = 'https://custom.example.com/sv.tar.bz2'
+  check('XIYOUNG_MODEL_URL_<KEY> 优先级最高', () => {
+    const urls = modelDownloadUrls('sensevoice', model)
+    return urls[0] === 'https://custom.example.com/sv.tar.bz2' ? true : JSON.stringify(urls)
+  })
+  // 复核补修：完整 URL 可带查询参数、可改名；目录前缀仍拼官方文件名
+  process.env.XIYOUNG_MODEL_URL_SENSEVOICE = 'https://custom.example.com/sv.tar.bz2?token=abc'
+  process.env.XIYOUNG_MODEL_MIRROR = 'https://mirror.example.com/custom-name.tar.bz2?token=xyz, https://mirror.example.com/dir/'
+  check('镜像完整 URL（改名+查询参数）原样使用，目录前缀拼官方文件名', () => {
+    const urls = modelDownloadUrls('sensevoice', model)
+    return urls[0] === 'https://custom.example.com/sv.tar.bz2?token=abc'
+      && urls[1] === 'https://mirror.example.com/custom-name.tar.bz2?token=xyz'
+      && urls[2] === 'https://mirror.example.com/dir/' + fileName
+      && urls[urls.length - 1] === model.url
+      ? true : JSON.stringify(urls)
+  })
+  check('modelDownloadFileName 用 pathname 取文件名（不带查询参数）', () => {
+    const got1 = modelDownloadFileName('https://mirror.example.com/custom-name.tar.bz2?token=xyz', model)
+    const got2 = modelDownloadFileName('https://custom.example.com/sv.tar.bz2?token=abc', model)
+    const got3 = modelDownloadFileName('https://mirror.example.com/dir/' + fileName + '?x=1', model)
+    return got1 === 'custom-name.tar.bz2' && got2 === 'sv.tar.bz2' && got3 === fileName
+      ? true : JSON.stringify([got1, got2, got3])
+  })
+  // 镜像失败 → 下一个源兜底；全部失败 → 带已尝试地址的错误摘要
+  const seen = []
+  const picked = await fetchFirstAvailable(
+    ['https://mirror.example.com/a', 'https://official.example.com/b'],
+    async (url) => {
+      seen.push(url)
+      if (url.includes('mirror')) return { ok: false, status: 404 }
+      return { ok: true, status: 200 }
+    })
+  check('镜像失败时回退到下一个源', () => (
+    picked.resp && picked.url === 'https://official.example.com/b' && seen.length === 2
+      ? true : JSON.stringify({ url: picked.url, error: picked.error, seen })))
+  const thrown = await fetchFirstAvailable(
+    ['https://a.example.com/x', 'https://b.example.com/y'],
+    async (url) => {
+      if (url.includes('a.example.com')) throw new Error('boom')
+      return { ok: true, status: 200 }
+    })
+  check('源抛错时也回退到下一个源', () => (
+    thrown.resp && thrown.url === 'https://b.example.com/y' ? true : JSON.stringify({ url: thrown.url, error: thrown.error })))
+  const failed = await fetchFirstAvailable(
+    ['https://a.example.com/x', 'https://b.example.com/y'],
+    async () => ({ ok: false, status: 503 }))
+  check('全部源失败时返回错误摘要（含已尝试地址）', () => (
+    failed.resp === null && /503/.test(String(failed.error)) && String(failed.error).includes('a.example.com')
+      ? true : JSON.stringify({ error: failed.error })))
+  if (savedMirror === undefined) delete process.env.XIYOUNG_MODEL_MIRROR
+  else process.env.XIYOUNG_MODEL_MIRROR = savedMirror
+  if (savedUrl === undefined) delete process.env.XIYOUNG_MODEL_URL_SENSEVOICE
+  else process.env.XIYOUNG_MODEL_URL_SENSEVOICE = savedUrl
+}
+
+console.log('\n=== B13 config.json 带 UTF-8 BOM 也能读 ===')
+{
+  const cfgPath = process.env.XIYOUNG_CONFIG
+  const backup = existsSync(cfgPath) ? readFileSync(cfgPath, 'utf8') : null
+  writeFileSync(cfgPath, '\uFEFF' + JSON.stringify({ video: { maxSheets: 17 } }), 'utf8')
+  const r = await call('GET', '/xiyoungtools/config')
+  check('带 BOM 的 config.json 能读到用户设置（maxSheets=17）', () => (
+    r.json && r.json.config && r.json.config.video && r.json.config.video.maxSheets === 17
+      ? true : 'maxSheets=' + JSON.stringify(r.json && r.json.config && r.json.config.video && r.json.config.video.maxSheets)))
+  check('带 BOM 不再记 configError', () => (
+    r.json && r.json.configError === null ? true : 'configError=' + JSON.stringify(r.json && r.json.configError)))
+  // 坏 JSON 仍要记录错误（不能把错误也一起吞了）
+  writeFileSync(cfgPath, '{ broken', 'utf8')
+  const bad = await call('GET', '/xiyoungtools/config')
+  check('坏 JSON 仍记录 configError', () => (
+    bad.json && typeof bad.json.configError === 'string' && bad.json.configError.length > 0
+      ? true : 'configError=' + JSON.stringify(bad.json && bad.json.configError)))
+  if (backup === null) rmSync(cfgPath, { force: true })
+  else writeFileSync(cfgPath, backup, 'utf8')
+}
+
 // 收拾临时目录
 try { rmSync(SANDBOX, { recursive: true, force: true }) } catch { /* 忽略 */ }
 

@@ -9,6 +9,7 @@ import { OLLAMA, SLOW_MODELS, resolveModel } from './config.js'
 import { FFMPEG, FFPROBE, PYTHON, YTDLP, probeResemblyzer, pythonEnv } from './runtime.js'
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
@@ -59,20 +60,35 @@ function probePythonDeps() {
 function probeSenseVoiceModel() {
   const home = DSH_HOME
   const senseVoiceDirs = [
+    // 1) 显式覆盖最优先（用户自己指定目录）
     process.env.XIYOUNG_SENSEVOICE_DIR,
+    // 2) 插件下载路由 / DSH 语音输入插件共用位置
     path.join(home, 'speech-to-text', 'sensevoice', 'models', 'sensevoice-onnx'),
+    // 3) 2026-12-30（B4）：用户手动放到 ~/.dsh/xiyoungtools/... 的常见位置。
+    //    之前只查 DSH_HOME，手动解压到插件数据目录的模型永远识别不到，
+    //    doctor 说缺模型、用户却明明放了文件。
+    path.join(TOOLBOX_HOME, 'speech-to-text', 'sensevoice', 'models', 'sensevoice-onnx'),
+    // 4) 2026-12-30 复核补修：legacy ~/.dsh 位置，与 Python SENSEVOICE_DIRS 对齐。
+    //    DSH_HOME 被改到别处时，老位置里已有的模型仍要能识别。
+    path.join(homedir(), '.dsh', 'speech-to-text', 'sensevoice', 'models', 'sensevoice-onnx'),
   ].filter(Boolean)
+  // 去重：DSH_HOME 可能本身就是 .../xiyoungtools（或用户把环境变量指到同一处）。
+  const uniqueDirs = senseVoiceDirs.filter((d, i) => senseVoiceDirs.indexOf(d) === i)
   // 2026-12-16（用户反馈）：doctor 原来只查 python 包、不查模型文件，
   // 部署方要等第一次 prosody_analyze 跑出 no_model 才知道模型没下。
   // 这里把「查了哪、缺哪个文件」一起带回去，doctor 才能说清楚。
+  // 2026-12-30 复核：先把所有候选都查一遍再决定用哪个，checked 始终列出全部候选
+  //（之前找到就提前 return，后面的 legacy 候选不会出现在 checked 里）。
   const checked = []
-  for (const d of senseVoiceDirs) {
+  let found = null
+  for (const d of uniqueDirs) {
     const hasOnnx = existsSync(path.join(d, 'model.int8.onnx'))
     const hasTokens = existsSync(path.join(d, 'tokens.txt'))
     checked.push({ dir: d, hasOnnx, hasTokens })
-    if (hasOnnx && hasTokens) {
-      return { ok: true, dir: d, missing: [], checked }
-    }
+    if (!found && hasOnnx && hasTokens) found = d
+  }
+  if (found) {
+    return { ok: true, dir: found, missing: [], checked }
   }
   const missing = []
   const detail = checked.find((c) => c.hasOnnx || c.hasTokens)

@@ -72,6 +72,7 @@ $py = "$env:USERPROFILE\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pytho
 | 功能 | 装什么 | 不装的后果 |
 |---|---|---|
 | 语音转写 | `sherpa-onnx` + SenseVoice 模型 | 没有 `transcript`，语速四维缺省 |
+| 语音活动检测（VAD，强烈建议） | `webrtcvad-wheels` | 回退 RMS 能量阈值；唱歌/旁白容易误判（人声切分不准） |
 | 声纹（Resemblyzer） | `resemblyzer` `webrtcvad-wheels` | `speaker_compare` / `speaker_diarize` 报「模型不可用」 |
 | 声纹（CAM++，更准） | `sherpa-onnx` + `.onnx` 模型 | 只能退回 Resemblyzer |
 
@@ -81,9 +82,35 @@ $py = "$env:USERPROFILE\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pytho
 
 # Resemblyzer 后端
 & $py -m pip install resemblyzer webrtcvad-wheels
+
+# 只补 VAD（已经有 resemblyzer 时）
+& $py -m pip install webrtcvad-wheels
 ```
 
 **⚠️ `webrtcvad` 在 Python 3.12 上编译失败，必须用 `webrtcvad-wheels`。**
+`webrtcvad-wheels` 2.0.14.post1 提供 CPython 3.10–3.14 的现成 wheel（含 3.12），
+约 1 MB，**不需要 torch**。
+
+**⚠️ VAD 不是「可选到可以忽略」的**：`audio.vadBackend` 默认 `auto`，按
+`silero_vad` → `webrtcvad` → RMS 的顺序选后端。用户机器实测 silero_vad /
+webrtcvad 都 import 不了、torch 未装，`resolve_vad_backend()` 返回 `rms`：
+人声切分退回 RMS 能量阈值，唱歌视频会被当背景、旁白会被大量标成「疑似在唱」。
+装 `webrtcvad-wheels` 即可避免 RMS 兜底（`toolbox_doctor` 的 `vad` 项会检查并提示）。
+**不要**为了 VAD 去装 `torch` + `silero-vad`（体积大、非必需）。
+`toolbox_doctor` 的 `vad` 项按与 `resolve_vad_backend()` 相同的规则报告
+`configured`（配置值）和 `backend`（实际后端）：`auto` 缺依赖回退 RMS 时 `ok=false`
+并给出安装建议；显式配置 `rms` 时 `ok=true`，但 `value` 会说明是能量阈值兜底。
+注意显式配置 `silero` 但只有 `webrtcvad` 时 Python 不会自动换后端（仍回退 RMS），
+doctor 也会如实报告 `backend=rms`。
+
+**pip 权限失败**：插件安装依赖时默认装到当前 Python（全局）；如果输出里有
+`Permission denied` / `Access is denied` / `WinError 5` / `拒绝访问` 等权限特征，
+`install_deps` 会自动用 `pip install --user --no-cache-dir ...` 重试一次，
+返回信息会写明「用了 --user」。手动装也可以直接加 `--user`：
+
+```powershell
+& $py -m pip install --user webrtcvad-wheels
+```
 
 **⚠️ `resemblyzer` 首次运行会下载 voice encoder（约 200 MB），看起来像卡住。**
 
@@ -106,6 +133,30 @@ https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-mode
 
 `sherpa-onnx` 装好后还需要模型文件。没有的话转写会被跳过，
 `transcriptStatus` 会是 `no_model`，韵律数字不受影响。
+
+查找顺序（`toolbox_doctor` 的 `checked` 会列出实际查过的目录）：
+
+1. `XIYOUNG_SENSEVOICE_DIR`（显式覆盖，最优先）
+2. `%DSH_HOME%\speech-to-text\sensevoice\models\sensevoice-onnx`（插件下载/DSH 语音输入插件共用）
+3. `%DSH_HOME%\xiyoungtools\speech-to-text\sensevoice\models\sensevoice-onnx`
+   （默认 `DSH_HOME=~\.dsh` 时即 `~\.dsh\xiyoungtools\...`，手动解压到这里也能识别）
+4. `~\.dsh\speech-to-text\sensevoice\models\sensevoice-onnx`（legacy 兜底；
+   `DSH_HOME` 被改到别处时，老位置里已有的模型仍能识别）
+
+目录里要有 `model.int8.onnx` 和 `tokens.txt`。`toolbox_doctor` 的「转写模型（SenseVoice）」
+项会同时检查 `sherpa-onnx` 包和模型文件，缺哪个说哪个。
+
+**下载源连不上 GitHub 时**：环境变量提供两个出口（不改变默认官方地址）——
+`XIYOUNG_MODEL_URL_SENSEVOICE` 填完整 URL 单独覆盖 SenseVoice；
+`XIYOUNG_MODEL_MIRROR` 填一个或多个镜像项（逗号/分号/换行分隔）。每一项可以是：
+
+- **目录前缀**（以 `/` 结尾，或末段不含官方扩展名，如 `https://mirror/models/`）：
+  自动拼上官方文件名（如 `sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2`）；
+- **完整文件 URL**（末段与官方同名，或扩展名一致）：原样使用，允许改名和带
+  `?token=...` 查询参数，落盘文件名取 URL pathname 的最后一段。
+
+下载路由按「单模型 URL → 镜像 → 官方」依次尝试。也可以从 ModelScope 手动下载同名
+`tar.bz2`，解压到上面任一目录（需包含 `model.int8.onnx` 与 `tokens.txt`）。
 
 ### 转写后处理（可选，默认开启）
 
@@ -212,6 +263,20 @@ $py = "$env:USERPROFILE\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pytho
 
 **坑 2**：`yt-dlp` 更新很频繁，B 站接口一变就下载失败。
 遇到「下载失败」先跑 `yt-dlp -U` 升级，别急着怀疑插件。
+
+**自定义路径**：设环境变量 `XIYOUNG_YTDLP=G:\tools\yt-dlp.exe`。
+三处查找都把 `XIYOUNG_YTDLP`（文件存在时）排在第一位：
+
+- JS 侧 `findYtDlp()`（`src/core/runtime.js`）：`XIYOUNG_YTDLP` → `PATH` →
+  `%APPDATA%\Python\Python*\Scripts\yt-dlp.exe` → DSH 运行时自带的 `Scripts`；
+- 音频路径 `find_ytdlp()`（`lib/auris/audio_io.py`）：`XIYOUNG_YTDLP` → `PATH` →
+  `%APPDATA%\Python\Python*\Scripts\yt-dlp.exe`（不查 DSH 运行时 Scripts）；
+- 视频路径 `which_ytdlp()`（`lib/video_watch.py`）：`XIYOUNG_YTDLP` → `PATH` →
+  `%APPDATA%\Python\Python*\Scripts\yt-dlp.exe` 与
+  `%LOCALAPPDATA%\Programs\Python\Python*\Scripts\yt-dlp.exe` → DSH 运行时 `Scripts` →
+  旧变量 `YTDLP` → `python -m yt_dlp` 兜底（用当前 Python 的模块）。
+
+该变量属于 `XIYOUNG_*` 命名空间，`pythonEnv()` 会自动透传给 Python 子进程。
 
 本机实测：`%APPDATA%\Python\Python315\Scripts\yt-dlp.exe`，版本 2026.10.26，
 **不在 PATH 里**，但插件能找到。

@@ -56,6 +56,32 @@ def missing_core_deps():
     return missing
 
 
+# pip 失败输出里的「权限/拒绝访问」特征（小写比较）。
+# 覆盖 Windows（Access is denied / WinError 5 / 拒绝访问）和 POSIX
+# （Permission denied / Errno 13 / Operation not permitted）以及只读文件系统。
+_PERMISSION_ERROR_MARKERS = (
+    "permission denied",
+    "access is denied",
+    "winerror 5",
+    "拒绝访问",
+    "errno 13",
+    "operation not permitted",
+    "read-only file system",
+)
+
+
+def is_permission_error(text):
+    """判断 pip 失败输出是不是「没有写权限」类错误。
+
+    纯函数，方便单测（不实际跑 pip）。命中时 install_deps 会回退
+    `pip install --user`，把包装到用户目录而不是系统/运行时目录。
+    """
+    if not text:
+        return False
+    low = str(text).lower()
+    return any(marker in low for marker in _PERMISSION_ERROR_MARKERS)
+
+
 def install_deps(pkgs=None, on_line=None, timeout=1800):
     """装 Python 依赖到当前解释器（全局，所有插件共享）。
 
@@ -67,42 +93,101 @@ def install_deps(pkgs=None, on_line=None, timeout=1800):
         锁死版本反而会和其他插件冲突、丢掉修复。
       - 只装缺的，不重复装。
 
+    2026-12-30（B1）：非管理员/系统目录会 `Permission denied`，首次失败且
+    输出命中权限特征时自动用 `pip install --user --no-cache-dir` 重试一次，
+    返回信息里说明用了 --user。成功路径不变；默认仍先走全局安装。
+
     返回 (ok, message)。on_line 是逐行回调（给页面显示进度用）。
     """
     import subprocess as _sp
     import sys as _sys
+    import threading as _th
 
     todo = list(pkgs) if pkgs else missing_core_deps()
     if not todo:
         return True, "依赖齐全，没有要装的"
 
-    cmd = [_sys.executable, "-m", "pip", "install", "--no-cache-dir"] + todo
-    try:
-        proc = _sp.Popen(cmd, stdout=_sp.PIPE, stderr=_sp.STDOUT,
-                         text=True, encoding="utf-8", errors="replace", bufsize=1)
-        lines = []
-        for line in proc.stdout or []:
-            line = line.rstrip("\n")
-            if line:
-                lines.append(line)
-                if on_line:
-                    try:
-                        on_line(line)
-                    except Exception:
-                        pass
-        proc.wait(timeout=timeout)
-        if proc.returncode == 0:
-            return True, "装好了：" + " ".join(todo)
-        tail = "\n".join(lines[-8:])
-        return False, "安装失败（退出码 %d）：\n%s" % (proc.returncode, tail)
-    except _sp.TimeoutExpired:
+    def _emit(line):
+        if on_line:
+            try:
+                on_line(line)
+            except Exception:
+                pass
+
+    def _run(extra_args):
+        """跑一次 pip；返回 (退出码|None, 输出行, 是否超时, 错误文本|None)。
+
+        2026-12-30 复核补修：原来在 proc.wait(timeout) 之前就把 stdout 读到
+        EOF；pip 卡住时永远走不到超时分支。现在用读线程持续消费输出
+        （on_line 仍逐行流式回调），主线程只做带超时的 wait。
+        """
+        cmd = ([_sys.executable, "-m", "pip", "install"] + list(extra_args)
+               + ["--no-cache-dir"] + todo)
         try:
-            proc.kill()
-        except Exception:
-            pass
+            proc = _sp.Popen(cmd, stdout=_sp.PIPE, stderr=_sp.STDOUT,
+                             text=True, encoding="utf-8", errors="replace", bufsize=1)
+        except Exception as e:
+            return None, [], False, str(e)[:200]
+        lines = []
+
+        def _reader():
+            try:
+                for line in proc.stdout or []:
+                    line = line.rstrip("\n")
+                    if line:
+                        lines.append(line)
+                        _emit(line)
+            except Exception:
+                pass
+
+        reader = _th.Thread(target=_reader, daemon=True)
+        reader.start()
+        try:
+            proc.wait(timeout=timeout)
+        except _sp.TimeoutExpired:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            reader.join(timeout=5)
+            return None, list(lines), True, None
+        except Exception as e:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            reader.join(timeout=5)
+            return None, list(lines), False, str(e)[:200]
+        reader.join(timeout=5)
+        return proc.returncode, list(lines), False, None
+
+    code, lines, timed_out, err = _run([])
+    if timed_out:
         return False, "安装超时（超过 %d 秒），可能是网络慢" % timeout
-    except Exception as e:
-        return False, "安装出错：%s" % str(e)[:200]
+    if err is not None:
+        return False, "安装出错：%s" % err
+    if code == 0:
+        return True, "装好了：" + " ".join(todo)
+    first_tail = "\n".join(lines[-8:])
+    full_output = "\n".join(lines)
+
+    # 权限失败 → 自动回退 --user（只重试一次，不改变默认安装路径）。
+    if is_permission_error(full_output):
+        _emit("检测到权限不足，改用 --user 重试（装到用户目录）")
+        code2, lines2, timed_out2, err2 = _run(["--user"])
+        if timed_out2:
+            return False, "安装超时（超过 %d 秒，--user 重试），可能是网络慢" % timeout
+        if err2 is not None:
+            return False, "安装出错（--user 重试）：%s" % err2
+        if code2 == 0:
+            return True, "装好了（用了 --user，装到用户目录）：" + " ".join(todo)
+        tail2 = "\n".join(lines2[-8:])
+        # 2026-12-30 复核补修：保留首次失败摘要，别让 --user 的结果把原因盖掉。
+        return False, (
+            "安装失败（全局退出码 %d；--user 重试退出码 %d，已尝试 --user）：\n"
+            "首次失败摘要：\n%s\n--user 重试摘要：\n%s" % (code, code2, first_tail, tail2))
+
+    return False, "安装失败（退出码 %d）：\n%s" % (code, first_tail)
 
 
 def _require_deps():

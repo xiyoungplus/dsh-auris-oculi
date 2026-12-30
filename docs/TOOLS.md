@@ -105,10 +105,11 @@ prosody_analyze({ source: "a.wav" })
 prosody_analyze({ source: "BV1xx411c7mD", start: 60, duration: 120 })
 prosody_analyze({ source: "a.wav", semantic: true })   // 加语言特征
 prosody_analyze({ source: "movie.mp4", soundMap: true }) // 整片 2 秒声音地图；跳过转写/声纹/MFCC
+prosody_analyze({ source: "a.wav", forceTranscribe: true }) // 预检说没语音也照常转写
 toolbox_analyze({ source: "movie.mp4", only: "audio", soundMap: true })
 ```
 
-**全片声音地图（soundMap）**：`soundMap:true` 是给两小时影片先找歌/找人声的便宜第一遍。按 **2 秒/格** 输出 `soundMap.bins[]`：`start`/`end`、`dbFS`（本格 RMS dBFS）、`voiceRatio`（VAD 非静音帧占比）、`hasVoice`、`f0Median`（有基频帧的中位数，没有就 null）、`singingLike`。同时落一份 `sound-map.csv`（路径在 `soundMap.csvFile`）；`soundMap.singingRuns` 是连续 >=2 格（至少 4 秒）的疑似唱段。`soundMap.events` / 顶层 `soundEvents` 列出声音事件：`kind:"tone"`（`start`/`end`、`freqHz`、`peakRatio`、`note`，稳定频谱峰，不判断是提示音、乐音还是纯音）和 `kind:"quiet"`（低电平/静音段，`medianDb`，不说明原因）。可用 `soundEventQuery` 按 `kind`（tone/quiet）、`minHz`/`maxHz`、`start`/`end`、`limit` 过滤；返回 `soundEventsTotal`/`soundEventsTruncated`，过滤条件也进入复用键。`singingLike` 是保守规则粗筛，不是概率；短促唱句可能漏掉，单格只用于定位，不能替代细听或完整分析。地图模式不会生成转写、声纹或 MFCC；挑中后用 `start`/`duration` 再跑正常 `prosody_analyze`。
+**全片声音地图（soundMap）**：`soundMap:true` 是给两小时影片先找歌/找人声的便宜第一遍。按 **2 秒/格** 输出 `soundMap.bins[]`：`start`/`end`、`dbFS`（本格 RMS dBFS）、`voiceRatio`（VAD 非静音帧占比）、`hasVoice`、`f0Median`（有基频帧的中位数，没有就 null）、`singingLike`。同时落一份 `sound-map.csv`（路径在 `soundMap.csvFile`）；`soundMap.singingRuns` 是连续 >=2 格（至少 4 秒）的疑似唱段。`soundMap.events` / 顶层 `soundEvents` 列出声音事件：`kind:"tone"`（`start`/`end`、`freqHz`、`peakRatio`、`note`，稳定频谱峰，不判断是提示音、乐音还是纯音）和 `kind:"quiet"`（低电平/静音段，`medianDb`，不说明原因）。可用 `soundEventQuery` 按 `kind`（tone/quiet）、`minHz`/`maxHz`、`start`/`end`、`limit` 过滤；返回 `soundEventsTotal`/`soundEventsTruncated`，过滤条件也进入复用键。`singingLike` 是保守规则粗筛，不是概率；短促唱句可能漏掉，单格只用于定位，不能替代细听或完整分析。`soundMap.vadBackend` 是本次实际使用的 VAD 后端（silero / webrtcvad / rms）；`voiceRatio`/`hasVoice` 只表示非静音/VAD 活动，不等于有人在说话。当后端为 `rms`（缺 silero/webrtcvad 时的能量阈值兜底）时 `singingLike` 不可用：所有格为 false、`singingRuns=[]`、`singingUnavailable=true`，`note` 会说明原因；普通模式的 `summary` 同样给 `singingUnavailable=true`、`singingLike=null`（不运行整段/句级唱歌规则，`segments[].singingLike` 全为 false），安装 webrtcvad-wheels 后恢复。`summary.vadBackend` 记录本次实际使用的后端（运行期回退 RMS 时也是 `rms`）。地图模式不会生成转写、声纹或 MFCC；挑中后用 `start`/`duration` 再跑正常 `prosody_analyze`。
 
 默认 `detail:"brief"` 先返回 `perceptionSummary` + 转写，不铺开全部数字。需要完整声学指标时传 `detail:"full"`；此时仍返回下面四组：
 
@@ -139,6 +140,8 @@ toolbox_analyze({ source: "movie.mp4", only: "audio", soundMap: true })
 **结果复用（P2）**：默认对**同一条本地文件（同路径、内容未变）、同一组有效参数、同一 `prosody.py` 脚本、同一 Python/依赖版本与模型文件状态**的结果做复用，不重跑 Python；回执 `reused: true` 并带 `reuseKey`（内容安全键）和 `reuseFromJob`（来源任务）。`reuse: false` 强制重新分析；换文件内容、区间/语言/f0/变化阈值、compare/baseline、脚本或模型条件会自动失效。compare/baseline 没有本地内容指纹时宁可不复用。`semantic:true` 的语言模型分析是独立步骤，仍按需执行。复用仍创建新的 `prosodyId` 目录，复制 `prosody.json`/`prosody.md`/`transcript.raw.json`/`anchors.json`，不把旧 id 冒充当新任务。索引在 `$DSH_HOME/xiyoungtools/cache/prosody/reuse-index.json`（`XIYOUNG_PROSODY_CACHE_DIR` 可改），旧任务被 `toolbox_cache_clean` 删除后失效条目会被修剪。`prosody_analyze` 的直链/ B 站链接不按 URL 文本复用（先下载到本地）；`toolbox_analyze` 下载后的实际文件可按内容命中声音侧复用，回执 `audioReused`/`audio.reused` 标出来源。换模型或参数若指纹未覆盖，仍可显式 `reuse:false` 强制重算。
 
 **同时会做**：转写（SenseVoice / Whisper，按 `audio.transcribeBackend`）、变化点检测、内容类型判断（含非言语）、说话人嵌入。
+
+**转写预检与 `transcriptStatus`**：转写前先用 VAD/分段做一次声学预检，认为没有可转写语音段时跳过转写并返回 `transcriptStatus: "no_speech_detected"`（回执中文标签「声学预检未找到可转写语音段，已跳过转写」，不是模型出错）。silero / webrtcvad 下沿用 `speech` 占比 < 1% 的判据；RMS 能量阈值兜底时只在整段几乎全静音（`silenceRatio >= 0.95` 且 `voicedRatio < 0.05`）才跳过，连续旁白/唱歌不会被误跳。传 `forceTranscribe: true`（CLI `--force-transcribe`，仅 `prosody_analyze`；`toolbox_analyze` 未加）可强制转写；该参数进入复用键。跳过时 `contentClass` 返回 `unknown`（不再报「正常说话」）。`summary.vadBackend` 记录本次实际使用的 VAD 后端（`silero` / `webrtcvad` / `rms`，运行期回退 RMS 也如实写）；RMS 下 `summary.singingUnavailable=true`、`singingLike=null`、句级 `singingLike` 全 `false`（soundMap 见上段），安装 `webrtcvad-wheels` 后恢复。
 
 **句级唱歌提示**：正常转写时 `segments[]` 每句增加 `voicedRatio`、`switchPerSec`、`singingLike`（高浊音、低切换、有微颤；整段判成 singing 时也会补上）。回执会单列“疑似在唱的句子”，提醒**不要当台词引用**；它不是歌词语音校对，引用前仍要核对原音频。`prosody_analyze` 与 `toolbox_analyze` 声音侧都会显示这个提示。
 

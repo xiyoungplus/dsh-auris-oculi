@@ -31,6 +31,43 @@
 - 全量 JS 回归（`npm test` 的 9 项按同顺序用 `node` 逐项运行）全部 exit 0，`test-envcard.mjs` 通过；Python 侧 `test_oscillation`/`test_sound_map`/`test_requirements`/`test_diar_backend`/`regression_content_class` 通过（`testdata/` 相关 SKIP），`test_postprocess` 因缺 CT-Transformer 标点模型失败（已知环境限制），`check_after_restart.py` 5/6（缺 CAM++ 模型）+ 1 WARN（无活 DSH）。
 - 移植时修正了 `minHz`/`maxHz` 只作用于 `tone`（`quiet` 无频率，不再被当成 0 误杀）、无查询默认 `limit` 50、事件时间随 `--start` 偏移、`aligned` 相对路径解析，以及边界措辞统一为 `unverified`/`needs_review`（均为移植时修正，非原 0.40 已有）。
 
+### 0.40 · 安装门槛、RMS 音频与视频配置修复
+
+**音频（RMS 兜底下的误跳过/误报唱）**
+
+- 修复 RMS 兜底时旁白/唱歌被误判「全程无人声」而跳过转写：RMS 只是能量阈值、不是语音 VAD，`segment_speech_background` 会把连续旁白/唱歌整段判成 `background`。现在 RMS 下只在整段几乎全静音（`silenceRatio >= 0.95` 且 `voicedRatio < 0.05`）才跳过，其余照常转写；silero / webrtcvad 仍沿用 `speech` 占比 < 1% 的判据。实测旁白 28–52 秒恢复 `transcriptStatus=ok`（130 字 / 7 段），唱歌 188 秒不再误跳。
+- 新增 `--force-transcribe`（`prosody_analyze` 参数 `forceTranscribe`）：即使声学预检给出 `no_speech_detected` 也照常转写；该参数进入复用键，不同取值不会误用同一缓存。`toolbox_analyze` 本轮未加该参数。
+- 新增 `summary.vadBackend` 与 `soundMap.vadBackend`：记录本次实际使用的 VAD 后端（`silero` / `webrtcvad` / `rms`），运行期 mask 返回 `None` 回退到 RMS 时也如实写 `rms`，不再只看静态解析结果。
+- RMS 下停用 `singingLike`（不再把连续旁白误报成「疑似在唱」）：普通模式 `summary.singingUnavailable=true`、`singingLike=null`、`segments[].singingLike` 全为 `false`；`soundMap` 同片段 `singingUnavailable=true`、`singingRuns=[]`、各格 `singingLike` 全为 `false` 并在 `note` 说明。安装 `webrtcvad-wheels` 后恢复。
+- `no_speech_detected` 补中文标签（`perception-summary` 与 `prosody_analyze` 回执）；`contentClass` 在跳过时不再报 `speech/trustworthy`，改为 `unknown` 并说明「声学预检未找到可转写语音段」；soundMap 回执的「有人声」文案改为「非静音/VAD 活动」，`hasVoice` 只表示非静音帧。
+- 修复长音频 `hop` 键名 bug：`a.get("hop")` 改为 `a.get("hop_s")`（skip 预检、`segmentsByKind`、锚点分段），长音频自动 0.02 帧长时不再回退 0.01 导致分段只覆盖一半。
+
+**安装门槛**
+
+- `toolbox_doctor` 修复 `value is not lossless JSON`：`transcribeModel` 的 `packages`/`modelKey` 不再写成值为 `undefined` 的属性；返回前统一递归清理（`toLosslessJson`：对象去掉 `undefined` 键、数组里的 `undefined` 补 `null`、`NaN`/`Infinity` 转 `null`、`bigint` 转字符串、循环引用转 `null`）。
+- `toolbox_doctor` 新增 VAD 项：按与 Python `resolve_vad_backend()` 相同的规则报告 `configured`（配置值）与 `backend`（实际后端）；`auto` 缺依赖回退 RMS 时 `ok=false` 并推荐安装 `webrtcvad-wheels`（轻量、无需 torch；不要装 `webrtcvad`），显式配置 `rms` 时 `ok=true` 但会说明是能量阈值兜底。
+- pip 权限失败自动回退 `--user`：`install_deps` 首次失败且输出命中权限特征（`Permission denied` / `Access is denied` / `WinError 5` / `拒绝访问` 等）时，用 `pip install --user --no-cache-dir` 重试一次并说明；同时修掉「先读 stdout 到 EOF 再 wait，超时分支永远走不到」的问题（改为读线程 + 带超时 wait），`--user` 也失败时保留首次失败摘要。
+- SenseVoice 模型候选目录增加 `TOOLBOX_HOME`（`%DSH_HOME%\xiyoungtools\...`）与 legacy `~/.dsh/...` 兜底，JS `probeSenseVoiceModel` 与 Python `_sensevoice_dirs()` 对齐；`checked` 始终列出全部候选目录。
+- JS `findYtDlp()` 与 `video_watch.py` 的 `which_ytdlp()` 读取 `XIYOUNG_YTDLP`（最优先）；`which_ytdlp()` 还保留 legacy `YTDLP` 与 `python -m yt_dlp` 兜底。
+- 模型下载支持 `XIYOUNG_MODEL_MIRROR`（目录前缀或完整 URL，逗号/分号/换行分隔）与 `XIYOUNG_MODEL_URL_<KEY>`（单模型完整 URL），按「单模型 URL → 镜像 → 官方」依次尝试；落盘文件名取 URL pathname 的 basename，带 `?token=...` 的地址不会把查询串当文件名。
+- `config.json` 兼容 UTF-8 BOM：解析前去掉行首 `\uFEFF`，Windows 记事本/PowerShell 写出的配置不再静默回退默认值。
+
+**视频（`video_watch.py`）**
+
+- 修复 openai 路线 host 被 Ollama 默认 11434 覆盖：新增 `resolve_base_url()`，`openai` 只用配置的 `XIYOUNG_MODEL_HOST`（忽略 `--host`/11434），`ollama` 才走 `--host` 或配置默认值。
+- 统一 User-Agent：`_http_json` 与 `list_models` 的 GET 都带 `User-Agent`，默认浏览器 UA，可用 `XIYOUNG_HTTP_USER_AGENT` 覆盖（中转站拒绝 urllib 默认 UA 时用）。
+- 推理型视觉模型的 token 预算可配（`XIYOUNG_VIDEO_ATTEMPTS`，如 `3000:0,4000:0,4000:0.6,4000:0.45` 或 JSON 数组；默认 3000/4000/4000/4000，非法值回退默认）；`parse_items` 改用 `raw_decode` 逐个扫描 `{`/`[` 抠 JSON（支持嵌套包装、代码块、思考草稿、杂散示例 JSON，并按「最终答案之后 > 普通答案 > 示例/草稿」选择）；只有 `len(items) >= n` 才算成功，少格记为 `partial`（保留部分结果并标注，但不计成功、写入 `entries.json` 与报告时带 partial 标记）。
+- `summary.md` 过滤思考内容：`strip_reasoning()` 去掉 `<think>...</think>` / `<thinking>`（含未闭合）与显式「思考过程/草稿 → 最终答案」段，`write_summary` 写之前先过滤。
+- 模型闸门锁文件记录 PID + token（`pid-thread-token`）：清理僵尸槽位时先看 PID 是否存活（Windows `OpenProcess` / POSIX `kill(pid, 0)`，拿不准保守当存活），死 PID 立即清、活 PID 不因超过 TTL 被误删；`__exit__` 只删自己写的那把锁；清理时先改名再校验内容/大小/mtime，避免把别人刚建的新锁删掉；无 PID/损坏的锁回退 600 秒 TTL。
+
+**测试与验证**
+
+- 新增 `scripts/test_install_deps.py`（权限错误识别 + `--user` 回退，假 `Popen`，不触网/不改环境）与 `scripts/test_video_watch.py`（16 项：`XIYOUNG_YTDLP` 优先级、openai host、UA、JSON 解析、attempts 计划、少格不算成功、partial 落盘、thinking 过滤、锁 PID 存活/溢出/竞态/并发/损坏回退）。
+- `test-host.mjs`、`test_sound_events.mjs`、`test_sound_map.py`、`test_perception_summary.mjs` 补回归（BOM、doctor lossless JSON/VAD 项、SenseVoice 候选、`forceTranscribe`、`vadBackend`/`singingUnavailable`、`no_speech_detected` 标签等）。
+- JS 10 项（`smoke`、`test-host`、`audit-config`、`test_diar_contract`、`test_metric_guidance`、`test_prosody_reuse`、`test_perception_summary`、`test_sound_events`、`test_client-build`、`test-envcard`）全部 exit 0；Python `test_sound_map` / `test_oscillation` / `test_requirements` / `test_diar_backend` / `test_install_deps` / `test_video_watch`（16/16）/ `regression_content_class` 通过；`test_postprocess` 因缺标点模型失败（已知环境），`check_after_restart` 5/6（缺 CAM++ 模型）+ 1 WARN。
+- 真实 RMS 复测：旁白 28–52 秒普通模式 `transcriptStatus=ok`（130 字 / 7 段、`vadBackend=rms`、`singingUnavailable=true`、`singingLike=null`），同片段 soundMap `vadBackend=rms`、`singingUnavailable=true`、`singingRuns=0`、`singingLike` 全 `false`；唱歌 188 秒 soundMap 95 格、`vadBackend=rms`、`singingUnavailable=true`、`singingRuns=0`、`singingLike` 全 `false`。
+- 2026-12-30 Bilibili E2E 复跑：24 步 **23 pass / 0 fail / 1 skip**，`findings=[]`；唯一 skip 仍是缺真实 CAM++ 模型。`toolbox_doctor` 的 `vad` 项显示「可用（实际后端：silero；配置：auto）」。
+
 ## 未发布
 
 ### 标准代码结构切分（纯重构，无功能变更）

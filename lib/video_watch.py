@@ -16,6 +16,7 @@ video_watch.py — 把一条视频切成带时间戳的拼图，逐张交给本�
 
 import argparse
 import base64
+import errno
 import glob
 import json
 import math
@@ -26,6 +27,7 @@ import subprocess
 import sys
 import time
 import threading
+import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import urllib.error
 import urllib.request
@@ -37,6 +39,15 @@ except Exception:
 
 DEFAULT_HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
 DEFAULT_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3.5:4b")
+DEFAULT_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+)
+
+
+def default_ollama_host():
+    """Ollama 的兜底地址；保留 OLLAMA_HOST 兼容（运行时读取，便于测试/热改）。"""
+    return os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
 
 
 
@@ -143,21 +154,32 @@ def run(cmd, cwd=None, timeout=None):
 
 
 def which_ytdlp():
-    env = os.environ.get("YTDLP")
+    # 与 lib/auris/audio_io.py / JS findYtDlp() 对齐：XIYOUNG_YTDLP 最优先
+    env = (os.environ.get("XIYOUNG_YTDLP") or "").strip().strip('"')
     if env and os.path.exists(env):
         return [env]
     exe = shutil.which("yt-dlp")
     if exe:
         return [exe]
     # Windows: pip --user 安装位置不在 PATH
-    patterns = [
+    candidates = []
+    for pat in (
         os.path.expanduser("~/AppData/Roaming/Python/Python*/Scripts/yt-dlp.exe"),
         os.path.expanduser("~/AppData/Local/Programs/Python/Python*/Scripts/yt-dlp.exe"),
-    ]
-    for pat in patterns:
-        hits = sorted(glob.glob(pat))
-        if hits:
-            return [hits[-1]]
+    ):
+        candidates.extend(sorted(glob.glob(pat)))
+    # DSH 自带 runtime 的 Scripts 目录（JS 侧也查这里）
+    home = os.environ.get("DSH_HOME") or os.path.expanduser("~/.dsh")
+    candidates.append(os.path.join(
+        home, "dsh-runtimes", "dsh-primary-runtime", "dependencies",
+        "python", "Scripts", "yt-dlp.exe"))
+    for cand in candidates:
+        if os.path.exists(cand):
+            return [cand]
+    # 旧环境变量兜底（历史调用方可能还在用 YTDLP）
+    legacy = (os.environ.get("YTDLP") or "").strip().strip('"')
+    if legacy and os.path.exists(legacy):
+        return [legacy]
     # 最后尝试当前 Python 的模块
     try:
         run([sys.executable, "-m", "yt_dlp", "--version"], timeout=30)
@@ -658,7 +680,9 @@ def build_sheets(frames, sheets_dir, frames_per_sheet, sheet_width, interval, ti
 
 
 def ollama_tags(host):
-    with urllib.request.urlopen(host + "/api/tags", timeout=10) as r:
+    req = urllib.request.Request(host + "/api/tags",
+                                 headers={"User-Agent": http_user_agent()})
+    with urllib.request.urlopen(req, timeout=10) as r:
         return json.loads(r.read().decode("utf-8")).get("models", [])
 
 
@@ -688,21 +712,112 @@ def model_api_key():
 
 
 def model_base_url():
-    """后端根地址。ollama 默认 11434，openai 必须显式给。"""
+    """后端根地址。ollama 默认 11434（兼容 OLLAMA_HOST），openai 必须显式给。"""
     host = cfg_str("XIYOUNG_MODEL_HOST", "")
     if host:
         return host.rstrip("/")
-    return "http://127.0.0.1:11434" if model_provider() == "ollama" else ""
+    return default_ollama_host() if model_provider() == "ollama" else ""
+
+
+def resolve_base_url(host=None):
+    """按 provider 决定请求根地址。
+
+    - ollama：显式 --host 优先，否则用配置（XIYOUNG_MODEL_HOST →
+      OLLAMA_HOST → 127.0.0.1:11434）。
+    - openai：忽略 Ollama 的 --host / 默认 11434，只用配置的 XIYOUNG_MODEL_HOST。
+    """
+    provider = model_provider()
+    if provider == "ollama":
+        return (host or model_base_url()).rstrip("/")
+    if provider == "openai":
+        return model_base_url().rstrip("/")
+    return (host or model_base_url()).rstrip("/")
 
 
 def model_name():
     return cfg_str("XIYOUNG_MODEL_NAME", "qwen3.5:4b")
 
 
+def http_user_agent():
+    """请求 UA。中转站常拒 urllib 默认 UA，可用环境变量覆盖。"""
+    return cfg_str("XIYOUNG_HTTP_USER_AGENT", DEFAULT_USER_AGENT)
+
+
+_THINK_BLOCK_RE = re.compile(
+    r"<(think|thinking)\b[^>]*>.*?</\1\s*>", re.IGNORECASE | re.DOTALL)
+_THINK_OPEN_RE = re.compile(
+    r"<(think|thinking)\b[^>]*>.*\Z", re.IGNORECASE | re.DOTALL)
+_THINK_TAG_RE = re.compile(r"</?(?:think|thinking)\b[^>]*>", re.IGNORECASE)
+_DRAFT_LABELS = (
+    r"(?:reasoning_content|reasoning|thinking|thought|思考过程|思考|"
+    r"推理过程|推理|草稿|draft|analysis|分析)"
+)
+_FINAL_LABELS = (
+    r"(?:final\s*answer|final|answer|最终答案|最终回答|最终输出|"
+    r"答案|回答|正文|摘要|summary|output|content)"
+)
+_LEADING_DRAFT_RE = re.compile(
+    r"^\s*(?:#+\s*)?(?:" + _DRAFT_LABELS + r")\s*[:：].*?"
+    r"(?=(?:^|\n)\s*(?:#+\s*)?(?:" + _FINAL_LABELS + r")\s*[:：])",
+    re.IGNORECASE | re.DOTALL)
+_FINAL_LABEL_RE = re.compile(
+    r"^\s*(?:#+\s*)?(?:" + _FINAL_LABELS + r")\s*[:：]\s*",
+    re.IGNORECASE)
+_FINAL_MARKER_RE = re.compile(
+    r"(?:^|\n)\s*(?:#+\s*)?(?:" + _FINAL_LABELS + r")\s*[:：]\s*",
+    re.IGNORECASE)
+_EXAMPLE_CONTEXT_RE = re.compile(
+    r"(?:例如|比如|示例|样例|举例|格式|模板|example|e\.g\.|for\s+example|schema|template)"
+    r"[^\[\{]{0,80}[:：]?\s*$",
+    re.IGNORECASE)
+_DRAFT_CONTEXT_RE = re.compile(
+    r"(?:草稿|思考过程|思考|推理过程|推理|draft|reasoning|thinking|analysis)"
+    r"[^\[\{]{0,80}[:：]?\s*$",
+    re.IGNORECASE)
+
+
+def strip_reasoning(text):
+    """去掉模型思考草稿，只留最终正文。
+
+    覆盖：
+      - <think>...</think> / <thinking>...</thinking>（含未闭合的）；
+      - 行首「Reasoning: … / 思考过程：… / 草稿：…」直到
+        「Final Answer: / 答案：/ 摘要：」的显式草稿段。
+
+    只删明确标注为草稿的内容；正文里出现「思考」等词不受影响。
+    """
+    if not text:
+        return ""
+    s = str(text)
+    s = _THINK_BLOCK_RE.sub("", s)
+    # 未闭合 <think>：如果后面还有明确的最终答案标记，保留标记之后；
+    # 否则才整段丢弃（避免把模型忘写 </think> 的最终答案一起删掉）。
+    m = _THINK_OPEN_RE.search(s)
+    if m:
+        tail = s[m.start():]
+        fm = None
+        for fm_match in _FINAL_MARKER_RE.finditer(tail):
+            fm = fm_match
+        if fm:
+            s = s[:m.start()] + tail[fm.start():]
+        else:
+            s = s[:m.start()]
+    s = _THINK_TAG_RE.sub("", s)
+    # 显式草稿段：只有存在最终答案标记时才裁剪，避免把正文误当草稿删掉
+    if _LEADING_DRAFT_RE.match(s):
+        s = _LEADING_DRAFT_RE.sub("", s, count=1)
+        s = _FINAL_LABEL_RE.sub("", s, count=1)
+    elif _FINAL_LABEL_RE.match(s):
+        s = _FINAL_LABEL_RE.sub("", s, count=1)
+    return s.strip()
+
+
 def _http_json(url, payload, headers, timeout):
     import urllib.request
     import urllib.error
     data = json.dumps(payload).encode("utf-8")
+    headers = dict(headers or {})
+    headers.setdefault("User-Agent", http_user_agent())
     req = urllib.request.Request(url, data=data, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -724,7 +839,11 @@ def generate(host=None, model=None, prompt="", image_b64=None,
     返回模型输出的文本。失败抛异常（调用方负责重试）。
     """
     provider = model_provider()
-    base = (host or model_base_url()).rstrip("/")
+    if provider not in ("ollama", "openai"):
+        raise RuntimeError("未知的模型后端：%s（可选 ollama / openai）" % provider)
+    base = resolve_base_url(host)
+    if not base:
+        raise RuntimeError("没有配置模型后端地址（XIYOUNG_MODEL_HOST）")
     name = model or model_name()
     npred = num_predict if num_predict is not None else cfg_num("XIYOUNG_MODEL_NUM_PREDICT", 600)
     nctx = num_ctx if num_ctx is not None else cfg_num("XIYOUNG_MODEL_NUM_CTX", 8192)
@@ -745,7 +864,7 @@ def generate(host=None, model=None, prompt="", image_b64=None,
             payload["think"] = think
         out = _http_json(base + "/api/generate", payload,
                          {"Content-Type": "application/json"}, tmo)
-        return out.get("response", "")
+        return strip_reasoning(out.get("response", "") or "")
 
     if provider == "openai":
         # OpenAI 兼容：图片走 image_url + data URI
@@ -771,7 +890,7 @@ def generate(host=None, model=None, prompt="", image_b64=None,
             headers["Authorization"] = "Bearer " + key
         out = _http_json(base + "/v1/chat/completions", payload, headers, tmo)
         try:
-            return out["choices"][0]["message"]["content"] or ""
+            return strip_reasoning(out["choices"][0]["message"]["content"] or "")
         except (KeyError, IndexError, TypeError):
             raise RuntimeError("OpenAI 兼容接口返回格式不对：%s" % json.dumps(out)[:300])
 
@@ -788,7 +907,8 @@ def list_models():
     if not base:
         return {"ok": False, "models": [], "error": "没有配置后端地址"}
 
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json",
+               "User-Agent": http_user_agent()}
     if provider == "openai":
         key = model_api_key()
         if key:
@@ -843,29 +963,229 @@ def ollama_generate(host=None, model=None, prompt="", image_b64=None, num_predic
                     fmt=fmt, think=think)
 
 
+ITEM_FIELDS = ("time", "scene", "characters", "action", "text")
+
+
+def _looks_like_item(x):
+    """校验单个逐格结果的形状，避免把代码块/杂散对象当 item。"""
+    if not isinstance(x, dict):
+        return False
+    if not any(k in x for k in ITEM_FIELDS):
+        return False
+    return any(isinstance(x.get(k), str) and x.get(k).strip() for k in ITEM_FIELDS)
+
+
+def _item_lists_in(obj):
+    """递归找出 JSON 对象里所有像逐格结果的列表（支持嵌套包装）。"""
+    found = []
+
+    def walk(x):
+        if isinstance(x, dict):
+            direct_keys = ("items", "frames", "results", "data")
+            direct_items = False
+            for k in direct_keys:
+                v = x.get(k)
+                if isinstance(v, list):
+                    items = [it for it in v if _looks_like_item(it)]
+                    if items:
+                        found.append(items)
+                        direct_items = True
+            if _looks_like_item(x) and not direct_items:
+                found.append([x])
+                return
+            for k, v in x.items():
+                if k in direct_keys and isinstance(v, list):
+                    # 这个 list 已按 item 过滤过；只继续找列表里的嵌套包装
+                    for it in v:
+                        if isinstance(it, (dict, list)) and not _looks_like_item(it):
+                            walk(it)
+                    continue
+                if isinstance(v, (dict, list)):
+                    walk(v)
+        elif isinstance(x, list):
+            items = [it for it in x if _looks_like_item(it)]
+            if items:
+                found.append(items)
+            for v in x:
+                if isinstance(v, (dict, list)) and not _looks_like_item(v):
+                    walk(v)
+
+    walk(obj)
+    return found
+
+
+def _best_item_list(lists):
+    best = []
+    for items in lists:
+        if len(items) >= len(best):
+            best = items
+    return best
+
+
+def _items_from_json_obj(obj):
+    """从解析出的 JSON 值里取 item 列表；不是逐格结果就返回 []。"""
+    return _best_item_list(_item_lists_in(obj))
+
+
+def _iter_json_values_pos(text):
+    """从任意文本里扫描出可解析的 JSON 值，yield (obj, start, end)。"""
+    dec = json.JSONDecoder()
+    i = 0
+    n = len(text)
+    while i < n:
+        cands = [p for p in (text.find("{", i), text.find("[", i)) if p >= 0]
+        if not cands:
+            break
+        start = min(cands)
+        try:
+            obj, end = dec.raw_decode(text, start)
+        except Exception:
+            i = start + 1
+            continue
+        yield obj, start, end
+        i = max(end, start + 1)
+
+
+def _iter_json_values(text):
+    """兼容旧调用：只 yield JSON 值。"""
+    for obj, _start, _end in _iter_json_values_pos(text):
+        yield obj
+
+
+def _prepare_parse_text(s):
+    """为 JSON 提取准备文本。
+
+    去掉已闭合的 <think> 草稿；未闭合的 <think> 只去掉标签、保留后面内容，
+    否则模型忘写 </think> 时会把最终 JSON 一起删掉。
+    """
+    s = _THINK_BLOCK_RE.sub("", s)
+    s = _THINK_TAG_RE.sub("", s)
+    if _LEADING_DRAFT_RE.match(s):
+        s = _LEADING_DRAFT_RE.sub("", s, count=1)
+        s = _FINAL_LABEL_RE.sub("", s, count=1)
+    return s.strip()
+
+
 def parse_items(text):
-    try:
-        obj = json.loads(text)
-    except Exception:
+    """从模型输出里提取逐格 items。
+
+    推理模型可能输出 <think> 草稿、前后缀说明、代码块、嵌套包装
+    {"result":{"items":[...]}}，甚至草稿/尾部示例 JSON。先走 json.loads
+    快速路径；失败（或没解析出合法 item）就剥掉已闭合的思考草稿（未闭合
+    标签只去标签，保留最终答案），再扫描每个 { / [ 用 raw_decode 抠 JSON，
+    递归找嵌套 items，并按「最终答案标记之后 > 普通答案 > 示例/草稿；
+    同级取靠后」选择。兼容 {"items":[...]}、顶层数组、单个 item 对象。
+    """
+    if not isinstance(text, str):
         return []
-    if isinstance(obj, dict):
-        for k in ("items", "frames", "results", "data"):
-            if isinstance(obj.get(k), list):
-                return obj[k]
-        return [obj] if obj.get("time") else []
-    if isinstance(obj, list):
-        return obj
-    return []
+    s = text.strip()
+    if not s:
+        return []
+    try:
+        obj = json.loads(s)
+    except Exception:
+        obj = None
+    if obj is not None:
+        items = _items_from_json_obj(obj)
+        if items:
+            return items
+    scan = _prepare_parse_text(s)
+    if not scan:
+        return []
+    final_marker_end = None
+    for m in _FINAL_MARKER_RE.finditer(scan):
+        final_marker_end = m.end()
+    candidates = []
+    for obj, start, _end in _iter_json_values_pos(scan):
+        best = _best_item_list(_item_lists_in(obj))
+        if not best:
+            continue
+        after_final = final_marker_end is not None and start >= final_marker_end
+        ctx_start = max(0, start - 160)
+        if after_final:
+            ctx_start = max(ctx_start, final_marker_end)
+        pre = scan[ctx_start:start]
+        is_example = bool(_EXAMPLE_CONTEXT_RE.search(pre))
+        is_draft = bool(_DRAFT_CONTEXT_RE.search(pre))
+        candidates.append({
+            "items": best,
+            "start": start,
+            "after_final": after_final,
+            "example": is_example,
+            "draft": is_draft,
+        })
+    if not candidates:
+        return []
+
+    def rank(c):
+        if c["after_final"] and not c["example"] and not c["draft"]:
+            tier = 3
+        elif not c["example"] and not c["draft"]:
+            tier = 2
+        elif not c["example"]:
+            tier = 1
+        else:
+            tier = 0
+        return (tier, c["start"])
+
+    return max(candidates, key=rank)["items"]
+
+
+DEFAULT_ATTEMPTS_PLAN = ((3000, 0.0), (4000, 0.0), (4000, 0.6), (4000, 0.45))
+
+
+def parse_attempts_plan(raw):
+    """解析 XIYOUNG_VIDEO_ATTEMPTS。
+
+    支持 "3000:0,4000:0,4000:0.6,4000:0.45" 或 JSON
+    [[3000,0],[4000,0.6]]；每项是 (num_predict, 缩小比例)。
+    为空/非法时回退默认，避免写错环境变量把任务卡死。
+    """
+    if raw is None or not str(raw).strip():
+        return DEFAULT_ATTEMPTS_PLAN
+    s = str(raw).strip()
+    try:
+        if s.startswith("["):
+            data = json.loads(s)
+        else:
+            data = []
+            for part in s.split(","):
+                part = part.strip()
+                if not part:
+                    continue
+                bits = part.split(":", 1)
+                data.append((bits[0], bits[1] if len(bits) > 1 else "0"))
+        if not isinstance(data, (list, tuple)) or not data:
+            return DEFAULT_ATTEMPTS_PLAN
+        plan = []
+        for entry in data:
+            if not isinstance(entry, (list, tuple)) or len(entry) != 2:
+                return DEFAULT_ATTEMPTS_PLAN
+            npred = int(float(entry[0]))
+            scale = float(entry[1])
+            if npred <= 0 or scale < 0.0 or scale > 1.0:
+                return DEFAULT_ATTEMPTS_PLAN
+            plan.append((npred, scale))
+        return tuple(plan[:8])
+    except Exception:
+        return DEFAULT_ATTEMPTS_PLAN
+
+
+def attempts_plan():
+    return parse_attempts_plan(os.environ.get("XIYOUNG_VIDEO_ATTEMPTS", ""))
 
 
 def analyze_one_sheet(path, fn, m, host, model):
     """分析单张拼图。抽出来是为了能并发调用。
 
-    重试策略（每档换一个失败模式去打）：
-      第 1 次  原图 + num_predict=600
-      第 2 次  原图 + 1200（模型话没说完就停了）
-      第 3 次  缩到 60% + 1200（图太大，视觉 token 太多）
-      第 4 次  缩到 45% + 1600（第 3 次仍撞重复上限）
+    重试策略（每档换一个失败模式去打；可用 XIYOUNG_VIDEO_ATTEMPTS 覆盖）：
+      第 1 次  原图 + num_predict=3000
+      第 2 次  原图 + 4000（推理型模型思考也占 token，600 会被截断）
+      第 3 次  缩到 60% + 4000（图太大，视觉 token 太多）
+      第 4 次  缩到 45% + 4000（第 3 次仍撞重复上限）
+
+    只有解析出 >= 期望格数（frames 数）才算成功；少格会继续重试，但次数
+    受 attempts_plan 限制，不会无限重试。entry 里记录 expected/items/raw。
 
     缩图这一档是实测加的：同一配置耗时极差达 1.9 倍
     （45.1s ~ 83.6s），说明视觉 token 数对耗时影响很大，
@@ -881,11 +1201,13 @@ def analyze_one_sheet(path, fn, m, host, model):
     n = len(m.get("frames", [])) or 4
     prompt = PROMPT.format(n=n)
     entry = {"file": fn, "sheet": m.get("sheet"), "range": m.get("range"),
-             "frames": m.get("frames"), "items": [], "ok": False}
+             "frames": m.get("frames"), "expected": n, "items": [],
+             "ok": False, "partial": False}
     b64_cur = b64
-    attempts_plan = ((600, 0.0), (1200, 0.0), (1200, 0.6), (1600, 0.45))
-    for attempt, (npred, scale) in enumerate(attempts_plan, 1):
+    plan = attempts_plan()
+    for attempt, (npred, scale) in enumerate(plan, 1):
         try:
+            b64_cur = b64
             if scale and scale < 1.0:
                 try:
                     from PIL import Image
@@ -903,10 +1225,13 @@ def analyze_one_sheet(path, fn, m, host, model):
             items = parse_items(txt)
             entry["raw"] = txt
             entry["items"] = items
-            entry["ok"] = bool(items)
+            entry["expected"] = n
+            entry["ok"] = bool(items) and len(items) >= n
+            entry["partial"] = bool(items) and len(items) < n
             entry["elapsed"] = round(time.time() - t0, 1)
             entry["attempts"] = attempt
-            log("[vision] %s 第%d次 ok=%s items=%d %.1fs" % (fn, attempt, entry["ok"], len(items), entry["elapsed"]))
+            log("[vision] %s 第%d次 ok=%s items=%d/%d %.1fs" % (
+                fn, attempt, entry["ok"], len(items), n, entry["elapsed"]))
             if entry["ok"]:
                 break
         except Exception as e:
@@ -916,6 +1241,9 @@ def analyze_one_sheet(path, fn, m, host, model):
             else:
                 log("[vision] %s 第%d次失败：%s" % (fn, attempt, e))
             time.sleep(2)
+    if not entry.get("ok") and entry.get("partial"):
+        log("[vision] %s 只返回 %d/%d 格（partial，保留部分结果但不计成功）" % (
+            fn, len(entry.get("items") or []), n))
     return entry
 
 
@@ -951,6 +1279,148 @@ def _gate_dir():
     return d
 
 
+def _pid_alive(pid):
+    """进程是否还活着。Windows 用 ctypes，POSIX 用 os.kill(pid, 0)。
+
+    拿不准时返回 True（宁可让闸门多等，也不误删活锁）。
+    """
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if pid <= 0 or pid > 0xFFFFFFFF:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            open_process = kernel32.OpenProcess
+            open_process.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            open_process.restype = wintypes.HANDLE
+            close_handle = kernel32.CloseHandle
+            close_handle.argtypes = [wintypes.HANDLE]
+            close_handle.restype = wintypes.BOOL
+            handle = open_process(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            if not handle:
+                err = ctypes.get_last_error()
+                if err == 87:  # ERROR_INVALID_PARAMETER：没有这个进程
+                    return False
+                # ERROR_ACCESS_DENIED(5) 说明进程存在但不归我们管；其他错误保守当存活
+                return True
+            try:
+                get_exit = kernel32.GetExitCodeProcess
+                get_exit.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+                get_exit.restype = wintypes.BOOL
+                code = wintypes.DWORD()
+                if get_exit(handle, ctypes.byref(code)):
+                    return code.value == 259  # STILL_ACTIVE
+                return True
+            finally:
+                close_handle(handle)
+        except Exception:
+            return True
+    try:
+        os.kill(pid, 0)
+    except OverflowError:
+        return False
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError as e:
+        return getattr(e, "errno", None) == errno.EPERM
+    return True
+
+
+def _read_lock_raw(path):
+    """读锁文件原文（"pid-thread-token"）；读不到返回 None。"""
+    try:
+        with open(path, "r", encoding="ascii", errors="ignore") as f:
+            return f.read(256).strip()
+    except Exception:
+        return None
+
+
+def _parse_lock_pid(raw):
+    """从锁内容解析 PID；空/损坏/越界返回 None。"""
+    if not raw:
+        return None
+    head = str(raw).replace("_", "-").split("-", 1)[0].strip()
+    if not head.isdigit():
+        return None
+    try:
+        pid = int(head)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if pid <= 0 or pid > 0xFFFFFFFF:
+        return None
+    return pid
+
+
+def _read_lock_pid(path):
+    """读锁文件里的 PID（格式 "pid-thread-token"）；空/损坏/无 PID 返回 None。"""
+    return _parse_lock_pid(_read_lock_raw(path))
+
+
+def _lock_stale_from(st, raw, ttl=600.0):
+    pid = _parse_lock_pid(raw)
+    if pid is not None:
+        # 活进程（哪怕运行超过 TTL）都保留，避免误删正在进行的模型调用；
+        # 代价是极端 PID 复用情况下旧锁可能被当成活锁（交给人工删锁兜底）
+        return not _pid_alive(pid)
+    return (time.time() - st.st_mtime) > ttl
+
+
+def _lock_is_stale(path, ttl=600.0):
+    """锁是否可清：有 PID 看进程存活；无 PID/损坏回退 600 秒 TTL。"""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    return _lock_stale_from(st, _read_lock_raw(path), ttl)
+
+
+def _clear_stale_lock(path, ttl=600.0):
+    """清理僵尸槽位。
+
+    检查后先改名再校验：改名拿到的必须还是刚才判定为过期的那把锁
+    （内容/大小/mtime 一致），否则尽量放回原位，避免把别人刚建的新锁删掉。
+    """
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    raw = _read_lock_raw(path)
+    if not _lock_stale_from(st, raw, ttl):
+        return False
+    tmp = "%s.stale.%d.%d.%s" % (
+        path, os.getpid(), threading.get_ident(), uuid.uuid4().hex[:8])
+    try:
+        os.replace(path, tmp)
+    except Exception:
+        return False
+    try:
+        st2 = os.stat(tmp)
+        raw2 = _read_lock_raw(tmp)
+    except Exception:
+        return False
+    if raw2 != raw or st2.st_size != st.st_size or st2.st_mtime_ns != st.st_mtime_ns:
+        # 检查-改名之间被换成了新锁：尽量放回，别误删活锁
+        try:
+            if not os.path.exists(path):
+                os.replace(tmp, path)
+        except Exception:
+            pass
+        return False
+    try:
+        os.remove(tmp)
+    except Exception:
+        pass
+    return True
+
+
 class ModelGate:
     """跨进程的模型调用闸门。
 
@@ -972,6 +1442,8 @@ class ModelGate:
                 self.limit = 1
         self.timeout = timeout
         self.path = None
+        self.token = None
+        self.content = None
 
     def __enter__(self):
         if self.limit is None or self.limit <= 0:
@@ -980,25 +1452,35 @@ class ModelGate:
         if not d:
             return self
         deadline = time.time() + self.timeout
-        me = "%d-%d" % (os.getpid(), threading.get_ident())
+        token = uuid.uuid4().hex
+        me = "%d-%d-%s" % (os.getpid(), threading.get_ident(), token)
         while time.time() < deadline:
             for i in range(self.limit):
                 p = os.path.join(d, "slot-%d" % i)
-                # 清理僵尸槽位（进程崩了没删）
-                try:
-                    if os.path.exists(p) and time.time() - os.path.getmtime(p) > 600:
-                        os.remove(p)
-                except Exception:
-                    pass
+                # 清理僵尸槽位：死 PID 立即清；无 PID/损坏按 600s TTL 兜底
+                _clear_stale_lock(p)
+                fd = None
                 try:
                     fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                     os.write(fd, me.encode("ascii", "ignore"))
                     os.close(fd)
+                    fd = None
                     self.path = p
+                    self.token = token
+                    self.content = me
                     return self
                 except FileExistsError:
                     continue
                 except Exception:
+                    if fd is not None:
+                        try:
+                            os.close(fd)
+                        except Exception:
+                            pass
+                        try:
+                            os.remove(p)
+                        except Exception:
+                            pass
                     return self  # 文件系统不让写，放行
             time.sleep(0.2)
         log("[gate] 等了 %.0f 秒还没抢到模型槽位，这次不再等（避免卡死）" % self.timeout)
@@ -1006,11 +1488,16 @@ class ModelGate:
 
     def __exit__(self, *exc):
         if self.path:
-            try:
-                os.remove(self.path)
-            except Exception:
-                pass
+            current = _read_lock_raw(self.path)
+            # 只删自己写的那把锁；若已被别的进程替换，保留对方的活锁
+            if current is not None and current == self.content:
+                try:
+                    os.remove(self.path)
+                except Exception:
+                    pass
             self.path = None
+            self.token = None
+            self.content = None
         return False
 
 
@@ -1088,7 +1575,11 @@ def analyze_sheets(sheets_dir, meta, out_json, host, model, force=False, concurr
 
     ok = sum(1 for r in results if r.get("ok"))
     failed = [r for r in results if not r.get("ok")]
+    partials = [r for r in failed if r.get("partial")]
     log("[vision] 完成 %d/%d 张" % (ok, len(results)))
+    if partials:
+        log("[vision] 其中 %d 张只有部分结果（partial，不计成功）：%s" % (
+            len(partials), "、".join(r.get("file", "?") for r in partials)))
     # 失败的单独列出来。并发时更要说清楚——串行时用户盯着日志能看到哪张卡住，
     # 并发时日志是交错的，不给清单就不知道漏了哪张。
     if failed:
@@ -1108,13 +1599,13 @@ def write_entries(path, results):
     """
     out = []
     for r in results or []:
-        if not r.get("ok"):
+        if not r.get("ok") and not r.get("partial"):
             continue
         for it in r.get("items") or []:
             text = str(it.get("text") or "").strip()
             if text in ("", "无", "没有", "None", "none", "null"):
                 text = ""
-            out.append({
+            entry = {
                 "time": str(it.get("time") or ""),
                 "sheet": r.get("sheet"),
                 "range": r.get("range"),
@@ -1122,7 +1613,10 @@ def write_entries(path, results):
                 "characters": str(it.get("characters") or "").strip(),
                 "action": str(it.get("action") or "").strip(),
                 "text": text,
-            })
+            }
+            if not r.get("ok") and r.get("partial"):
+                entry["partial"] = True
+            out.append(entry)
     try:
         json.dump(out, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
     except Exception as e:
@@ -1292,7 +1786,8 @@ def write_report(outdir, video_meta, results, args, interval, range_info=None, l
     lines.append("## 逐格记录")
     lines.append("")
     for e in sorted(results, key=lambda r: r.get("sheet", 0)):
-        if not e.get("ok"):
+        partial = bool(e.get("partial")) and not e.get("ok")
+        if not e.get("ok") and not partial:
             lines.append("### 第 %s 张（%s）" % (e.get("sheet"), e.get("range")))
             lines.append("")
             lines.append("（这张识别失败，未获得可用描述。）")
@@ -1300,6 +1795,11 @@ def write_report(outdir, video_meta, results, args, interval, range_info=None, l
             continue
         lines.append("### 第 %s 张（%s）" % (e.get("sheet"), e.get("range")))
         lines.append("")
+        if partial:
+            expected = e.get("expected") or len(e.get("frames") or []) or len(e.get("items") or [])
+            lines.append("> ⚠ 这张只识别出 %d/%d 格，以下为部分结果（未达到全部格数齐全的成功标准）。" % (
+                len(e.get("items") or []), expected))
+            lines.append("")
         m = next((x for x in sheets if x["file"] == e["file"]), {})
         times = [f["time"] for f in m.get("frames", [])]
         for i, it in enumerate(e.get("items", [])):
@@ -1455,6 +1955,10 @@ def write_summary(outdir, results, host, model, video_meta=None):
     )
     try:
         out = ollama_generate(host, model, prompt, None, num_predict=800, num_ctx=16384, fmt=None, think=False)
+        out = strip_reasoning(out)
+        if not out:
+            log("[summary] 模型只返回了思考草稿或空内容，未写入 summary.md")
+            return None
         p = os.path.join(outdir, "summary.md")
         header = [
             "# 摘要",
@@ -1472,7 +1976,7 @@ def write_summary(outdir, results, host, model, video_meta=None):
             header.append("")
         header.append("## 摘要（模型生成，仅供参考）")
         header.append("")
-        open(p, "w", encoding="utf-8").write("\n".join(header) + out.strip() + "\n")
+        open(p, "w", encoding="utf-8").write("\n".join(header) + out + "\n")
         log("[summary] 已写入 %s" % p)
         return p
     except Exception as e:
@@ -1579,7 +2083,10 @@ def main():
                     help="同时分析几张拼图，默认 1（串行）。"
                          "显卡够大、模型全进显存时调到 2-3 能明显加速；"
                          "模型只能部分进显存时并发反而会变慢。")
-    ap.add_argument("--host", default=DEFAULT_HOST, help="Ollama 地址（默认 %s）" % DEFAULT_HOST)
+    ap.add_argument("--host", default=None,
+                    help="Ollama 地址（仅 ollama 后端；默认取配置 XIYOUNG_MODEL_HOST / "
+                         "OLLAMA_HOST / %s）。openai 后端只用配置的 XIYOUNG_MODEL_HOST，忽略此项。"
+                         % DEFAULT_HOST)
     ap.add_argument("--summary", action="store_true", help="额外生成一段模型摘要")
     ap.add_argument("--force", action="store_true", help="强制重新下载/抽帧/分析")
     ap.add_argument("--cookies-from-browser", default=None, help="传给 yt-dlp，如 edge / chrome")

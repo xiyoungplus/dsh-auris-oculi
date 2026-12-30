@@ -106,6 +106,8 @@ def _classify_content(summary, a=None, transcript=None, transcript_status=None):
       4. singing    是人声但是唱——不能当"说话语气"用
       5. mixed      有人声，但也检测到音乐成分（如配乐盖住人声）
       6. speech     正常说话
+      0. unknown    声学预检判定没有可转写语音段（transcriptStatus=no_speech_detected）——
+                    排在 suspectedNonSpeech 之后，不能报成 speech
 
     mixed 这一档是为 buried.wav 那种情况准备的：
     musicLike 有分（说明有音乐），但 suspectedNonSpeech 是 false（确实有人声）。
@@ -117,6 +119,12 @@ def _classify_content(summary, a=None, transcript=None, transcript_status=None):
     if summary.get("suspectedNonSpeech"):
         return {"kind": "nonSpeech", "trustworthy": False,
                 "note": "整段不像人声，下面的数字不可信"}
+    # 防御：声学预检明确说「没找到可转写语音段」时，不能回头报「正常说话/trustworthy」。
+    # 这在 RMS 兜底、整段近乎全静音时仍会发生（skip 状态与 contentClass 不能互相打架）。
+    if transcript_status == "no_speech_detected":
+        return {"kind": "unknown", "trustworthy": False,
+                "note": ("声学预检未找到可转写语音段（VAD 后端 %s）；"
+                         "不能判断为正常说话" % (summary.get("vadBackend") or "未知"))}
     nv, nv_note, nv_conf = _detect_nonverbal(summary, transcript, transcript_status)
     if nv:
         return {"kind": "nonverbal", "trustworthy": False, "note": nv_note, "confidence": nv_conf}
@@ -471,7 +479,7 @@ def segment_speech_background(a, summary, segments=None, hop=None, min_seg=1.0, 
     if state is None or len(state) == 0:
         return []
 
-    hop = float(hop or a.get("hop") or 0.01)
+    hop = float(hop or a.get("hop_s") or a.get("hop") or 0.01)
     n = len(state)
 
     # 第一步：只分"有声 / 无声"两类，再切段

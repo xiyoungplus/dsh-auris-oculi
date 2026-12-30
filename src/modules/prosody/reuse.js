@@ -220,6 +220,7 @@ function canonicalProsodyOptions(options = {}) {
     out[key] = Number.isFinite(n) ? n : String(raw)
   }
   out.noSpeaker = options.noSpeaker === true
+  out.forceTranscribe = options.forceTranscribe === true
   out.noTranscribe = options.noTranscribe === true
   out.soundMap = options.soundMap === true
   out.soundEventQuery = normalizeSoundEventQuery(options.soundEventQuery)

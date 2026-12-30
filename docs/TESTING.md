@@ -66,6 +66,8 @@ Client 构建说明见 [src/client/README.md](../src/client/README.md)。
 | `python scripts/test_postprocess.py` | 转写后处理（繁简/标点/降级） | Python + `zhconv` + CT-Transformer 标点模型 | 主用例要求真实标点模型；缺模型时按设计降级（`status=degraded`），主用例失败（已知环境限制）；降级分支由 mock 子用例覆盖 |
 | `python scripts/test_sound_map.py` | 2 秒声音地图字段/CSV；稳定音调/`quiet` 事件检测与 `soundEventQuery` 过滤 | Python | |
 | `python scripts/test_diar_backend.py` | 说话人分离后端选择 | Python + 可选依赖 | |
+| `python scripts/test_install_deps.py` | B1 安装门槛：`is_permission_error()` 识别 + `install_deps()` 权限失败自动回退 `--user`（用假 `Popen`，不实际跑 pip） | Python（仅标准库） | 0.40 安装门槛回归；不触网、不改环境 |
+| `python scripts/test_video_watch.py` | `video_watch.py`：`XIYOUNG_YTDLP` 优先级、openai host、User-Agent、`parse_items`（`raw_decode`/嵌套/思考草稿/示例 JSON）、`attempts_plan` 解析、少格不算成功与 `partial` 落盘、`strip_reasoning`/`write_summary`、闸门锁 PID 存活/溢出/竞态/并发/损坏回退（**16 项**） | Python（仅标准库） | 0.40 视频配置回归；不触网、不调用真实模型 |
 | `python scripts/regression_content_class.py`（`npm run regress`） | 非言语内容分类未退化 | `testdata/`（44 MB，不入库） | 无数据时跳过，不算失败 |
 
 Python 语法检查（仓库根执行）：
@@ -99,7 +101,7 @@ python -c "import ast,glob; [ast.parse(open(f,encoding='utf-8').read()) for f in
 
 - **`scripts/test_requirements.py`**：2026-12-29 诊断已修复 fixture 缺 `state` 与无 testdata 时的误计失败；在带齐依赖的 venv 下当前全部通过（2026-12-30 复跑仍全部通过）。缺 `testdata/` 音频时相关用例按 SKIP，不再算失败。
 - **`testdata/` 不在仓库**（约 44 MB）：`regression_content_class.py` 依赖它；没有数据时会跳过，不算失败。`test_requirements.py` 中依赖音频的用例同样会跳过。
-- **缺标点模型 / `zhconv`**：`~/.dsh/xiyoungtools/models/punct-ct-transformer/`（`model.onnx` + `tokens.json`）或 `zhconv` 缺失时，转写后处理会降级为 `transcriptPostprocess.status = "degraded"` 并保留原转写，**不会中断分析**。`scripts/test_postprocess.py` 的主用例要求真实标点模型（断言 `status=applied`），缺模型时按设计降级会让主用例失败，属已知环境限制；降级分支由 mock 子用例覆盖。模型位置可用 `XIYOUNG_PUNCTUATION_DIR` 覆盖。
+- **缺标点模型 / `zhconv`**：`~/.dsh/xiyoungtools/models/punct-ct-transformer/`（`model.onnx` + `tokens.json`）或 `zhconv` 缺失时，转写后处理会降级为 `transcriptPostprocess.status = "degraded"` 并保留原转写，**不会中断分析**。`scripts/test_postprocess.py` 的主用例要求真实标点模型（断言 `status=applied`），缺模型时按设计降级会让主用例失败，属已知环境限制；降级分支由 mock 子用例覆盖。模型位置可用 `XIYOUNG_PUNCTUATION_DIR` 覆盖。另：该脚本的部分 mock 用例 patch 在 `prosody` facade 上而非 `auris.transcription`，模块拆分后 mock 不生效（既有测试缺陷，本轮未改测试）；判断后处理是否正常以真实模型下的主用例为准。
 - **CAM++ 模型不在仓库**：`speaker_compare` 的 campplus 后端、E2E 的 `speaker_compare_campplus` 步骤与 `check_after_restart.py` 的 CAM++ 检查都需要真实 `.onnx` 模型（`XIYOUNG_SPEAKER_MODEL` 或插件 `models/`）；缺模型时该 E2E 步骤 SKIP、`check_after_restart` 对应项 FAIL，均为环境限制，不是回归。
 - **Python 可选依赖缺失**：`librosa`/`numpy`/`scipy` 是韵律分析必需；`sherpa-onnx` + SenseVoice 模型是转写后端之一；`openai-whisper` + 模型是另一转写后端；`resemblyzer` + `webrtcvad-wheels` 是声纹后端之一；`sherpa-onnx` + CAM++ `.onnx` 是更准的声纹后端。缺哪个，对应功能不可用或测试跳过，不是静默通过。
 - **外部程序缺失**：`ffmpeg`/`ffprobe` 是音视频工具必需；`yt-dlp` 仅下载 B 站/直链需要；Ollama 或远程模型仅画面理解/语义分析需要。
@@ -133,12 +135,12 @@ python -c "import ast,glob; [ast.parse(open(f,encoding='utf-8').read()) for f in
 
 ### 4.3 2026-12-30 诊断结果快照
 
-- **Bilibili E2E（2026-12-30）**：`BV1Lc411n7vk`（锵锵三人行，30 秒素材）→ **24 步：23 pass / 0 fail / 1 skip**，`findings=[]`；唯一 skip 是 `speaker_compare_campplus`（仓库没有真实 CAM++ 模型）。报告：`scripts/e2e-diagnostic-report.json`。
+- **Bilibili E2E（2026-12-30 复跑）**：`BV1Lc411n7vk`（锵锵三人行，30 秒素材）→ **24 步：23 pass / 0 fail / 1 skip**，`findings=[]`；唯一 skip 是 `speaker_compare_campplus`（仓库没有真实 CAM++ 模型）。报告：`scripts/e2e-diagnostic-report.json`。
   - 0.40 P1/P2 新增 3 步：`p1_prosody_sound_event_query_tone`（ffmpeg 合成 2 秒 880Hz WAV，`soundEvents` 1 条 `tone`、`freqHz≈882.8`，`soundEventQuery` 回显）；`p1_toolbox_analyze_sound_event_query_tone`（`only:"audio"` + `soundEventQuery` 过滤生效，`audio.soundEvents` 非空、`audio.soundEventQuery` 非空、`reused=false`，覆盖 `toolbox_analyze` 未把 `--sound-event-query` 传给 Python 的修复）；`p2_speaker_diarize_aligned_qa`（pyannote `speakers:2` + `aligned`，`resultStatus=needs_review`、`overlaps=4`、`tracks=2`、`qaPairs=2`、`qaConflicts=2`、`clusterHints` 含簇 0/1；渲染含匿名候选组摘要/重叠候选/同簇问答结构冲突/候选组结构提示，且无真实身份确认措辞）。
-- **JS 回归（2026-12-30）**：`package.json` 的 `test` 链 9 项按同顺序用 `node` 逐项运行全部 exit 0（本机 `npm` CLI 不可用，故未走 `npm test`）；`test-envcard.mjs` 也通过。
+- **JS 回归（2026-12-30）**：JS 10 项（`package.json` 的 `test` 链 9 项 + `test-envcard.mjs`）全部 exit 0（本机 `npm` CLI 不可用，故用 `node` 逐项运行，未走 `npm test`）。
 - **P1 CLI 集成（2026-12-30）**：合成纯音在普通模式与 `--sound-map` 模式下 `soundEvents`/`soundEventsTotal`/`soundEventsTruncated`/`soundEventQuery`/`soundMap.events` 断言通过。
 - **代码/契约诊断（2026-12-29 快照）**：修复 `src/host/index.js` 清理 effect 引用未定义 `batches`、`lib/auris/speakers.py` CAM++ 根目录/通配过宽、`src/modules/speakers/jobs.js` 不识别 `unverified` 终态、Resemblyzer 在 torch ≥2.6 下的 `weights_only` 兼容、`toolbox_doctor` 只 import 不构造 encoder 的假阳性；报告：`scripts/code-diagnostic-report.json`。
-- **Python 诊断（2026-12-29 快照，2026-12-30 复跑）**：24 个 Python 文件编译/导入通过；102 个顶层函数源码逐字节一致、facade 导出/状态代理通过；2026-12-30 复跑 `test_oscillation` / `test_sound_map` / `test_requirements` / `test_diar_backend` / `regression_content_class` 通过（`testdata/` 相关用例 SKIP）；`test_postprocess` 因缺 CT-Transformer 标点模型失败（已知环境限制）；`check_after_restart.py` 5/6（缺 CAM++ 模型）+ 1 WARN（无活 DSH）。报告：`scripts/python-diagnostic-report.json`。
+- **Python 诊断（2026-12-29 快照，2026-12-30 复跑）**：24 个 Python 文件编译/导入通过；102 个顶层函数源码逐字节一致、facade 导出/状态代理通过；2026-12-30 复跑 `test_oscillation` / `test_sound_map` / `test_requirements` / `test_diar_backend` / `test_install_deps` / `test_video_watch`（16/16）/ `regression_content_class` 通过（`testdata/` 相关用例 SKIP）；`test_postprocess` 因缺 CT-Transformer 标点模型失败（已知环境限制；mock 用例 patch 在 `prosody` facade 上的缺陷见 §3）；`check_after_restart.py` 5/6（缺 CAM++ 模型）+ 1 WARN（无活 DSH）。报告：`scripts/python-diagnostic-report.json`。
 
 ## 5. 改测试时注意
 

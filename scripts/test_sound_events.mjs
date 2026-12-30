@@ -74,6 +74,16 @@ assert.deepEqual(
   plain(normalizeSoundEventQuery(q1)),
 )
 
+// forceTranscribe 影响底层结果（是否跳过转写），必须进复用键。
+assert.equal(canonicalProsodyOptions({}).forceTranscribe, false)
+assert.equal(canonicalProsodyOptions({ forceTranscribe: true }).forceTranscribe, true)
+assert.equal(canonicalProsodyOptions({ forceTranscribe: 1 }).forceTranscribe, false)
+assert.notEqual(
+  JSON.stringify(canonicalProsodyOptions({})),
+  JSON.stringify(canonicalProsodyOptions({ forceTranscribe: true })),
+  'forceTranscribe 必须进不同的复用键',
+)
+
 // ---- soundEventLines ------------------------------------------------------
 // Host 已拆分：位于 src/modules/prosody/render.js。
 const renderSource = read('src/modules/prosody/render.js')
@@ -125,6 +135,37 @@ const nine = Array.from({ length: 9 }, (_, i) => ({
 }))
 assert.match(soundEventLines(nine, { total: 9 }).join('\n'), /还有 1 处，见 soundEvents/)
 
+// ---- soundMapLines：RMS 兜底时不能声称「未发现疑似在唱」 -------------------
+const clockSrc = renderSource.match(/^function soundMapClock\(sec\) \{[\s\S]*?^\}$/m)
+const medianSrc = renderSource.match(/^function soundMapMedian\(values\) \{[\s\S]*?^\}$/m)
+const mapLinesSrc = renderSource.match(/^function soundMapLines\(sm\) \{[\s\S]*?^\}$/m)
+assert(clockSrc && medianSrc && mapLinesSrc, '找不到 soundMapLines 源码')
+vm.runInContext(
+  clockSrc[0] + '\n' + medianSrc[0] + '\n' + mapLinesSrc[0]
+    + '\nthis.soundMapLines = soundMapLines',
+  renderCtx,
+)
+const { soundMapLines } = renderCtx
+const rmsMap = {
+  bins: [{ start: 0, end: 2, dbFS: -28.5, voiceRatio: 1, hasVoice: true, f0Median: 180, singingLike: false }],
+  singingRuns: [], singingUnavailable: true, vadBackend: 'rms',
+  note: '当前 VAD 为 rms 能量阈值兜底，singingLike 不可用；安装 webrtcvad-wheels 后恢复。',
+}
+const rmsText = soundMapLines(rmsMap).join('\n')
+assert.match(rmsText, /非静音\/VAD 活动：1\/1 格/)
+assert.match(rmsText, /hasVoice 只表示该格有非静音帧/)
+assert.match(rmsText, /rms/)
+assert.match(rmsText, /singingLike 不可用/)
+assert.match(rmsText, /webrtcvad-wheels/)
+assert.doesNotMatch(rmsText, /未发现符合规则的 2 秒格/, 'RMS 下不能给肯定句')
+// 仅 vadBackend='rms'（没有 singingUnavailable）也必须走不可用文案。
+assert.match(soundMapLines({ ...rmsMap, singingUnavailable: false }).join('\n'), /singingLike 不可用/)
+// 非 RMS 的旧结果保持原渲染。
+const normalMap = { bins: rmsMap.bins, singingRuns: [], vadBackend: 'webrtcvad', note: 'x' }
+const normalText = soundMapLines(normalMap).join('\n')
+assert.match(normalText, /疑似在唱：未发现符合规则的 2 秒格/)
+assert.doesNotMatch(normalText, /singingLike 不可用/)
+
 // ---- 工具 schema / render 接线 -------------------------------------------
 // Host 已拆分：prosody 工具定义位于 src/modules/prosody/tools.js。
 const prosodyToolsSource = read('src/modules/prosody/tools.js')
@@ -166,6 +207,18 @@ assert.equal(pOut.soundEvents.type, 'array')
 assert.equal(pOut.soundEventsTotal.type, 'integer')
 assert.equal(pOut.soundEventsTruncated.type, 'boolean')
 assert.deepEqual(plain(pOut.soundEventQuery), { oneOf: [{ type: 'object' }, { type: 'null' }] })
+
+// forceTranscribe：schema + execute + CLI 传参 + 复用键四处都要接上。
+const pForce = prosodyTool.parameters.properties.forceTranscribe
+assert(pForce, 'prosody_analyze.parameters 缺少 forceTranscribe')
+assert.equal(pForce.type, 'boolean')
+assert.match(prosodyToolsSource, /forceTranscribe:\s*args && args\.forceTranscribe === true/)
+assert.match(
+  read('src/modules/prosody/jobs.js'),
+  /if \(options\.forceTranscribe\) args\.push\('--force-transcribe'\)/,
+  'jobs.js 必须把 forceTranscribe 传给 prosody.py（否则 schema 收了也没用）',
+)
+assert.match(read('src/modules/prosody/reuse.js'), /out\.forceTranscribe = options\.forceTranscribe === true/)
 
 // brief 与 full 回执都要渲染事件行。
 const brief = prosodyTool.output.render({ detail: 'brief' }, {

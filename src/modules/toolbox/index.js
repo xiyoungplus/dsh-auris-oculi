@@ -5,4 +5,4 @@
  */
 export { analyzeJobs, activeAnalyze, publicAnalyze, writeAnalyzeMeta, appendAnalyzeLog, startAnalyze, checkAnalyzeDone, readAnalyzeAudio, readAnalyzeVideoReport, readAnalyzeImage, readAnalyzeLiveness, readAnalyzeSheets, readAnalyzeSheetTexts, waitForAnalyze, analyzeToolResult, extractSubtitles, buildVideoCoverage, buildCrossCheck, loadAnalyzes, appendBatchLog, importBatchLabels, appendClusterLog, appendBenchLog } from './analyze.js'
 export { JOB_KINDS, findJobAnyKind } from './job-kinds.js'
-export { analyzeTool, toolboxJobTool, toolboxDoctorTool, cacheCleanTool } from './tools.js'
+export { analyzeTool, toolboxJobTool, toolboxDoctorTool, cacheCleanTool, toLosslessJson, resolveVadBackendState } from './tools.js'

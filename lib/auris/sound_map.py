@@ -200,22 +200,31 @@ def _bin_pitch_jitter(f0, times, lo, hi, hop_s, ref_hz):
         return None
 
 
-def build_sound_map(y, sr, a, summary, offset_sec=0.0, bin_sec=2.0):
+def build_sound_map(y, sr, a, summary, offset_sec=0.0, bin_sec=2.0, vad_backend=None):
     """整条音频的 2 秒级声音地图（便宜的第一遍，不替代细听）。
 
     只用已经算好的逐帧 state/f0/pitchOscillation 和原始波形能量，
     不跑转写、声纹、MFCC、变化点。字段故意保持少：响度、有没有人声、
     基频中位数、像不像在唱。
+
+    vad_backend == "rms" 时：RMS 只是能量阈值，不是语音 VAD，state 的
+    voiced/unvoiced 不代表「有人在说/在唱」。此时 singingLike 规则
+    （voicedRatio 高 + switch 低 + jitter）会把连续旁白和唱歌一起误报，
+    实测旁白 jitter 0.748 vs 唱歌 0.766，分布重叠，靠调阈值区分不了。
+    所以 RMS 下直接停用 singingLike（全部 False、singingRuns=[]），
+    并标 singingUnavailable=True + note 说明；安装 webrtcvad-wheels 后恢复。
+    默认（None / 非 rms）行为不变。
     """
     import numpy as _np
 
+    _rms_only = str(vad_backend or "").strip().lower() == "rms"
     duration = len(y) / float(sr) if sr else 0.0
     raw_times = a.get("times")
     times = _np.asarray(raw_times if raw_times is not None else [], dtype=float)
     state = a.get("state")
     f0 = a.get("f0")
     if state is None or f0 is None or len(times) == 0:
-        return {
+        out = {
             "version": "sound-map-v1",
             "binSec": float(bin_sec),
             "durationSec": round(duration, 2),
@@ -224,6 +233,11 @@ def build_sound_map(y, sr, a, summary, offset_sec=0.0, bin_sec=2.0):
             "singingRuns": [],
             "note": "声音地图没有可用的逐帧分析，未生成。",
         }
+        if vad_backend is not None:
+            out["vadBackend"] = vad_backend
+        if _rms_only:
+            out["singingUnavailable"] = True
+        return out
 
     bins = []
     n_bins = int(_np.ceil(duration / float(bin_sec))) if duration > 0 else 0
@@ -256,10 +270,13 @@ def build_sound_map(y, sr, a, summary, offset_sec=0.0, bin_sec=2.0):
 
         # 地图版的 singingLike 是粗筛：阈值故意比完整分析保守，
         # 宁可漏掉短促的唱句，也少把连续说话误标成唱歌。
-        singing = _is_singing_like(
-            voiced_ratio, switch_per_sec, jitter_med, hi - lo,
-            min_duration=1.8, voiced_min=0.97, switch_max=0.3, jitter_min=0.55,
-        )
+        if _rms_only:
+            singing = False
+        else:
+            singing = _is_singing_like(
+                voiced_ratio, switch_per_sec, jitter_med, hi - lo,
+                min_duration=1.8, voiced_min=0.97, switch_max=0.3, jitter_min=0.55,
+            )
         bins.append({
             "start": round(lo + float(offset_sec or 0.0), 2),
             "end": round(hi + float(offset_sec or 0.0), 2),
@@ -295,7 +312,24 @@ def build_sound_map(y, sr, a, summary, offset_sec=0.0, bin_sec=2.0):
                 b["singingLike"] = False
         runs = [r for r in runs if r.get("bins", 0) >= 2]
 
-    return {
+    # RMS 兜底：singingLike 不可靠，整体停用（见函数 docstring）。
+    if _rms_only:
+        for b in bins:
+            b["singingLike"] = False
+        runs = []
+
+    note = (
+        "2 秒一格。dbFS 是本格 RMS 的 dBFS；voiceRatio 是 VAD 非静音帧占比"
+        "（不是语音识别：VAD 为 rms 时只是能量阈值；hasVoice 只表示这一格有非静音帧，"
+        "不等于有人在说话）；f0Median 只统计有基频的帧；singingLike 是保守规则提示"
+        "（高浊音、低切换、有微颤，且至少连续 2 格/4 秒），不是概率。"
+        "单格只用于定位，不能替代细听或完整分析。"
+    )
+    if _rms_only:
+        note += (" 当前 VAD 为 rms 能量阈值兜底，singingLike 不可用"
+                 "（连续旁白与唱歌的浊音/切换/jitter 分布重叠，规则无法可靠区分）；"
+                 "安装 webrtcvad-wheels 后恢复。")
+    out = {
         "version": "sound-map-v1",
         "binSec": float(bin_sec),
         "analysisHopSec": round(float(a.get("hop_s") or a.get("hop") or 0.0), 3),
@@ -303,12 +337,13 @@ def build_sound_map(y, sr, a, summary, offset_sec=0.0, bin_sec=2.0):
         "offsetSec": round(float(offset_sec or 0.0), 2),
         "bins": bins,
         "singingRuns": runs,
-        "note": (
-            "2 秒一格。dbFS 是本格 RMS 的 dBFS；voiceRatio 是 VAD 非静音帧占比；"
-            "f0Median 只统计有基频的帧；singingLike 是保守规则提示（高浊音、低切换、有微颤，"
-            "且至少连续 2 格/4 秒），不是概率。单格只用于定位，不能替代细听或完整分析。"
-        ),
+        "note": note,
     }
+    if vad_backend is not None:
+        out["vadBackend"] = vad_backend
+    if _rms_only:
+        out["singingUnavailable"] = True
+    return out
 
 
 def write_sound_map_csv(path, sound_map):

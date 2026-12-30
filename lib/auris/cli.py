@@ -17,10 +17,31 @@ from auris.config import cfg_num, cfg_str, install_deps, transcript_postprocess_
 from auris.content_class import _classify_content, _music_diagnose, detect_non_speech, detect_singing, segment_speech_background
 from auris.features.loudness import speaking_rate
 from auris.features.spectral import mfcc_distance, mfcc_features, mfcc_verdict
+from auris.features.voice_activity import resolve_vad_backend
 from auris.report import _local_pitch_summary, pick_highlights, to_jsonable, write_markdown
 from auris.sound_map import build_sound_map, detect_sound_events, filter_sound_events, write_sound_map_csv
 from auris.speakers import cosine_similarity, speaker_embedding, speaker_verdict
 from auris.transcription import attach_segments, finalize_transcript_output, find_sensevoice_model, has_meaningful_text, label_speakers_by_f0, transcribe, transcript_caveat
+
+
+def _should_skip_transcription(vad_backend, duration, speech_sec, silence_ratio, voiced_ratio):
+    """声学预检是否足以跳过转写。
+
+    非 RMS VAD（silero / webrtcvad）沿用原判据：speech 占比 < 1%。
+
+    RMS 只是能量阈值，**不是语音 VAD**：连续旁白/唱歌的能量一直在阈值以上，
+    state 几乎全是 voiced/unvoiced，`segment_speech_background` 的规则 4.5
+    （switch 高、silence≈0、jump 小、voiced 高）会把整段误判成 background，
+    于是 speech≈0 → 误跳过；而且判不判 background 还随帧长变化（hop=0.01 时
+    jumpP90≈0.4 判 background，hop=0.02 时 jumpP90≈1.0 判 speech）。
+    所以 RMS 下只允许「整段几乎全静音」跳过：silenceRatio >= 0.95 且
+    voicedRatio < 0.05；其余一律照常转写（宁可慢，不丢内容）。
+    """
+    if duration <= 10.0:
+        return False
+    if str(vad_backend or "").strip().lower() == "rms":
+        return silence_ratio >= 0.95 and voiced_ratio < 0.05
+    return (speech_sec / duration) < 0.01
 
 
 def main():
@@ -54,6 +75,8 @@ def main():
     ap.add_argument("--json-only", action="store_true")
     ap.add_argument("--no-transcribe", action="store_true",
                     help="跳过语音转文字（默认有模型就转）")
+    ap.add_argument("--force-transcribe", action="store_true",
+                    help="即使声学预检认为没人声（no_speech_detected）也照常转写")
     ap.add_argument("--no-speaker", action="store_true",
                     help="跳过说话人嵌入（默认装了 resemblyzer 就算）")
     ap.add_argument("--no-mfcc", action="store_true",
@@ -102,6 +125,9 @@ def main():
     # 为什么阈值取 300 秒：句级锚定在 10ms 分辨率下是 1 帧误差，
     # 20ms 下是 2 帧——短句值得这个精度；长音频几百句已经够用，
     # 省一半时间更划算。
+    # 预解析一个兜底值；analyze() 之后会用它实际使用的后端（a["vadBackend"]）覆盖。
+    # 注意：resolve_vad_backend() 会尝试 import silero/webrtcvad，缺依赖时返回 "rms"。
+    vad_backend = resolve_vad_backend()
     os.makedirs(args.outdir, exist_ok=True)
     print("[prosody] 解码音频", flush=True)
     wav = decode_to_wav(args.source, args.outdir, args.start, args.duration)
@@ -128,14 +154,20 @@ def main():
     print("[prosody] 追踪基频（帧长 %.0fms）" % (args.hop * 1000), flush=True)
     a = analyze(y, sr, hop_s=args.hop, fmin=args.fmin, fmax=args.fmax,
                 fast_pitch=bool(args.sound_map))
+    # 以 analyze() 实际使用的后端为准：resolve_vad_backend() 可能在 mask 运行期
+    # 返回 None 时被 analyze() 内部回退成 "rms"。这里覆盖预解析值，保证
+    # skip 策略、summary、soundMap 三处口径一致。
+    vad_backend = a.get("vadBackend") or vad_backend
 
     if args.sound_map:
         print("[prosody] 全片声音地图（2 秒/格；跳过转写、声纹、MFCC）", flush=True)
         summary = segment_summary(a, a["times"])
+        summary["vadBackend"] = vad_backend
         sm = build_sound_map(
             y, sr, a, summary,
             offset_sec=(args.start or 0.0),
             bin_sec=2.0,
+            vad_backend=vad_backend,
         )
         all_sound_events = detect_sound_events(y, sr, a, offset_sec=(args.start or 0.0))
         sound_events, sound_events_total, sound_events_truncated = filter_sound_events(
@@ -145,6 +177,7 @@ def main():
         sm["eventsTotal"] = sound_events_total
         sm["eventsTruncated"] = sound_events_truncated
         sm["soundEventQuery"] = args.sound_event_query
+        sm["vadBackend"] = vad_backend
         csv_path = os.path.join(args.outdir, "sound-map.csv")
         sm["csvFile"] = csv_path
         write_sound_map_csv(csv_path, sm)
@@ -172,12 +205,17 @@ def main():
         json_path = os.path.join(args.outdir, "prosody.json")
         with open(json_path, "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=1)
-        print("[prosody] 已写 %s；声音地图 %d 格，疑似在唱 %d 段" % (
-            json_path, len(sm.get("bins") or []), len(sm.get("singingRuns") or [])), flush=True)
+        if sm.get("singingUnavailable"):
+            print("[prosody] 已写 %s；声音地图 %d 格；singingLike 不可用（VAD=%s）" % (
+                json_path, len(sm.get("bins") or []), vad_backend), flush=True)
+        else:
+            print("[prosody] 已写 %s；声音地图 %d 格，疑似在唱 %d 段" % (
+                json_path, len(sm.get("bins") or []), len(sm.get("singingRuns") or [])), flush=True)
         return
 
     print("[prosody] 汇总", flush=True)
     summary = segment_summary(a, a["times"])
+    summary["vadBackend"] = vad_backend
     curves = to_jsonable(a)
     all_sound_events = detect_sound_events(y, sr, a, offset_sec=(args.start or 0.0))
     sound_events, sound_events_total, sound_events_truncated = filter_sound_events(
@@ -216,16 +254,21 @@ def main():
         #
         # 关掉的方式：XIYOUNG_SKIP_TRANSCRIBE_ON_SILENCE=0
         _skip_on_silence = str(cfg_str("XIYOUNG_SKIP_TRANSCRIBE_ON_SILENCE", "1")).strip() not in ("0", "false", "no")
-        if _skip_on_silence:
+        if _skip_on_silence and not args.force_transcribe:
             try:
-                _pre_segs = segment_speech_background(a, summary, None, hop=a.get("hop"), y=y, sr=sr)
+                _pre_segs = segment_speech_background(a, summary, None, hop=a.get("hop_s") or a.get("hop"), y=y, sr=sr)
                 _dur = len(y) / float(sr) if sr else 0.0
                 _sp = sum(x["end"] - x["start"] for x in _pre_segs if x.get("kind") == "speech")
-                # 阈值 1%：留一点余量，避免边界样本（几乎全是背景但有 0.5 秒人声）被误跳
-                if _dur > 10.0 and _sp / _dur < 0.01:
+                # 非 RMS VAD：阈值 1%，留一点余量，避免边界样本被误跳。
+                # RMS：只在整段几乎全静音时跳过（见 _should_skip_transcription）。
+                if _should_skip_transcription(
+                        vad_backend, _dur, _sp,
+                        float(summary.get("silenceRatio") or 0.0),
+                        float(summary.get("voicedRatio") or 0.0)):
                     transcript_status = "no_speech_detected"
-                    print("[prosody] VAD 判定全程无人声（speech %.1f/%.0f 秒），"
-                          "跳过转写：这段转出来也只会是幻觉" % (_sp, _dur), flush=True)
+                    print("[prosody] 声学预检未找到可转写语音段（speech %.1f/%.0f 秒；VAD 后端 %s），"
+                          "跳过转写；可设 XIYOUNG_SKIP_TRANSCRIBE_ON_SILENCE=0 或传 --force-transcribe 强制转写"
+                          % (_sp, _dur, vad_backend), flush=True)
                     model_info = None
             except Exception as exc:
                 print("[prosody] 预判人声失败，照常转写：%s" % str(exc)[:80], flush=True)
@@ -248,6 +291,12 @@ def main():
                 if _pp.get("status") == "degraded":
                     print("[prosody] 转写后处理状态：" + _pp["note"], flush=True)
                 segments = attach_segments(segments, a, a["times"])
+                if str(vad_backend or "").strip().lower() == "rms":
+                    # RMS 下句级 singingLike 同样不可靠（与整段/soundMap 同一口径）：
+                    # 不声称任何句子「疑似在唱」。安装 webrtcvad-wheels 后恢复。
+                    for _seg in segments:
+                        if "singingLike" in _seg:
+                            _seg["singingLike"] = False
                 # 2026-12-05：句级说话人标注。
                 # 使用者要「每句话前面配说话人标识」，而嵌入聚类在这类音频上
                 # 只有 60% 正确率。用每句 f0 中位数聚类，实测 94%。
@@ -319,7 +368,7 @@ def main():
     _anchor_kinds = None
     try:
         _anchor_kinds = segment_speech_background(a, summary, segments,
-                                                  hop=a.get("hop"), y=y, sr=sr)
+                                                  hop=a.get("hop_s") or a.get("hop"), y=y, sr=sr)
     except Exception as exc:
         print("[prosody] 锚点的声音类型算不出来（不影响锚点本身）：%s" % str(exc)[:100], flush=True)
 
@@ -359,14 +408,23 @@ def main():
             summary["musicLike"] = _m
     except Exception:
         pass
-    # 唱歌检测：是人声，但不该当"说话语气"用
-    try:
-        _sing = detect_singing(a, summary)
-        if _sing:
-            summary["singingLike"] = _sing
-            print("[prosody] 提示：" + _sing["warning"], flush=True)
-    except Exception:
-        pass
+    # 唱歌检测：是人声，但不该当"说话语气"用。
+    # RMS 兜底时 voicedRatio/switch/jitter 无法可靠区分连续旁白与唱歌
+    # （实测 jitter 0.748 vs 0.766，分布重叠），与 soundMap 保持同一口径：
+    # 不给 singingLike（None），标 singingUnavailable，避免声称"疑似在唱"。
+    if str(vad_backend or "").strip().lower() == "rms":
+        summary["singingUnavailable"] = True
+        summary["singingLike"] = None
+        summary["singingNote"] = ("当前 VAD 为 rms 能量阈值兜底，singingLike 不可用；"
+                                  "安装 webrtcvad-wheels 后恢复。")
+    else:
+        try:
+            _sing = detect_singing(a, summary)
+            if _sing:
+                summary["singingLike"] = _sing
+                print("[prosody] 提示：" + _sing["warning"], flush=True)
+        except Exception:
+            pass
 
     if is_non_speech:
         summary["suspectedNonSpeech"] = True
@@ -407,7 +465,7 @@ def main():
     # 交接书原话是"能识别但无法分离"——分离要源分离模型，这里不装新依赖；
     # 但"哪几秒是人声、哪几秒是背景"用已有的逐帧 state 就能答，这是能落地的部分。
     try:
-        segs = segment_speech_background(a, summary, segments, hop=a.get("hop"), y=y, sr=sr)
+        segs = segment_speech_background(a, summary, segments, hop=a.get("hop_s") or a.get("hop"), y=y, sr=sr)
         summary["segmentsByKind"] = segs
         summary["segmentSummary"] = summarize_segments(segs)
         if segs:

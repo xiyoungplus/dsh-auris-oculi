@@ -152,15 +152,19 @@ function soundMapLines(sm) {
   const lines = ['【全片声音地图】2 秒/格，共 ' + bins.length + ' 格；完整表在 soundMap.bins'
     + (sm.csvFile ? '（CSV：' + sm.csvFile + '）' : '') + '。']
   const voiceBins = bins.filter((b) => b.hasVoice).length
+  const singingUnavailable = sm.singingUnavailable === true || sm.vadBackend === 'rms'
   const db = bins.map((b) => b.dbFS)
   const f0 = bins.map((b) => b.f0Median)
   const dbMed = soundMapMedian(db)
   const f0Med = soundMapMedian(f0)
-  lines.push('- 有人声：' + voiceBins + '/' + bins.length + ' 格'
+  lines.push('- 非静音/VAD 活动：' + voiceBins + '/' + bins.length + ' 格'
+    + '（hasVoice 只表示该格有非静音帧，不等于有人在说话）'
     + '；响度中位 ' + (dbMed === null ? '—' : dbMed.toFixed(1) + ' dBFS')
     + '；基频中位 ' + (f0Med === null ? '—' : f0Med.toFixed(1) + ' Hz') + '。')
   lines.push(...soundEventLines(sm.events, { total: sm.eventsTotal, truncated: sm.eventsTruncated, query: sm.soundEventQuery }))
-  if (!runs.length) {
+  if (singingUnavailable) {
+    lines.push('- 疑似在唱：当前 VAD 为 rms（能量阈值兜底），singingLike 不可用；安装 webrtcvad-wheels 后恢复。')
+  } else if (!runs.length) {
     lines.push('- 疑似在唱：未发现符合规则的 2 秒格（不等于没有歌，先看完整表或细听候选段）。')
   } else {
     lines.push('- 疑似在唱：' + runs.length + ' 段'
@@ -172,7 +176,7 @@ function soundMapLines(sm) {
       lines.push('  ' + soundMapClock(run.start) + '–' + soundMapClock(run.end)
         + '（' + (run.bins || sub.length) + ' 格）'
         + ' 响度 ' + (runDb === null ? '—' : runDb.toFixed(1) + ' dBFS')
-        + ' · 有人声 ' + sub.filter((b) => b.hasVoice).length + '/' + sub.length
+        + ' · 非静音 ' + sub.filter((b) => b.hasVoice).length + '/' + sub.length
         + ' · 基频 ' + (runF0 === null ? '—' : runF0.toFixed(1) + ' Hz'))
     }
   }

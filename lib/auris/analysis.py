@@ -289,4 +289,8 @@ def analyze(y, sr, hop_s=0.01, fmin=75.0, fmax=400.0, fast_pitch=False):
         "drift": drift,
         "hop_s": hop / sr,
         "spectral": spec,
+        # 实际使用的 VAD 后端（silero / webrtcvad / rms）。注意：resolve_vad_backend()
+        # 说 silero/webrtcvad 可用，但 mask 运行期返回 None 时这里会实际回退成
+        # "rms"；调用方必须以这个字段为准，不能自己再解析一次。
+        "vadBackend": vad_backend,
     }

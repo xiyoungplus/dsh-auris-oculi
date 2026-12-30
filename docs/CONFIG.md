@@ -120,7 +120,17 @@ XIYOUNG_MODEL_PROVIDER=openai
 XIYOUNG_MODEL_HOST=https://api.example.com
 XIYOUNG_MODEL_API_KEY=sk-...
 XIYOUNG_VIDEO_MAX_SHEETS=3
+# 可选：中转站拒绝 urllib 默认 UA 时覆盖
+XIYOUNG_HTTP_USER_AGENT="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"
+# 可选：视觉模型重试预算（每项 num_predict:缩图比例，0 表示原图；最多 8 项）
+# 默认即 3000:0,4000:0,4000:0.6,4000:0.45；也可写 JSON 数组 [[3000,0],[4000,0.6]]，非法值回退默认
+XIYOUNG_VIDEO_ATTEMPTS=3000:0,4000:0,4000:0.6,4000:0.45
 ```
+
+UA 值含空格，在 bash 里必须加引号（PowerShell 用 `$env:XIYOUNG_HTTP_USER_AGENT = "Mozilla/5.0 ..."`），
+否则 shell 会按空格断词，UA 只剩 `Mozilla/5.0`。`XIYOUNG_VIDEO_ATTEMPTS` 的第 1 列是单次
+`num_predict` 预算（推理型模型思考也占 token，太小会被截断），第 2 列是拼图缩图比例（0 或空＝原图）；
+只有解析出 `>= 期望格数` 才算成功，少格记为 `partial` 并继续按预算重试。
 
 ### 优先级
 

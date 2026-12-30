@@ -11,9 +11,30 @@ import numpy as np
 from auris.config import PUNCT_ONLY, cfg_num, cfg_str
 
 
-SENSEVOICE_DIRS = [
-    os.path.join(os.path.expanduser("~"), ".dsh", "speech-to-text", "sensevoice", "models", "sensevoice-onnx"),
-]
+def _sensevoice_dirs():
+    """SenseVoice 模型候选目录（与 src/core/health.js 的 probeSenseVoiceModel 对齐）。
+
+    2026-12-30（B4）：之前只查 ~/.dsh/speech-to-text/...；用户手动把模型
+    解压到 ~/.dsh/xiyoungtools/speech-to-text/... 时 doctor 认不出。
+    现在 JS 探测与 Python 实际转写都查这几处（XIYOUNG_SENSEVOICE_DIR 仍由
+    find_sensevoice_model() 排在最前）：
+      1. DSH_HOME/speech-to-text/...
+      2. DSH_HOME/xiyoungtools/speech-to-text/...
+      3. ~/.dsh/speech-to-text/...（旧位置兜底，DSH_HOME 被改过也兼容）
+    """
+    home = os.path.expanduser("~")
+    dsh = os.environ.get("DSH_HOME") or os.path.join(home, ".dsh")
+    dirs = [
+        os.path.join(dsh, "speech-to-text", "sensevoice", "models", "sensevoice-onnx"),
+        os.path.join(dsh, "xiyoungtools", "speech-to-text", "sensevoice", "models", "sensevoice-onnx"),
+    ]
+    legacy = os.path.join(home, ".dsh", "speech-to-text", "sensevoice", "models", "sensevoice-onnx")
+    if legacy not in dirs:
+        dirs.append(legacy)
+    return dirs
+
+
+SENSEVOICE_DIRS = _sensevoice_dirs()
 
 
 def find_sensevoice_model():

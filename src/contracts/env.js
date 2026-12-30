@@ -21,6 +21,10 @@
  *   SYSTEMROOT / WINDIR / COMSPEC  Windows 运行时基础
  *   PYTHONHOME / PYTHONPATH  自定义/独立 Python 运行时的定位
  *   PYTHONIOENCODING / PYTHONUNBUFFERED  由插件显式设置，保证子进程输出是 utf-8
+ *
+ * 注意：XIYOUNG_* 插件命名空间（如 XIYOUNG_YTDLP / XIYOUNG_FFMPEG /
+ * XIYOUNG_SENSEVOICE_DIR / XIYOUNG_MODEL_MIRROR）不列在这里，
+ * pythonEnv() 会单独整段透传，避免每加一个变量就改白名单。
  */
 const PYTHON_ENV_WHITELIST = [
   'PATH', 'TEMP', 'TMP', 'TMPDIR',

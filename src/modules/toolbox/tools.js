@@ -14,6 +14,7 @@ import { dirSize } from '../../core/fs.js'
 import { VIDEO_CACHE_ROOT } from '../../core/paths.js'
 import { cleanAll, cleanKind } from '../maintenance/cache.js'
 import { collectHealth, probePythonDeps } from '../../core/health.js'
+import { cfg } from '../../core/config.js'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { perceptionSummaryLines } from '../../../lib/perception-summary.mjs'
@@ -470,6 +471,97 @@ const toolboxJobTool = {
 }
 
 /**
+ * 递归清理成「可无损 JSON」的值（2026-12-30，B5）。
+ *
+ * 事故：doctor 的 transcribeModel 里写了
+ *   packages: pkg.ok ? undefined : ['sherpa-onnx']
+ * 对象属性存在但值是 undefined；JSON.stringify 会把键丢掉，DSH 的
+ * lossless JSON 校验直接拒绝整个返回值（`value is not lossless JSON`），
+ * 于是「环境体检」这个专门用来排查问题的工具自己先失败了。
+ *
+ * 约定：
+ *   - 对象里值为 undefined 的键直接删掉（不是改成 null，避免凭空多出字段）
+ *   - 数组里的 undefined / 函数 / symbol 变成 null（保持下标）
+ *   - NaN / Infinity / -Infinity 变成 null（JSON 没有这几个值）
+ *   - bigint 转字符串（JSON.stringify 遇到 bigint 会抛）
+ *   - 循环引用变成 null（不无限递归）
+ *
+ * 这是「清理」而不是「断言」：doctor 是排查工具，不能因为某个探测字段
+ * 意外带了 undefined 就整体失败；测试里再断言结果确实没有这些值。
+ */
+function toLosslessJson(value, seen) {
+  const stack = seen || new WeakSet()
+  if (value === null) return null
+  const type = typeof value
+  if (type === 'string' || type === 'boolean') return value
+  if (type === 'number') return Number.isFinite(value) ? value : null
+  if (type === 'bigint') return String(value)
+  if (type === 'undefined' || type === 'function' || type === 'symbol') return undefined
+  if (Array.isArray(value)) {
+    if (stack.has(value)) return null
+    stack.add(value)
+    // Array.from 会把稀疏数组的空洞当成 undefined 访问（map 会跳过空洞），
+    // 于是空洞被补成 null，序列化后不会丢下标。
+    const out = Array.from(value, (item) => {
+      const cleaned = toLosslessJson(item, stack)
+      return cleaned === undefined ? null : cleaned
+    })
+    stack.delete(value)
+    return out
+  }
+  if (type === 'object') {
+    if (value instanceof Date) {
+      return Number.isFinite(value.getTime()) ? value.toISOString() : null
+    }
+    if (stack.has(value)) return null
+    stack.add(value)
+    const out = {}
+    for (const key of Object.keys(value)) {
+      const cleaned = toLosslessJson(value[key], stack)
+      if (cleaned === undefined) continue
+      // 用 defineProperty 而不是 out[key] = ...：
+      // 键名是 "__proto__" 时普通赋值会改原型而不是写自有属性（原型污染 +
+      // 键在 JSON 里消失）；defineProperty 保留为普通自有键。
+      Object.defineProperty(out, key, {
+        value: cleaned,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+    }
+    stack.delete(value)
+    return out
+  }
+  return undefined
+}
+
+/**
+ * 按与 Python `auris.features.voice_activity.resolve_vad_backend()` 完全相同的
+ * 规则，算出「配置的 VAD 后端」和「实际会用的后端」（2026-12-30 复核补修）。
+ *
+ * Python 规则：
+ *   rms        → 直接 rms（不看依赖）
+ *   silero     → silero_vad 可用则 silero，否则 rms（不会自动换 webrtcvad）
+ *   webrtcvad  → webrtcvad 可用则 webrtcvad，否则 rms
+ *   auto       → silero > webrtcvad > rms
+ *   其他值     → 按 auto 处理
+ *
+ * 纯函数：doctor 用它报告，测试直接喂各种组合。
+ */
+function resolveVadBackendState(options = {}) {
+  const raw = String(options.want == null ? 'auto' : options.want).trim().toLowerCase()
+  const configured = ['auto', 'silero', 'webrtcvad', 'rms'].includes(raw) ? raw : 'auto'
+  const silero = Boolean(options.silero)
+  const webrtc = Boolean(options.webrtc)
+  let backend
+  if (configured === 'rms') backend = 'rms'
+  else if (configured === 'silero') backend = silero ? 'silero' : 'rms'
+  else if (configured === 'webrtcvad') backend = webrtc ? 'webrtcvad' : 'rms'
+  else backend = silero ? 'silero' : (webrtc ? 'webrtcvad' : 'rms')
+  return { configured, backend, silero, webrtc }
+}
+
+/**
  * 环境体检（2026-11-27）。
  *
  * 和 health 端点的区别：health 是给页面渲染用的（列原始事实），
@@ -641,6 +733,79 @@ const toolboxDoctorTool = {
         autoInstall: true,
         packages: ['resemblyzer', 'webrtcvad-wheels']
       },
+      // 语音活动检测（2026-12-30，B2，因 RMS 兜底根因提高优先级）。
+      //
+      // 用户机器上 silero_vad / webrtcvad 都 import 不了、torch 也没装，
+      // audio.vadBackend=auto 时 resolve_vad_backend() 返回 rms：
+      // 人声切分退回「RMS 能量阈值」，唱歌/旁白会被误判（歌被当 background、
+      // 旁白被大量标成 singingLike）。这是分析结论出错的根因，不只是缺个包。
+      //
+      // 但它不能进 CORE_DEPS：没 VAD 时 RMS 仍能跑，不能因此阻塞所有分析。
+      // 所以只在 doctor 里列为「可选但强烈建议」并给出轻量安装包。
+      // webrtcvad-wheels 在 Python 3.12 有现成 wheel（2.0.14.post1 支持
+      // CPython 3.10–3.14），不需要 torch；不要推荐需要编译的 webrtcvad。
+      vad: (() => {
+        const py = probePythonDeps()
+        const state = resolveVadBackendState({
+          want: cfg('audio', 'vadBackend', 'auto'),
+          silero: Boolean(py.silero_vad && py.silero_vad.ok),
+          webrtc: Boolean(py.webrtcvad && py.webrtcvad.ok),
+        })
+        const { configured, backend } = state
+        // 手动配 rms 是「按用户选择生效」，算 ok；其余回退到 rms 都算没生效。
+        const ok = backend !== 'rms' || configured === 'rms'
+        let value
+        if (backend === 'silero' || backend === 'webrtcvad') {
+          value = '可用（实际后端：' + backend + '；配置：' + configured + '）'
+        } else if (configured === 'rms') {
+          value = '已按配置使用 RMS 能量阈值兜底（不是 VAD 模型；唱歌/旁白可能误判）'
+        } else if (configured === 'auto') {
+          value = 'silero_vad / webrtcvad 都不可用，实际回退 RMS 能量阈值；唱歌/旁白可能误判'
+        } else {
+          value = '配置 audio.vadBackend=' + configured + '，但 '
+            + (configured === 'silero' ? 'silero_vad' : 'webrtcvad')
+            + ' 不可用，实际回退 RMS 能量阈值；唱歌/旁白可能误判'
+        }
+        let fix = null
+        let packages = null
+        if (backend === 'rms' && configured !== 'rms') {
+          if (configured === 'silero' && state.webrtc) {
+            fix = '把 audio.vadBackend 改成 auto 或 webrtcvad 即可用现有的 webrtcvad（无需再装包）；'
+              + '或安装 silero-vad + torch（体积大，不推荐）。'
+          } else if (configured === 'silero') {
+            fix = '点下面的按钮装 webrtcvad-wheels（轻量，无需 torch），'
+              + '并把 audio.vadBackend 改成 auto 或 webrtcvad；'
+              + '不要装 webrtcvad（Python 3.12 编译失败）。'
+            packages = ['webrtcvad-wheels']
+          } else if (configured === 'webrtcvad') {
+            fix = '点下面的按钮装 webrtcvad-wheels（轻量，无需 torch）；'
+              + '不要装 webrtcvad（Python 3.12 编译失败）。'
+            packages = ['webrtcvad-wheels']
+          } else {
+            fix = '点下面的按钮装 webrtcvad-wheels（轻量，无需 torch）；'
+              + '不要装 webrtcvad（Python 3.12 编译失败）。'
+              + '装完保持 audio.vadBackend=auto 或设为 webrtcvad 即可。'
+            packages = ['webrtcvad-wheels']
+          }
+        }
+        const item = {
+          ok,
+          label: '语音活动检测（VAD）',
+          value,
+          // 把配置值和实际后端都报出来，排查时不用猜。
+          configured,
+          backend,
+          blocks: ok
+            ? []
+            : ['人声/静音切分的准确性（仍可分析，但用 RMS 能量阈值兜底）'],
+          fix,
+          autoInstall: Boolean(packages),
+          optional: true
+        }
+        // 只在有安装包时给 packages —— 值为 undefined 的键会让 DSH 判非无损 JSON。
+        if (packages) item.packages = packages
+        return item
+      })(),
       // 转写模型（2026-12-16 补，用户反馈）。
       //
       // 之前 doctor 只查 python 包、不查模型文件：包都在 → 不报缺 →
@@ -665,7 +830,7 @@ const toolboxDoctorTool = {
         } else {
           value = blocked.join('；')
         }
-        return {
+        const item = {
           ok,
           label: '转写模型（SenseVoice）',
           value,
@@ -678,11 +843,15 @@ const toolboxDoctorTool = {
                 : '点下面的按钮下载 SenseVoice 模型（约 163 MB），会自动解包到位：'
                   + (detail && detail.dir ? detail.dir : '~/.dsh/speech-to-text/sensevoice/models/sensevoice-onnx')),
           autoInstall: !pkg.ok,
-          packages: pkg.ok ? undefined : ['sherpa-onnx'],
-          // 模型可以走 download-models 路由（前端「下载模型」按钮）
-          modelKey: ok ? undefined : 'sensevoice',
           optional: true
         }
+        // 2026-12-30（B5）：只在需要时加属性。
+        // 之前写成 packages: pkg.ok ? undefined : [...]，属性存在但值是
+        // undefined，JSON 序列化丢键后 DSH 判 `value is not lossless JSON`。
+        if (!pkg.ok) item.packages = ['sherpa-onnx']
+        // 模型可以走 download-models 路由（前端「下载模型」按钮）
+        if (!ok) item.modelKey = 'sensevoice'
+        return item
       })(),
       transcriptPostprocess: (() => {
         const py = probePythonDeps()
@@ -756,6 +925,9 @@ const toolboxDoctorTool = {
       suggestion = '没有 yt-dlp，只能处理本地文件，B 站链接不可用。'
     } else if (missingDeps.includes('resemblyzer')) {
       suggestion = '声纹相关功能需要 resemblyzer；韵律和截取不受影响。'
+    } else if (missingDeps.includes('vad')) {
+      suggestion = 'VAD 未生效：' + String(dependencies.vad.value || '')
+        + (dependencies.vad.fix ? '；修法：' + dependencies.vad.fix : '')
     } else if (disk.cache && disk.cache > 2048) {
       suggestion = '下载缓存已占 ' + Math.round(disk.cache) + ' MB，'
         + '可以用 toolbox_cache_clean({ kind: "cache" }) 清理。'
@@ -764,7 +936,10 @@ const toolboxDoctorTool = {
         + '可以用 toolbox_cache_clean({ kind: "all", maxAgeDays: 7 }) 清掉 7 天前的。'
     }
 
-    return {
+    // 2026-12-30（B5）：返回前统一清理，保证没有 undefined / NaN / Infinity。
+    // DSH 要求工具返回值是 lossless JSON；undefined 属性在 JSON 里会丢键，
+    // 校验直接拒绝（`value is not lossless JSON`）。
+    return toLosslessJson({
       ok: true,
       dependencies,
       features,
@@ -776,7 +951,7 @@ const toolboxDoctorTool = {
         labelFile: h.labelFile,
         cache: VIDEO_CACHE_ROOT
       }
-    }
+    })
   }
 }
 
@@ -829,4 +1004,4 @@ const cacheCleanTool = {
   }
 }
 
-export { analyzeTool, toolboxJobTool, toolboxDoctorTool, cacheCleanTool }
+export { analyzeTool, toolboxJobTool, toolboxDoctorTool, cacheCleanTool, toLosslessJson, resolveVadBackendState }

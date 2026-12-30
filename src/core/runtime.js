@@ -99,6 +99,10 @@ function findCommand(name, extraDirs = []) {
 }
 
 function findYtDlp() {
+  // 2026-12-30（B4）：显式环境变量最优先，和 Python 侧 find_ytdlp() 对齐。
+  // 自定义路径（例如 G:\tools\yt-dlp.exe）只设 XIYOUNG_YTDLP 就能两边都认。
+  const fromEnv = String(process.env.XIYOUNG_YTDLP || '').trim()
+  if (fromEnv && existsSync(fromEnv)) return fromEnv
   const fromPath = findCommand('yt-dlp')
   if (fromPath) return fromPath
   // Windows 的 pip 用户安装位置；别的平台 pip 一般已经在 PATH 里了

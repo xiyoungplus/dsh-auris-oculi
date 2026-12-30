@@ -4,7 +4,7 @@
  * HTTP 路由（原 apply() 内注册，路径契约见 src/contracts/routes.js）。
  */
 import { ROUTES } from '../../contracts/routes.js'
-import { DOWNLOADABLE_MODELS } from '../../modules/maintenance/download-models.js'
+import { DOWNLOADABLE_MODELS, modelDownloadUrls, modelDownloadFileName, fetchFirstAvailable } from '../../modules/maintenance/download-models.js'
 import { resetPythonDepsCache } from '../../core/health.js'
 import { DSH_HOME, PROSODY_SCRIPT } from '../../core/paths.js'
 import { PYTHON, pythonEnv } from '../../core/runtime.js'
@@ -48,17 +48,26 @@ export function registerHealthRoutes(register) {
     if (!contentTypeOK(req)) return sendJson(res, 415, { error: 'content-type must be application/json' })
     try {
       const body = await readBody(req)
-      const model = DOWNLOADABLE_MODELS[String(body.model || '')]
-      if (!model) return sendJson(res, 400, { error: '未知模型：' + String(body.model || '') })
+      const modelKey = String(body.model || '')
+      const model = DOWNLOADABLE_MODELS[modelKey]
+      if (!model) return sendJson(res, 400, { error: '未知模型：' + modelKey })
       const dir = model.to(DSH_HOME)
       mkdirSync(dir, { recursive: true })
-      const fileName = model.url.split('/').pop()
-      const outFile = path.join(dir, fileName)
-
-      const resp = await fetch(model.url, { redirect: 'follow' })
-      if (!resp.ok) {
-        return sendJson(res, 502, { ok: false, error: '下载失败 HTTP ' + resp.status + '：' + model.url })
+      // 2026-12-30（B3）：支持 XIYOUNG_MODEL_MIRROR / XIYOUNG_MODEL_URL_<KEY>
+      // 覆盖或镜像，按优先级依次尝试，官方地址兜底。
+      const urls = modelDownloadUrls(modelKey, model)
+      const picked = await fetchFirstAvailable(urls)
+      if (!picked.resp) {
+        return sendJson(res, 502, {
+          ok: false,
+          error: '下载失败（已尝试 ' + urls.length + ' 个源）：' + (picked.error || ''),
+        })
       }
+      const resp = picked.resp
+      const usedUrl = picked.url
+      // 用 pathname 取 basename：带 ?token=... 的完整 URL 不会被当成文件名。
+      const fileName = modelDownloadFileName(usedUrl, model)
+      const outFile = path.join(dir, fileName)
       const out = createWriteStream(outFile)
       let bytes = 0
       if (resp.body && typeof resp.body.getReader === 'function') {
@@ -93,7 +102,7 @@ export function registerHealthRoutes(register) {
         try { unlinkSync(outFile) } catch { /* 删不掉就留着 */ }
       }
 
-      sendJson(res, 200, { ok: true, model: body.model, bytes, dir })
+      sendJson(res, 200, { ok: true, model: modelKey, bytes, dir, url: usedUrl })
     } catch (error) {
       sendJson(res, 500, { ok: false, error: String(error && error.message ? error.message : error) })
     }

@@ -129,7 +129,10 @@ function readConfigFile() {
   try {
     if (!existsSync(CONFIG_PATH)) return { data: {}, exists: false }
     const raw = readFileSync(CONFIG_PATH, 'utf8')
-    const data = JSON.parse(raw)
+    // 2026-12-30（B13）：Windows 记事本/PowerShell 写出的 UTF-8 常带 BOM
+    // （\uFEFF）。JSON.parse 不认 BOM 会抛错，随后静默回退默认配置，
+    // 用户改的设置全部「消失」。解析前先去掉行首 BOM，错误记录保持不变。
+    const data = JSON.parse(raw.replace(/^\uFEFF/, ''))
     return { data: data && typeof data === 'object' ? data : {}, exists: true }
   } catch (err) {
     return { data: {}, exists: false, error: String(err && err.message ? err.message : err) }

@@ -30,6 +30,83 @@ def main():
     assert sm["bins"][0]["hasVoice"] is True
     assert sm["bins"][0]["f0Median"] == 200.0
     assert sm["bins"][0]["singingLike"] is False
+    # 默认（未传 vad_backend）行为不变：不出现 rms 专属字段。
+    assert "singingUnavailable" not in sm
+    assert "vadBackend" not in sm
+
+    # RMS 兜底：singingLike 不可用，全部 False、singingRuns=[]，并带说明。
+    sm_rms = prosody.build_sound_map(y, sr, a, {}, bin_sec=2.0, vad_backend="rms")
+    assert sm_rms["vadBackend"] == "rms"
+    assert sm_rms["singingUnavailable"] is True
+    assert sm_rms["singingRuns"] == []
+    assert all(b["singingLike"] is False for b in sm_rms["bins"])
+    assert "rms" in sm_rms["note"] and "singingLike 不可用" in sm_rms["note"]
+    assert "webrtcvad-wheels" in sm_rms["note"]
+    # 非 rms 的 VAD 仍保留原 singingLike 规则（不出现 singingUnavailable）。
+    sm_webrtc = prosody.build_sound_map(y, sr, a, {}, bin_sec=2.0, vad_backend="webrtcvad")
+    assert sm_webrtc["vadBackend"] == "webrtcvad"
+    assert "singingUnavailable" not in sm_webrtc
+
+    # ---- skip 预检：RMS 不是语音 VAD，只允许近乎全静音时跳过 ----
+    from auris.cli import _should_skip_transcription
+    # 旁白：silence=0.000，RMS 下 segment 规则会把整段误判 background（speech≈0），不能跳。
+    assert _should_skip_transcription("rms", 24.0, 0.0, 0.000, 0.95) is False
+    # 唱歌：silence=0.106，同样不能跳。
+    assert _should_skip_transcription("rms", 24.0, 0.0, 0.106, 0.9) is False
+    # 纯静音（state 几乎全是 silence、几乎无浊音）→ 允许跳过。
+    assert _should_skip_transcription("rms", 110.0, 0.0, 1.0, 0.0) is True
+    # 有能量但无 f0 的环境音（RMS 下 silence 低）→ 不跳，宁可慢也不丢内容。
+    assert _should_skip_transcription("rms", 110.0, 0.0, 0.0, 0.0) is False
+    # 短音频不跳（沿用原行为）。
+    assert _should_skip_transcription("rms", 8.0, 0.0, 1.0, 0.0) is False
+    # 真 VAD（silero/webrtcvad）沿用 speech 占比 < 1% 判据。
+    assert _should_skip_transcription("webrtcvad", 110.0, 0.0, 0.0, 0.0) is True
+    assert _should_skip_transcription("silero", 24.0, 5.0, 0.0, 0.5) is False
+    assert _should_skip_transcription("silero", 24.0, 0.1, 0.0, 0.5) is True
+
+    # ---- hop 传参：cli.py 必须用 a["hop_s"]，不能传 a.get("hop")（永远 None → 回落 0.01）----
+    cli_src = (ROOT / "lib" / "auris" / "cli.py").read_text(encoding="utf-8")
+    assert 'hop=a.get("hop"),' not in cli_src, "cli.py 仍有 hop=a.get('hop')：长音频时间轴会折半"
+    assert cli_src.count('hop=a.get("hop_s") or a.get("hop")') >= 3, cli_src.count('hop=a.get("hop_s")')
+    content_src = (ROOT / "lib" / "auris" / "content_class.py").read_text(encoding="utf-8")
+    assert 'a.get("hop_s") or a.get("hop")' in content_src
+    # --force-transcribe 必须进 argparse，且 skip 预检受它控制。
+    assert '"--force-transcribe"' in cli_src
+    assert "args.force_transcribe" in cli_src
+
+    # contentClass 防御：预检跳过转写时不能报「正常说话 / trustworthy」。
+    from auris.content_class import _classify_content
+    cc = _classify_content({"vadBackend": "rms"}, transcript=None, transcript_status="no_speech_detected")
+    assert cc["kind"] == "unknown", cc
+    assert cc["trustworthy"] is False
+    assert "no_speech_detected" not in cc["note"] and "预检" in cc["note"]
+    # 有转写文字时仍按原逻辑判 speech。
+    cc_ok = _classify_content({"vadBackend": "rms"}, transcript="你好", transcript_status="ok")
+    assert cc_ok["kind"] == "speech", cc_ok
+
+    # ---- 实际 VAD 后端回传：resolve 说 silero，但 mask 运行期返回 None 时必须回退 rms ----
+    import auris.analysis as _an
+    _orig_resolve, _orig_silero = _an.resolve_vad_backend, _an.silero_speech_mask
+    try:
+        _an.resolve_vad_backend = lambda: "silero"
+        _an.silero_speech_mask = lambda *a, **k: None
+        _fallback = _an.analyze(np.zeros(sr, dtype=np.float32), sr, hop_s=0.05, fast_pitch=True)
+        assert _fallback.get("vadBackend") == "rms", _fallback.get("vadBackend")
+    finally:
+        _an.resolve_vad_backend, _an.silero_speech_mask = _orig_resolve, _orig_silero
+
+    # cli 必须以 analyze 的实际值覆盖预解析值，且 summary/skip/soundMap 都在其后。
+    assert 'vad_backend = a.get("vadBackend") or vad_backend' in cli_src
+    assert cli_src.index('vad_backend = a.get("vadBackend")') < cli_src.index('summary["vadBackend"]')
+    assert cli_src.index('vad_backend = a.get("vadBackend")') < cli_src.index('build_sound_map(')
+    # RMS 下普通模式不调用 detect_singing，并标 singingUnavailable / singingLike=None。
+    assert 'summary["singingUnavailable"] = True' in cli_src
+    assert 'summary["singingLike"] = None' in cli_src
+    assert 'detect_singing(a, summary)' in cli_src
+    assert (cli_src.index('if str(vad_backend or "").strip().lower() == "rms":')
+            < cli_src.index('_sing = detect_singing(a, summary)'))
+    # 句级 singingLike 在 RMS 下也停用（不显示「疑似在唱的句子」）。
+    assert '_seg["singingLike"] = False' in cli_src
 
     with tempfile.TemporaryDirectory() as td:
         p = Path(td) / "sound-map.csv"

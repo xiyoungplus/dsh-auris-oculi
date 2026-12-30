@@ -100,6 +100,12 @@ const prosodyAnalyzeTool = {
       noSpeaker: { type: 'boolean', description: '跳过说话人嵌入（默认装了 resemblyzer 就算）。' },
       baseline: { type: 'string', description: '基线文件路径（labels.json 或 batch.json）。给了就算相对量：z 分数和分位数，而不是绝对 Hz。' },
       allowDirectUrl: { type: 'boolean', description: '下载白名单开关：默认只允许 B 站链接；其它 http/https 直链需显式传 true 才下载。' },
+      forceTranscribe: {
+        type: 'boolean',
+        description: '即使声学预检认为这段没有可转写语音也照常转写（默认 false）。'
+          + '仅当 transcriptStatus=no_speech_detected（预检跳过转写）时才有区别；'
+          + '预检本身不误判连续旁白/唱歌（RMS 兜底时只在整段近乎全静音才跳过）。',
+      },
       reuse: { type: 'boolean', description: '默认 true：同一条本地文件内容、同一组参数/脚本/模型条件可复用已有结果。传 false 强制重新分析。' }
     },
     required: ['source']
@@ -301,6 +307,8 @@ const prosodyAnalyzeTool = {
           no_model: 'SenseVoice 模型不可用（环境问题，不是音频问题）',
           decode_fail: '音频解码失败',
           skipped: '按参数跳过了转写',
+          no_speech_detected: '声学预检未找到可转写语音段，已跳过转写（不是模型出错；'
+            + '可传 forceTranscribe:true 强制转写）',
         }[value.transcriptStatus] || value.transcriptStatus
         lines.push('转写状态：' + statusText)
       }
@@ -380,6 +388,7 @@ const prosodyAnalyzeTool = {
           music: '⚠ 更像音乐/旋律，不是说话',
           singing: '⚠ 是人声，但在唱',
           nonverbal: '⚠ 是人声，但不是说话（哭/笑/打哈欠/咳嗽这类）',
+          unknown: '⚠ 未能确认这段是说话（声学预检未找到可转写语音段）',
         }[cls.kind] || cls.kind
         lines.push(label)
         if (cls.note) lines.push('   ' + cls.note)
@@ -566,6 +575,7 @@ const prosodyAnalyzeTool = {
       registerMaxSemitone: args && args.registerMaxSemitone,
       baseline: args && args.baseline ? String(args.baseline).trim().replace(/^"(.*)"$/, '$1').trim() : null,
       allowDirectUrl: args && args.allowDirectUrl === true,
+      forceTranscribe: args && args.forceTranscribe === true,
       reuse: args && args.reuse !== false
     })
     const finished = await waitForProsody(job, args && args.soundMap === true ? 900000 : 180000)
