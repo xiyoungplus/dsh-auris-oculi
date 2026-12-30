@@ -123,6 +123,7 @@ function startDiarize(source, options = {}) {
   child.stdout.on('data', (chunk) => appendDiarizeLog(job, chunk))
   child.stderr.on('data', (chunk) => appendDiarizeLog(job, chunk))
   child.on('error', (error) => {
+    if (job.cancelled || job.finalized) return
     job.error = String(error && error.message ? error.message : error)
     finishDiarize(job)
   })
@@ -131,7 +132,8 @@ function startDiarize(source, options = {}) {
 }
 
 function finishDiarize(job, code) {
-  if (job.finalized) return
+  // 取消（cancelJob）会先置 cancelled + finalized；这里不能再把状态改回 done/error/unverified。
+  if (job.finalized || job.cancelled) return
   job.finalized = true
   job.endedAt = Date.now()
   const jsonPath = path.join(job.outDir, 'diarization.json')
@@ -179,6 +181,7 @@ async function waitForDiarize(job, timeoutMs) {
   while (Date.now() < deadline) {
     // finishDiarize 可能把状态设为 unverified（没有精确人数/协议不满足时），
     // 这也是终态；只等 done/error 会让调用方一直等到 waitSeconds 超时。
+    // cancelled 同样是终态（B11）。
     if (job.status !== 'running' && job.status !== 'queued') return job
     await new Promise((resolve) => setTimeout(resolve, 900))
   }

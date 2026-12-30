@@ -136,6 +136,36 @@ def test_b9_host_provider_aware():
 
 
 # ---------------------------------------------------------------------------
+# B8: provider=dsh 只支持文字，generate() 要给出明确错误（不是「未知后端」）
+# ---------------------------------------------------------------------------
+
+def test_b8_dsh_is_text_only():
+    with env(**_base_env()):
+        with env(XIYOUNG_MODEL_PROVIDER="dsh",
+                 XIYOUNG_MODEL_HOST="http://relay.test",
+                 XIYOUNG_MODEL_NAME="some-model"):
+            called = []
+
+            def fake_http(*a, **kw):
+                called.append((a, kw))
+                return {}
+
+            with attr(V, "_http_json", fake_http):
+                for kwargs in ({"model": "m", "prompt": "p", "fmt": None},
+                               {"model": "m", "prompt": "p", "image_b64": "AAAA", "fmt": None}):
+                    try:
+                        V.generate(**kwargs)
+                        raise AssertionError("provider=dsh 不该成功生成")
+                    except RuntimeError as e:
+                        msg = str(e)
+                    assert "DSH" in msg and "文字" in msg, msg
+                    assert "ollama" in msg and "openai" in msg, msg
+                    assert "未知的模型后端" not in msg, msg
+            # 不该发出任何 HTTP 请求
+            assert called == [], called
+
+
+# ---------------------------------------------------------------------------
 # B10: POST / GET 都带浏览器 User-Agent，保留 Content-Type / Authorization
 # ---------------------------------------------------------------------------
 
@@ -558,6 +588,7 @@ def main():
     tests = [
         test_which_ytdlp_env_priority,
         test_b9_host_provider_aware,
+        test_b8_dsh_is_text_only,
         test_b10_user_agent,
         test_b14_parse_items,
         test_b14_attempts_plan,

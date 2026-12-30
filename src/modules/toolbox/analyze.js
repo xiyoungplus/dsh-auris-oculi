@@ -212,6 +212,8 @@ async function startAnalyze(source, options = {}) {
       })
       child.on('error', () => resolve(null))
     })
+    // B11：等待下载期间任务可能被取消，取消后不要再往下启动任何子进程。
+    if (job.cancelled || job.finalized) return job
     if (got) {
       appendAnalyzeLog(job, '[analyze] 下载完成：' + got)
       job.downloadedPath = got
@@ -273,6 +275,7 @@ async function startAnalyze(source, options = {}) {
     child.stdout.on('data', (chunk) => appendAnalyzeLog(job, chunk))
     child.stderr.on('data', (chunk) => appendAnalyzeLog(job, chunk))
     child.on('error', (error) => {
+      if (job.cancelled || job.finalized) return
       job.videoError = String(error && error.message ? error.message : error)
       appendAnalyzeLog(job, '[analyze] 识图启动失败：' + job.videoError)
     })
@@ -322,6 +325,8 @@ async function startAnalyze(source, options = {}) {
       options: audioOptions,
       allowHit: options.reuse !== false,
     })
+    // B11：查找复用索引是异步的；期间被取消就不要再启动音频/视频子进程。
+    if (job.cancelled || job.finalized) return job
     job.audioReuseKeyCandidate = found.key
     let audioReused = false
     if (found.reuse) {
@@ -362,6 +367,7 @@ async function startAnalyze(source, options = {}) {
       child.stdout.on('data', (chunk) => appendAnalyzeLog(job, chunk))
       child.stderr.on('data', (chunk) => appendAnalyzeLog(job, chunk))
       child.on('error', (error) => {
+        if (job.cancelled || job.finalized) return
         job.audioError = String(error && error.message ? error.message : error)
         appendAnalyzeLog(job, '[analyze] 音频流水线启动失败：' + job.audioError)
       })
@@ -418,6 +424,7 @@ async function startAnalyze(source, options = {}) {
     child.stdout.on('data', (chunk) => appendAnalyzeLog(job, String(chunk).replace(/^(?=\[)/gm, '[video] ')))
     child.stderr.on('data', (chunk) => appendAnalyzeLog(job, String(chunk).replace(/^(?=\[)/gm, '[video] ')))
     child.on('error', (error) => {
+      if (job.cancelled || job.finalized) return
       job.videoError = String(error && error.message ? error.message : error)
       appendAnalyzeLog(job, '[analyze] 视频流水线启动失败：' + job.videoError)
     })
@@ -435,7 +442,8 @@ async function startAnalyze(source, options = {}) {
 }
 
 function checkAnalyzeDone(job) {
-  if (job.finalized) return
+  // 取消（cancelJob）会先置 cancelled + finalized；这里不能再把状态改回 done/error。
+  if (job.finalized || job.cancelled) return
   if (!job.audioDone || !job.videoDone) {
     job.stage = (job.audioDone ? '声音已完成' : '声音分析中') + ' · ' + (job.videoDone ? '画面已完成' : '画面分析中')
     writeAnalyzeMeta(job)
@@ -586,7 +594,7 @@ function readAnalyzeSheetTexts(job, maxSheets = 200) {
 async function waitForAnalyze(job, timeoutMs) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    if (job.status === 'done' || job.status === 'error') return job
+    if (job.status === 'done' || job.status === 'error' || job.status === 'cancelled') return job
     await new Promise((resolve) => setTimeout(resolve, 900))
   }
   return job
@@ -700,7 +708,9 @@ function analyzeToolResult(job) {
     outDir: job.outDir,
     log: job.log.slice(-20),
     error: job.error || null,
-    note: job.status === 'done' ? null : '分析仍在运行；用 toolbox_job({ id }) 查询。',
+    note: job.status === 'done'
+      ? null
+      : (job.status === 'cancelled' ? '任务已被用户取消' : '分析仍在运行；用 toolbox_job({ id }) 查询。'),
     audioReused: Boolean(job.audioReused),
     audioReuseKey: job.audioReused ? job.audioReuseKey || null : null,
     audioReuseFromJob: job.audioReused ? job.audioReuseFromJob || null : null,

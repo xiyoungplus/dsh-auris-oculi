@@ -53,6 +53,7 @@ dsh plugin --profile web add dsh-auris-oculi
 - **不把 `speaker_diarize` 当发言人名单。** 默认 Resemblyzer 的结果标 `unverified` 时不会返回可用的 `segments/groups`，`speakerCount:null` 表示“不结论”，不是 0 人。
 - **数字有范围。** dB 系列和自研音高振荡只在本段内有意义，不能跨录音当绝对音量或 Praat jitter；跨录音响度看 LUFS。完整速查见[指标指南](docs/metrics-guide.md)。
 - **转写、OCR、视觉描述都可能错。** 它们是自动识别或模型观察，不是原文；引用前核对原音频/原图。
+- **唱歌歌词不在保证范围。** `soundMap.singingLike` / `singingRuns` 只是规则粗筛，不代表能转写歌词；SenseVoice 中文模型对英文演唱不保证，`forceTranscribe` 只解决被预检跳过。需要歌词请用 Whisper large-v3 或外部歌词源，并核对原音频；B 站无字幕轨时不要声称有逐句歌词。
 - **跨设备尚未验证。** 换麦克风、噪声环境、压缩/降噪后的声纹和转写表现仍需补测。
 - **本地不等于全部离线。** 韵律、转写、截取、声纹在本机；启用远程模型或 `semantic:true` 时，文本/画面会发给所选模型服务。见[网络去向](docs/网络去向.md)。
 

@@ -296,7 +296,8 @@ sys.path.insert(0, HERE)   # import prosody
 模型列表自动扫描，能识别「是否支持视觉」。**但 `canSeeImage` 只是声明，不是事实**——
 实测 22 个标 true 的模型里只有 10 个真能识图（详见 CHANGELOG 0.26.0）。
 
-DSH 模型分角色：`dshTextModel`（语义）/ `dshVisionModel`（画面），留空走 `dshModel`。
+DSH 模型只用于文字：`dshTextModel`（语义，留空走 `dshModel`）。没有 DSH 视频/图片桥接，
+`dshVisionModel` 没有调用方；视频逐帧观看只能用 `ollama` 或 `openai`（见 B8）。
 
 ---
 

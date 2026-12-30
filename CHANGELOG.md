@@ -42,6 +42,11 @@
 - `no_speech_detected` 补中文标签（`perception-summary` 与 `prosody_analyze` 回执）；`contentClass` 在跳过时不再报 `speech/trustworthy`，改为 `unknown` 并说明「声学预检未找到可转写语音段」；soundMap 回执的「有人声」文案改为「非静音/VAD 活动」，`hasVoice` 只表示非静音帧。
 - 修复长音频 `hop` 键名 bug：`a.get("hop")` 改为 `a.get("hop_s")`（skip 预检、`segmentsByKind`、锚点分段），长音频自动 0.02 帧长时不再回退 0.01 导致分段只覆盖一半。
 
+**能力边界（文档补充，未改行为）**
+
+- 唱歌/歌词：`soundMap.singingLike`/`singingRuns` 与句级 `singingLike` 只是规则粗筛，不代表能转写歌词；SenseVoice 中文模型对英文演唱不保证，可能出同音字/幻觉式中文；`forceTranscribe` 只解决“被预检跳过”，不保证歌词质量。需要歌词时建议 Whisper large-v3 或外部歌词源并核对原音频；B 站无字幕轨时不要声称有逐句歌词。本版未实现歌词转写。
+- B 站多页/合集：音频分析/截取路径的 yt-dlp 下载带 `--no-playlist`，只处理 P1，**不自动合并多页**；`BV1ZDU2zeEJm` 的 9:13 是 3 页合集，当前只下载 P1（约 188 秒）。需要其他页时在 URL 后加 `?p=N` 单独处理，或按页分别调用；本版未实现多页合并。
+
 **安装门槛**
 
 - `toolbox_doctor` 修复 `value is not lossless JSON`：`transcribeModel` 的 `packages`/`modelKey` 不再写成值为 `undefined` 的属性；返回前统一递归清理（`toLosslessJson`：对象去掉 `undefined` 键、数组里的 `undefined` 补 `null`、`NaN`/`Infinity` 转 `null`、`bigint` 转字符串、循环引用转 `null`）。

@@ -376,6 +376,8 @@ $py = "$env:USERPROFILE\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pytho
 **坑 2**：`yt-dlp` 更新很频繁，B 站接口一变就下载失败。
 遇到「下载失败」先跑 `yt-dlp -U` 升级，别急着怀疑插件。
 
+**多页 / 合集**：B 站合集（如 `BV1ZDU2zeEJm`，3 页、总长 9:13）当前**不自动合并多页**：音频分析与截取的 yt-dlp 下载带 `--no-playlist`，只处理 P1；`toolbox_analyze` 的 B 站预下载元数据探测也带 `--no-playlist`。需要其他页时在 URL 后加 `?p=N` 单独处理（如 `https://www.bilibili.com/video/BV1ZDU2zeEJm?p=2`），或按页分别调用；返回的时长/转写/声音地图只覆盖所下载的那一页，不能当全片。
+
 **自定义路径**：设环境变量 `XIYOUNG_YTDLP=G:\tools\yt-dlp.exe`。
 三处查找都把 `XIYOUNG_YTDLP`（文件存在时）排在第一位：
 
@@ -417,6 +419,9 @@ ollama list
 | `openai` | `/v1/chat/completions` | LM Studio / vLLM / OneAPI / 云端 |
 
 `model.host` 填地址，`model.name` 填模型名。模型列表会自动扫描并标出是否支持视觉。
+
+> **DSH 模型不支持视频**：`model.provider = "dsh"` 只用于文字（语义分析 / 转写后处理），
+> 视频逐帧观看与识图会明确报错。要看视频请用上表的 `ollama` 或 `openai`。
 
 ### Python 侧的 Pillow
 

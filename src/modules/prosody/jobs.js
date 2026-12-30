@@ -162,6 +162,7 @@ function startProsody(source, options = {}) {
   child.stdout.on('data', (chunk) => appendProsodyLog(job, chunk))
   child.stderr.on('data', (chunk) => appendProsodyLog(job, chunk))
   child.on('error', (error) => {
+    if (job.cancelled || job.finalized) return
     job.error = String(error && error.message ? error.message : error)
     finishProsody(job)
   })
@@ -170,7 +171,8 @@ function startProsody(source, options = {}) {
 }
 
 function finishProsody(job, code) {
-  if (job.finalized) return
+  // 取消（cancelJob）会先置 cancelled + finalized；这里不能再把状态改回 done/error。
+  if (job.finalized || job.cancelled) return
   job.finalized = true
   job.endedAt = Date.now()
   const jsonPath = path.join(job.outDir, 'prosody.json')
@@ -305,7 +307,7 @@ function readAnalyzeProsody(job) {
 async function waitForProsody(job, timeoutMs) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    if (job.status === 'done' || job.status === 'error') return job
+    if (job.status === 'done' || job.status === 'error' || job.status === 'cancelled') return job
     await new Promise((resolve) => setTimeout(resolve, 800))
   }
   return job

@@ -98,7 +98,8 @@ function pumpLog(job, chunk, opts = {}) {
         /* 日志文件是尽力而为 */
       }
     }
-    if (opts.onLine) {
+    // 已取消/已收尾的任务不再让日志行改状态（否则 stage 会被日志覆盖回「抽帧」「逐张识别」）。
+    if (opts.onLine && !job.cancelled && !job.finalized) {
       try {
         opts.onLine(text)
       } catch {
@@ -280,7 +281,8 @@ function writeJobMeta(job) {
 }
 
 function finalize(job, code) {
-  if (job.finalized) return
+  // 取消（cancelJob）会先置 cancelled + finalized；这里不能再把状态改回 done/error。
+  if (job.finalized || job.cancelled) return
   job.finalized = true
   job.endedAt = Date.now()
   job.exitCode = code
@@ -428,6 +430,7 @@ function startJob(input, options) {
   child.stdout.on('data', (chunk) => appendLog(job, chunk))
   child.stderr.on('data', (chunk) => appendLog(job, chunk))
   child.on('error', (error) => {
+    if (job.cancelled || job.finalized) return
     job.error = String(error && error.message ? error.message : error)
     appendLog(job, '[toolbox] 启动失败：' + job.error)
     finalize(job, 1)
@@ -457,7 +460,7 @@ function readJobReport(job) {
 async function waitForJob(job, timeoutMs) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    if (job.status === 'done' || job.status === 'error') return job
+    if (job.status === 'done' || job.status === 'error' || job.status === 'cancelled') return job
     await new Promise((resolve) => setTimeout(resolve, 2000))
   }
   return job

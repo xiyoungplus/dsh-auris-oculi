@@ -1784,6 +1784,309 @@ console.log('\n=== B13 config.json 带 UTF-8 BOM 也能读 ===')
   else writeFileSync(cfgPath, backup, 'utf8')
 }
 
+console.log('\n=== B8 dsh 只支持文字：doctor 的 dshModel / 视频逐帧观看 ===')
+{
+  const doctor = toolsSeen.find((d) => d.name === 'toolbox_doctor')
+  const { collectHealth } = await import(pathToFileURL(path.join(ROOT, 'src/core/health.js')).href)
+  const { resetConfigCache } = await import(pathToFileURL(path.join(ROOT, 'src/core/config.js')).href)
+  const setProvider = async (provider) => {
+    await call('POST', '/xiyoungtools/config', { body: { patch: { model: { provider } } } })
+    resetConfigCache()
+  }
+  check('toolbox_doctor 已注册（B8）', () => (doctor ? true : '没找到'))
+  if (doctor) {
+    const v = await doctor.execute({})
+    const dsh = (v.dependencies || {}).dshModel || {}
+    const h = await collectHealth()
+    check('dshModel.ok 仍表示文字模型可用', () => (
+      dsh.ok === Boolean(h.dshLlmAvailable && Array.isArray(h.dshModels) && h.dshModels.length > 0)
+        ? true : 'ok=' + dsh.ok))
+    check('dshModel 不再把视频/画面列为能力', () => {
+      const blocks = (dsh.blocks || []).map(String)
+      if (blocks.some((b) => /视频|逐帧|画面|图片/.test(b))) {
+        return 'blocks 仍声称视频/画面：' + JSON.stringify(blocks)
+      }
+      if (!/文字/.test(String(dsh.label || ''))) return 'label 没说明文字用途：' + String(dsh.label)
+      return true
+    })
+    check('dshModel 的 fix 说明视频要改用 ollama/openai', () => {
+      const fix = String(dsh.fix || '')
+      if (!/ollama|openai/i.test(fix)) return 'fix 没说明视频该走哪条路：' + fix
+      return true
+    })
+
+    // provider=dsh：视频逐帧观看必须不可用
+    await setProvider('dsh')
+    const vDsh = await doctor.execute({})
+    check('provider=dsh 时「视频逐帧观看」不可用', () => (
+      vDsh.features && vDsh.features['视频逐帧观看'] === false
+        ? true : '实际 ' + JSON.stringify(vDsh.features && vDsh.features['视频逐帧观看'])))
+    check('provider=dsh 时 suggestion 指向 ollama/openai', () => (
+      /ollama|openai/i.test(String(vDsh.suggestion || ''))
+        ? true : 'suggestion=' + JSON.stringify(vDsh.suggestion)))
+
+    // provider=openai：配了 host/name 视为可用（前提 ffmpeg+ytdlp 都在）
+    await setProvider('openai')
+    const vOpenai = await doctor.execute({})
+    check('provider=openai 时「视频逐帧观看」按 host/model 判断', () => {
+      const want = Boolean(vOpenai.dependencies.ffmpeg.ok) && Boolean(vOpenai.dependencies.ytdlp.ok)
+      return vOpenai.features['视频逐帧观看'] === want
+        ? true : '实际 ' + JSON.stringify(vOpenai.features['视频逐帧观看']) + ' 期望 ' + want
+    })
+
+    // provider=ollama：仍按 ollamaOK
+    await setProvider('ollama')
+    const vOllama = await doctor.execute({})
+    check('provider=ollama 时「视频逐帧观看」仍按 ollamaOK', () => {
+      const want = Boolean(vOllama.dependencies.ffmpeg.ok)
+        && Boolean(vOllama.dependencies.ytdlp.ok)
+        && Boolean(vOllama.dependencies.ollama.ok)
+      return vOllama.features['视频逐帧观看'] === want
+        ? true : '实际 ' + JSON.stringify(vOllama.features['视频逐帧观看']) + ' 期望 ' + want
+    })
+    check('features 其他项不变（片段截取 / 韵律分析）', () => (
+      vOllama.features['片段截取'] === Boolean(vOllama.dependencies.ffmpeg.ok)
+        && vOllama.features['韵律分析'] === (Boolean(vOllama.dependencies.ffmpeg.ok) && Boolean(vOllama.dependencies.python.ok))
+        ? true : JSON.stringify(vOllama.features)))
+    await setProvider('ollama')
+  }
+}
+
+console.log('\n=== B11 toolbox_job：按任务取消 ===')
+{
+  const { jobs, finalize, waitForJob } = await import(pathToFileURL(path.join(ROOT, 'src/core/jobs.js')).href)
+  const { prosodies, finishProsody, waitForProsody } = await import(pathToFileURL(path.join(ROOT, 'src/modules/prosody/jobs.js')).href)
+  const { diarizeJobs, finishDiarize, waitForDiarize } = await import(pathToFileURL(path.join(ROOT, 'src/modules/speakers/jobs.js')).href)
+  const { analyzeJobs, checkAnalyzeDone, waitForAnalyze } = await import(pathToFileURL(path.join(ROOT, 'src/modules/toolbox/analyze.js')).href)
+  const { clips, finishClip, waitForClip } = await import(pathToFileURL(path.join(ROOT, 'src/modules/media-clip/jobs.js')).href)
+  const jobTool = toolsSeen.find((d) => d.name === 'toolbox_job')
+  check('toolbox_job 已注册（B11）', () => (jobTool ? true : '没找到'))
+  check('toolbox_job 参数声明了 cancel 和 kill', () => {
+    const props = (jobTool && jobTool.parameters && jobTool.parameters.properties) || {}
+    return props.cancel && props.cancel.type === 'boolean' && props.kill && props.kill.type === 'boolean'
+      ? true : JSON.stringify(Object.keys(props))
+  })
+  check('toolbox_job 输出 schema 声明了 cancelled', () => {
+    const props = (jobTool && jobTool.output && jobTool.output.schema && jobTool.output.schema.properties) || {}
+    return props.cancelled && props.cancelled.type === 'boolean' ? true : JSON.stringify(Object.keys(props))
+  })
+
+  // 注入用的假任务（不启动任何真实子进程/模型）
+  const makeDir = (root, id) => {
+    const dir = path.join(HOME, root, id)
+    mkdirSync(dir, { recursive: true })
+    return dir
+  }
+  const makeCounter = () => ({ kills: 0, streamEnds: 0 })
+  const makeChild = (counter) => ({ kill() { counter.kills += 1 } })
+  const makeLogStream = (counter) => ({ ended: false, end() { counter.streamEnds += 1; this.ended = true } })
+  const baseJob = (id, outDir, extra) => Object.assign({
+    id,
+    outDir,
+    status: 'running',
+    stage: '运行中',
+    createdAt: Date.now(),
+    endedAt: null,
+    error: null,
+    log: [],
+    child: null,
+    logStream: null,
+    finalized: false,
+  }, extra || {})
+  const cleanup = { jobs: [], prosodies: [], diarizeJobs: [], analyzeJobs: [], clips: [] }
+
+  // 1) video：job.child 被杀、状态钉成 cancelled、waitForJob 立即返回
+  {
+    const id = 'test-cancel-video'
+    const counter = makeCounter()
+    const job = baseJob(id, makeDir('runs', id), {
+      child: makeChild(counter),
+      logStream: makeLogStream(counter),
+    })
+    jobs.set(id, job)
+    cleanup.jobs.push(id)
+    const r = await jobTool.execute({ id, cancel: true })
+    check('video：cancel 返回 ok/status=cancelled/cancelled=true', () => (
+      r.ok === true && r.kind === 'video' && r.id === id && r.status === 'cancelled' && r.cancelled === true
+        ? true : JSON.stringify(r)))
+    check('video：child.kill 被调用一次', () => (counter.kills === 1 ? true : 'kills=' + counter.kills))
+    check('video：job 状态被钉成 cancelled', () => (
+      job.status === 'cancelled' && job.cancelled === true && job.stage === '已取消'
+        && job.error === '用户取消' && job.finalized === true && typeof job.endedAt === 'number'
+        ? true : JSON.stringify({ status: job.status, cancelled: job.cancelled, stage: job.stage, error: job.error })))
+    check('video：logStream 已结束', () => (counter.streamEnds === 1 ? true : 'end=' + counter.streamEnds))
+    const t0 = Date.now()
+    const waited = await waitForJob(job, 60000)
+    const elapsed = Date.now() - t0
+    check('video：waitForJob 对 cancelled 立即返回', () => (
+      waited === job && waited.status === 'cancelled' && elapsed < 500
+        ? true : 'elapsed=' + elapsed + 'ms status=' + waited.status))
+    finalize(job, 0)
+    check('video：取消后 finalize 不改回 done/error', () => (
+      job.status === 'cancelled' && job.error === '用户取消' ? true : job.status + '/' + job.error))
+  }
+
+  // 2) prosody：kill 别名 + waitForProsody 立即返回 + finishProsody 不改状态
+  {
+    const id = 'test-cancel-prosody'
+    const counter = makeCounter()
+    const job = baseJob(id, makeDir('prosody', id), {
+      kind: 'prosody',
+      source: 'x.wav',
+      child: makeChild(counter),
+      logStream: makeLogStream(counter),
+    })
+    prosodies.set(id, job)
+    cleanup.prosodies.push(id)
+    const r = await jobTool.execute({ id, kill: true })
+    check('prosody：kill 别名也能取消', () => (
+      r.ok === true && r.cancelled === true && r.status === 'cancelled' && r.kind === 'prosody'
+        ? true : JSON.stringify(r)))
+    check('prosody：child.kill 被调用一次', () => (counter.kills === 1 ? true : 'kills=' + counter.kills))
+    const t0 = Date.now()
+    const waited = await waitForProsody(job, 60000)
+    const elapsed = Date.now() - t0
+    check('prosody：waitForProsody 对 cancelled 立即返回', () => (
+      waited.status === 'cancelled' && elapsed < 500 ? true : 'elapsed=' + elapsed + 'ms'))
+    finishProsody(job, 0)
+    check('prosody：取消后 finishProsody 不改回 done/error', () => (
+      job.status === 'cancelled' ? true : String(job.status)))
+  }
+
+  // 3) diarize
+  {
+    const id = 'test-cancel-diarize'
+    const counter = makeCounter()
+    const job = baseJob(id, makeDir('diarize', id), {
+      kind: 'diarize',
+      source: 'x.wav',
+      child: makeChild(counter),
+      logStream: makeLogStream(counter),
+    })
+    diarizeJobs.set(id, job)
+    cleanup.diarizeJobs.push(id)
+    const r = await jobTool.execute({ id, cancel: true })
+    check('diarize：cancel 成功且 child.kill 被调用', () => (
+      r.ok === true && r.cancelled === true && r.kind === 'diarize' && counter.kills === 1
+        ? true : JSON.stringify(r) + ' kills=' + counter.kills))
+    const t0 = Date.now()
+    const waited = await waitForDiarize(job, 60000)
+    const elapsed = Date.now() - t0
+    check('diarize：waitForDiarize 对 cancelled 立即返回', () => (
+      waited.status === 'cancelled' && elapsed < 500 ? true : 'elapsed=' + elapsed + 'ms'))
+    finishDiarize(job, 0)
+    check('diarize：取消后 finishDiarize 不改回 done/error/unverified', () => (
+      job.status === 'cancelled' ? true : String(job.status)))
+  }
+
+  // 4) analyze：children 数组里的子进程全部被杀
+  {
+    const id = 'test-cancel-analyze'
+    const counter = makeCounter()
+    const job = baseJob(id, makeDir('analyze', id), {
+      kind: 'analyze',
+      source: 'x.mp4',
+      children: [makeChild(counter), makeChild(counter)],
+      logStream: makeLogStream(counter),
+      audioDone: false,
+      videoDone: false,
+    })
+    analyzeJobs.set(id, job)
+    cleanup.analyzeJobs.push(id)
+    const r = await jobTool.execute({ id, cancel: true })
+    check('analyze：children 全部被杀（2 个）', () => (counter.kills === 2 ? true : 'kills=' + counter.kills))
+    check('analyze：cancel 返回 cancelled', () => (
+      r.ok === true && r.cancelled === true && r.kind === 'analyze' && r.status === 'cancelled'
+        ? true : JSON.stringify(r)))
+    const t0 = Date.now()
+    const waited = await waitForAnalyze(job, 60000)
+    const elapsed = Date.now() - t0
+    check('analyze：waitForAnalyze 对 cancelled 立即返回', () => (
+      waited.status === 'cancelled' && elapsed < 500 ? true : 'elapsed=' + elapsed + 'ms'))
+    checkAnalyzeDone(job)
+    check('analyze：取消后 checkAnalyzeDone 不改回 done/error', () => (
+      job.status === 'cancelled' ? true : String(job.status)))
+  }
+
+  // 5) clip
+  {
+    const id = 'test-cancel-clip'
+    const counter = makeCounter()
+    const job = baseJob(id, makeDir('clips', id), {
+      kind: 'clip',
+      source: 'x.mp4',
+      child: makeChild(counter),
+      logStream: makeLogStream(counter),
+    })
+    clips.set(id, job)
+    cleanup.clips.push(id)
+    const r = await jobTool.execute({ id, cancel: true })
+    check('clip：cancel 成功且 child.kill 被调用', () => (
+      r.ok === true && r.cancelled === true && r.kind === 'clip' && counter.kills === 1
+        ? true : JSON.stringify(r) + ' kills=' + counter.kills))
+    const t0 = Date.now()
+    const waited = await waitForClip(job, 60000)
+    const elapsed = Date.now() - t0
+    check('clip：waitForClip 对 cancelled 立即返回', () => (
+      waited.status === 'cancelled' && elapsed < 500 ? true : 'elapsed=' + elapsed + 'ms'))
+    finishClip(job)
+    check('clip：取消后 finishClip 不改回 done/error', () => (
+      job.status === 'cancelled' ? true : String(job.status)))
+  }
+
+  // 6) 已结束的任务：返回 ok:false + 明确错误，状态不变
+  {
+    const id = 'test-cancel-done'
+    const job = baseJob(id, makeDir('runs', id), {
+      status: 'done',
+      stage: '已完成',
+      finalized: true,
+    })
+    jobs.set(id, job)
+    cleanup.jobs.push(id)
+    const r = await jobTool.execute({ id, cancel: true })
+    check('已结束任务：取消返回 ok:false + 明确错误', () => (
+      r.ok === false && r.cancelled === false && /已结束|无法取消/.test(String(r.error))
+        ? true : JSON.stringify(r)))
+    check('已结束任务：状态保持 done', () => (job.status === 'done' ? true : String(job.status)))
+  }
+
+  // 7) 磁盘上的历史任务：不可取消
+  {
+    const id = 'test-cancel-disk'
+    const dir = makeDir('runs', id)
+    writeFileSync(path.join(dir, 'job.json'), JSON.stringify({ id, status: 'done' }), 'utf8')
+    const r = await jobTool.execute({ id, cancel: true })
+    check('磁盘历史任务：取消返回 ok:false + 明确错误', () => (
+      r.ok === false && r.cancelled === false && /磁盘|历史|无法取消/.test(String(r.error))
+        ? true : JSON.stringify(r)))
+  }
+
+  // 8) 取消后再查：status=cancelled、cancelled=true
+  {
+    const q = await jobTool.execute({ id: 'test-cancel-video' })
+    check('取消后查询返回 status=cancelled', () => (
+      q.ok === false && q.status === 'cancelled' && q.cancelled === true
+        ? true : JSON.stringify({ ok: q.ok, status: q.status, cancelled: q.cancelled })))
+  }
+
+  // 9) render 显示「已取消」
+  {
+    const rendered = jobTool.output.render({}, { cancelled: true, kind: 'video', id: 'x', note: null })
+    check('render 对 cancelled 显示「已取消」', () => (
+      rendered && rendered[0] && /已取消/.test(String(rendered[0].text))
+        ? true : JSON.stringify(rendered)))
+  }
+
+  // 清理注入的假任务（避免影响后续/其它断言）
+  for (const id of cleanup.jobs) jobs.delete(id)
+  for (const id of cleanup.prosodies) prosodies.delete(id)
+  for (const id of cleanup.diarizeJobs) diarizeJobs.delete(id)
+  for (const id of cleanup.analyzeJobs) analyzeJobs.delete(id)
+  for (const id of cleanup.clips) clips.delete(id)
+  try { rmSync(path.join(HOME, 'runs', 'test-cancel-disk'), { recursive: true, force: true }) } catch { /* 忽略 */ }
+}
+
 // 收拾临时目录
 try { rmSync(SANDBOX, { recursive: true, force: true }) } catch { /* 忽略 */ }
 

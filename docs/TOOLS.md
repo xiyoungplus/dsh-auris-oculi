@@ -85,6 +85,8 @@ toolbox_analyze({ source: "table.png", prompt: "第三行是什么" })  // 带�
 **画面质量取决于 `video.*` 配置**（分辨率、拼图宽、每格帧数）。想看清屏幕上的字，
 把 `video.sheetWidth` 和 `frameWidth` 调大——代价是慢。
 
+**B 站多页 / 合集**：当前**不自动合并多页**。音频分析（`prosody_analyze` 直接吃 B 站链接）与截取（`media_clip`）的 yt-dlp 下载带 `--no-playlist`，只处理 P1（第一页）；`toolbox_analyze` 的 B 站预下载由 `video_watch.py` 完成，元数据探测也带 `--no-playlist`。例如 `BV1ZDU2zeEJm` 是 3 页合集（P1 中文 189s、P2 日文 182s、P3 英文 182s，总长 553s = 9:13），当前分析只覆盖 P1（实测 188.245s），返回的时长、转写和声音地图不是 9:13 全片。需要其他页时在 URL 后加 `?p=N` 单独处理（如 `https://www.bilibili.com/video/BV1ZDU2zeEJm?p=2`），或按页分别调用；跨页时间轴不自动拼接。
+
 ---
 
 ### media_clip · 截取片段
@@ -144,6 +146,8 @@ toolbox_analyze({ source: "movie.mp4", only: "audio", soundMap: true })
 **转写预检与 `transcriptStatus`**：转写前先用 VAD/分段做一次声学预检，认为没有可转写语音段时跳过转写并返回 `transcriptStatus: "no_speech_detected"`（回执中文标签「声学预检未找到可转写语音段，已跳过转写」，不是模型出错）。silero / webrtcvad 下沿用 `speech` 占比 < 1% 的判据；RMS 能量阈值兜底时只在整段几乎全静音（`silenceRatio >= 0.95` 且 `voicedRatio < 0.05`）才跳过，连续旁白/唱歌不会被误跳。传 `forceTranscribe: true`（CLI `--force-transcribe`，仅 `prosody_analyze`；`toolbox_analyze` 未加）可强制转写；该参数进入复用键。跳过时 `contentClass` 返回 `unknown`（不再报「正常说话」）。`summary.vadBackend` 记录本次实际使用的 VAD 后端（`silero` / `webrtcvad` / `rms`，运行期回退 RMS 也如实写）；RMS 下 `summary.singingUnavailable=true`、`singingLike=null`、句级 `singingLike` 全 `false`（soundMap 见上段），安装 `webrtcvad-wheels` 后恢复。
 
 **句级唱歌提示**：正常转写时 `segments[]` 每句增加 `voicedRatio`、`switchPerSec`、`singingLike`（高浊音、低切换、有微颤；整段判成 singing 时也会补上）。回执会单列“疑似在唱的句子”，提醒**不要当台词引用**；它不是歌词语音校对，引用前仍要核对原音频。`prosody_analyze` 与 `toolbox_analyze` 声音侧都会显示这个提示。
+
+**唱歌 / 歌词的能力边界**：`soundMap.singingLike` / `singingRuns` 和句级 `singingLike` 都只是基于浊音占比、切换率、微颤的**规则粗筛**，只用于定位疑似唱段，不代表能转写歌词，也不是“有歌词/有字幕”的证据。SenseVoice 中文模型对英文演唱/歌词不保证，可能输出同音字或幻觉式中文；`forceTranscribe: true` 只解决“被声学预检跳过”，不保证歌词质量。需要歌词时建议用 Whisper large-v3（`audio.transcribeBackend: "whisper"`、`audio.whisperModel: "large-v3"`；本仓库当前评估未在本机验证其歌词效果）或外部歌词源，并逐句核对原音频；B 站无字幕轨时不要声称有逐句歌词。
 
 ---
 
@@ -339,10 +343,20 @@ pyannote 候选成功时还会返回 `overlaps[]`（和 `overlapCount`）：不�
 ```ts
 toolbox_job({ id: "20261125-abc123" })
 toolbox_job({ list: true, kind: "prosody" })
+toolbox_job({ id: "20261125-abc123", cancel: true })   // 取消；kill 是别名
 ```
 
 按 id 自动判断是视频分析、截取、韵律、说话人分离还是一站式分析。
 不用记「该用哪个 status 工具」。
+
+**取消（`cancel: true`；`kill: true` 是别名）**：只对**内存中**、`status` 为 `running` / `queued`
+的任务有效。会 kill 子进程（一站式分析会 kill 它的全部子进程），并把任务置为
+`status: "cancelled"`、`stage: "已取消"`、`error: "用户取消"`；回执为
+`{ ok: true, kind, id, status: "cancelled", cancelled: true }`。取消后各 `waitFor*` 等待函数
+立即返回，后续再查询该 id 会看到 `status: "cancelled"`。
+
+**限制**：已结束的任务（`done` / `error` / `unverified` / `cancelled`）和磁盘上的历史任务
+（进程重启后从 `job.json` 读到的）**不能取消**，会返回 `{ ok: false, error }`。
 
 ---
 
@@ -371,6 +385,11 @@ toolbox_doctor()
 列出每个依赖是否可用、缺了影响什么、各部分磁盘占用，并给一句建议。
 
 页面底部的实时检测也是走它。缺什么、缺了影响哪些功能，一眼能看到。
+
+`dependencies.dshModel` 只表示**文字模型**可用（语义分析）；
+**DSH 模型不参与视频逐帧观看**。`features['视频逐帧观看']` 按 `model.provider` 判断：
+`ollama` 看 `ollamaOK`，`openai` 看是否配了 `model.host` / `model.name`，`dsh` 一律不可用
+（视频逐帧看图需要 Ollama 或 OpenAI 兼容端点）。
 
 ---
 

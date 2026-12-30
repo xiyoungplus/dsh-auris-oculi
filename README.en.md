@@ -53,6 +53,7 @@ See the [tool manual](docs/TOOLS.md) (Chinese) for parameters and output fields.
 - **No trusted diarization**: `speaker_diarize` is experimental; `speakerCount:null` means no conclusion, not zero speakers.
 - **Measurements have scope**: dB series and pitch oscillation are within-clip only; do not compare them across recordings or to Praat jitter. Use LUFS for loudness across recordings. See [metrics guide](docs/metrics-guide.md).
 - **Automatic text can be wrong**: transcript, OCR, and vision descriptions are observations to verify, not original text.
+- **Song lyrics are out of scope for guaranteed transcription**: `soundMap.singingLike` / `singingRuns` are rule-based coarse hints, not lyric transcription; SenseVoice's Chinese model is unreliable on English singing, and `forceTranscribe` only bypasses the speech pre-check. For lyrics use Whisper large-v3 or an external lyric source and verify against the original audio; do not claim line-by-line lyrics when there is no subtitle track.
 - **Cross-device performance is not yet validated.**
 - **Local processing is not always offline**: remote model routes and `semantic:true` send text/frames to the selected model service. See [network destinations](docs/网络去向.md) (Chinese).
 

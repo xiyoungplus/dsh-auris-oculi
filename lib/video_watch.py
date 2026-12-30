@@ -839,6 +839,14 @@ def generate(host=None, model=None, prompt="", image_b64=None,
     返回模型输出的文本。失败抛异常（调用方负责重试）。
     """
     provider = model_provider()
+    if provider == "dsh":
+        # B8：DSH 模型只用于文字任务（语义分析等），没有接视频/图片桥接。
+        # 以前这里落到下面的「未知的模型后端」，用户以为是自己配错了名字；
+        # 其实 provider=dsh 是合法配置，只是不支持看图。明确说清楚该换哪条路。
+        raise RuntimeError(
+            "DSH 模型只支持文字（语义分析/转写后处理）；"
+            "视频逐帧看图请用 ollama 或 openai 兼容端点"
+        )
     if provider not in ("ollama", "openai"):
         raise RuntimeError("未知的模型后端：%s（可选 ollama / openai）" % provider)
     base = resolve_base_url(host)
@@ -894,6 +902,11 @@ def generate(host=None, model=None, prompt="", image_b64=None,
         except (KeyError, IndexError, TypeError):
             raise RuntimeError("OpenAI 兼容接口返回格式不对：%s" % json.dumps(out)[:300])
 
+    if provider == "dsh":
+        raise RuntimeError(
+            "DSH 模型只支持文字（语义分析/转写后处理）；"
+            "视频逐帧看图请用 ollama 或 openai 兼容端点"
+        )
     raise RuntimeError("未知的模型后端：%s（可选 ollama / openai）" % provider)
 
 

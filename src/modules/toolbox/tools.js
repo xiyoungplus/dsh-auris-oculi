@@ -5,7 +5,7 @@
  */
 import { dshLlmAvailable } from '../../core/models.js'
 import { jobs } from '../../core/jobs.js'
-import { JOB_KINDS, findJobAnyKind } from './job-kinds.js'
+import { JOB_KINDS, cancelJob, findJobAnyKind } from './job-kinds.js'
 import { activeAnalyze, analyzeToolResult, startAnalyze, waitForAnalyze } from './analyze.js'
 import { clips } from '../media-clip/jobs.js'
 import { normalizeSource } from '../../core/sources.js'
@@ -329,7 +329,9 @@ const toolboxJobTool = {
     + '**启动任务用各自的工具（toolbox_analyze / media_clip / prosody_analyze / speaker_diarize），这个只查进度和拿结果，不启动任务。**'
     
     + '正在跑的任务返回进度和日志；已完成返回结果。'
-    + '另外可以用 list: true 列出最近的任务。',
+    + '另外可以用 list: true 列出最近的任务。'
+    + '传 cancel: true（或 kill: true）可以取消一个仍在内存中运行/排队的任务；'
+    + '只支持 video/clip/prosody/diarize/analyze 的进行中任务，已结束或磁盘历史任务不可取消。',
   parameters: {
     type: 'object',
     properties: {
@@ -350,6 +352,12 @@ const toolboxJobTool = {
         description: '和 list 一起用，只列某一类。',
       },
       limit: { type: 'integer', minimum: 1, maximum: 100, description: 'list 时最多列几条，默认 20。' },
+      cancel: {
+        type: 'boolean',
+        description: 'true 时取消这个仍在内存中运行/排队的任务（kill 子进程，状态置为 cancelled）。'
+          + '已结束的任务和磁盘上的历史任务不可取消，会返回 ok:false + error。',
+      },
+      kill: { type: 'boolean', description: 'cancel 的别名（兼容旧叫法）。' },
     },
     required: [],
   },
@@ -372,6 +380,7 @@ const toolboxJobTool = {
         result: { oneOf: [{ type: 'object' }, { type: 'null' }] },
         error: { oneOf: [{ type: 'string' }, { type: 'null' }] },
         note: { oneOf: [{ type: 'string' }, { type: 'null' }] },
+        cancelled: { type: 'boolean' },
       },
     },
     render: (_args, value) => {
@@ -383,6 +392,11 @@ const toolboxJobTool = {
           lines.push('  ' + (j.kind || '?') + '  ' + j.id + '  ' + (j.status || '') + (j.stage ? ' · ' + j.stage : ''))
         }
         return [{ type: 'text', text: lines.join('\n') }]
+      }
+      if (value.cancelled === true) {
+        const parts = [value.kind + ' 任务 ' + value.id, '已取消']
+        if (value.note) parts.push(value.note)
+        return [{ type: 'text', text: parts.join(' · ') }]
       }
       if (!value.ok) {
         return [{ type: 'text', text: '任务 ' + (value.id || '') + '（' + (value.kind || '?') + '）未完成：' + String(value.error || value.note || '') }]
@@ -434,6 +448,47 @@ const toolboxJobTool = {
     const found = findJobAnyKind(id)
     if (!found) throw new Error('toolbox_job: 找不到任务 ' + id + '（任何类型都没有这个 id）')
 
+    // B11：按任务取消。在读取结果之前处理——被取消的任务没有结果可读。
+    const wantCancel = Boolean(args && (args.cancel === true || args.kill === true))
+    if (wantCancel) {
+      const outcome = cancelJob(found)
+      if (!outcome.ok) {
+        return {
+          ok: false,
+          kind: found.kind,
+          id,
+          status: found.job && found.job.status ? found.job.status : null,
+          stage: found.job && found.job.stage ? found.job.stage : null,
+          progress: null,
+          result: null,
+          error: outcome.error,
+          note: null,
+          jobs: null,
+          cancelled: false,
+        }
+      }
+      const pub = (() => {
+        try {
+          return found.spec.public(found.job)
+        } catch {
+          return null
+        }
+      })()
+      return {
+        ok: true,
+        kind: found.kind,
+        id,
+        status: 'cancelled',
+        stage: '已取消',
+        progress: pub && pub.progress ? pub.progress : null,
+        result: null,
+        error: '用户取消',
+        note: '已取消：子进程已结束，任务不会再产出结果',
+        jobs: null,
+        cancelled: true,
+      }
+    }
+
     const includeDetail = !(args && args.includeDetail === false)
     let detail = null
     try {
@@ -464,8 +519,9 @@ const toolboxJobTool = {
       error: pub ? (pub.error || null) : null,
       note: found.source === 'disk'
         ? '这条是从磁盘读的历史任务，进程重启后内存里没有它'
-        : null,
+        : (pub && pub.status === 'cancelled' ? '任务已被用户取消' : null),
       jobs: null,
+      cancelled: Boolean(pub && pub.status === 'cancelled'),
     }
   },
 }
@@ -689,7 +745,8 @@ const toolboxDoctorTool = {
         // 实测有人装了 1-2 小时还没完，直接放弃。
         fix: '装 Ollama + 拉模型大约要 1-2 小时（安装包约 100 MB，模型约 3 GB），'
           + '网络慢更久。装完要重启一次 DSH。'
-          + '——如果不想等，可以改用上面那个「DSH 自带模型」，立刻能用，只是花 token。',
+          + '——如果已配置 OpenAI 兼容端点，把 model.provider 改成 openai 也能看视频；'
+          + 'DSH 模型只支持文字，不能替代视觉模型。',
         autoInstall: false,
         // 这一项不是「必须」，是「选这条路才要」
         optional: true
@@ -698,17 +755,25 @@ const toolboxDoctorTool = {
       //
       // 放在 Ollama 前面，因为它是**快的那条路**。
       // doctor 的列表顺序本身就是引导：先说快的，再说慢的。
+      //
+      // 2026-12-30（B8）：DSH 只接了文字用途（语义分析），没有视频/图片桥接。
+      // 以前这里写「视频逐帧观看（走 DSH 模型时）」，与 video_watch.py 的实际
+      // 能力不符——provider=dsh 时视频会直接报错。这里改成文字用途。
       dshModel: {
         ok: Boolean(h.dshLlmAvailable && Array.isArray(h.dshModels) && h.dshModels.length > 0),
-        label: 'DSH 自带的模型（花 token 那档）',
-        value: Array.isArray(h.dshModels) && h.dshModels.length
-          ? (h.dshModels.filter((m) => m.canSeeImage).map((m) => m.model).slice(0, 3).join(', ')
-             || (h.dshModels.length + ' 个模型，但没有支持图片的'))
-          : null,
-        blocks: ['视频逐帧观看（走 DSH 模型时）'],
+        label: 'DSH 自带的模型（文字用途；花 token 那档）',
+        value: (() => {
+          if (!Array.isArray(h.dshModels) || !h.dshModels.length) return null
+          const names = h.dshModels.map((m) => m && m.model).filter(Boolean)
+          const head = names.slice(0, 3).join(', ') || (h.dshModels.length + ' 个模型')
+          return head + (h.dshModels.length > 3 ? ' 等 ' + h.dshModels.length + ' 个' : '')
+        })(),
+        // 只有语义分析真的走 DSH（转写后处理是本机 sherpa-onnx/zhconv，不依赖 DSH）。
+        blocks: ['语义分析（prosody_analyze 的 semantic:true）'],
         fix: h.dshLlmAvailable
-          ? '在配置页把「模型来源」选成 DSH，然后选一个支持图片的模型。'
+          ? '在配置页把「模型来源」选成 DSH，然后选一个文字模型。'
             + '不需要装任何东西，立即能用，但会消耗你 DSH 账号的 token。'
+            + '注意：DSH 模型只支持文字，视频逐帧观看请用 Ollama 或 OpenAI 兼容端点。'
           : '这台 DSH 没有模型服务，只能走 Ollama 那一档。',
         autoInstall: false,
         optional: true
@@ -720,7 +785,7 @@ const toolboxDoctorTool = {
         blocks: ['视频逐帧观看（走本地模型时）'],
         fix: '对 DSH 说一句「帮我拉 qwen3.5:4b 模型」。'
           + '约 3 GB，下载时间看网速（可能几十分钟到几小时）。'
-          + '——不想等就用上面那个「DSH 自带的模型」。',
+          + '——DSH 模型只支持文字，不能替代视觉模型。',
         autoInstall: false,
         optional: true
       },
@@ -876,8 +941,19 @@ const toolboxDoctorTool = {
     }
 
     // ---------------------------------------------------------------- 功能
+    // B8：视频逐帧观看能不能用，取决于配置的模型后端，不能只看「有没有 Ollama」。
+    //   ollama → 看 ollamaOK；
+    //   openai → 配了 host + model 就算可用；
+    //   dsh    → 只支持文字，视频不可用（video_watch.py 不接 DSH）；
+    //   其他/未知 → 不可用（video_watch.py 只认 ollama / openai）。
+    const modelProvider = String(cfg('model', 'provider', 'ollama') || 'ollama').trim().toLowerCase()
+    const modelHost = String(cfg('model', 'host', '') || '').trim()
+    const modelName = String(cfg('model', 'name', '') || '').trim()
+    const videoModelOK = modelProvider === 'ollama'
+      ? Boolean(h.ollamaOK)
+      : (modelProvider === 'openai' ? Boolean(modelHost && modelName) : false)
     const features = {
-      '视频逐帧观看': Boolean(h.ffmpegExists) && Boolean(h.ytdlpExists) && Boolean(h.ollamaOK),
+      '视频逐帧观看': Boolean(h.ffmpegExists) && Boolean(h.ytdlpExists) && videoModelOK,
       '片段截取': Boolean(h.ffmpegExists),
       '韵律分析': Boolean(h.ffmpegExists) && Boolean(h.pythonExists),
       '转写后处理': Boolean(h.modelFiles && h.modelFiles.punctuation)
@@ -923,8 +999,14 @@ const toolboxDoctorTool = {
       suggestion = '先装 ffmpeg——没有它所有音视频功能都用不了。'
     } else if (missingDeps.includes('python')) {
       suggestion = 'Python 运行时不可用，DSH 安装可能不完整。'
-    } else if (missingDeps.includes('ollama') || missingDeps.includes('visionModel')) {
+    } else if (modelProvider === 'ollama' && (missingDeps.includes('ollama') || missingDeps.includes('visionModel'))) {
       suggestion = '视频逐帧观看需要 Ollama + 视觉模型；其他功能不受影响。'
+    } else if (modelProvider === 'openai' && !features['视频逐帧观看']) {
+      suggestion = 'OpenAI 兼容端点没配齐（model.host / model.name），或缺少 ffmpeg / yt-dlp，'
+        + '视频逐帧观看不可用；其他功能不受影响。'
+    } else if (modelProvider === 'dsh' && !features['视频逐帧观看']) {
+      suggestion = 'DSH 模型只支持文字（语义分析/转写后处理）；'
+        + '视频逐帧观看要改用 Ollama 或 OpenAI 兼容端点（配置页 model.provider）；其他功能不受影响。'
     } else if (missingDeps.includes('ytdlp')) {
       suggestion = '没有 yt-dlp，只能处理本地文件，B 站链接不可用。'
     } else if (missingDeps.includes('resemblyzer')) {

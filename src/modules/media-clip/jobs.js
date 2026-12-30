@@ -113,6 +113,8 @@ function startClip(options) {
 
   clip.status = 'running'
   void runClipJob(clip).catch((error) => {
+    // B11：任务已被取消时，runClipJob 里被杀掉的子进程会抛错；不能把「用户取消」覆盖成别的错误。
+    if (clip.cancelled || clip.finalized) return
     clip.error = String(error && error.message ? error.message : error)
     finishClip(clip)
   })
@@ -136,6 +138,7 @@ async function runClipJob(clip) {
       '-o', path.join(clip.outDir, 'source.%(ext)s'),
       clip.sourceUrl
     ], (chunk) => appendClipLog(clip, chunk), { onChild: (child) => { clip.child = child } })
+    if (clip.cancelled || clip.finalized) return
     if (downloaded.code !== 0) {
       throw new Error('下载失败：' + (downloaded.tail || '').split('\n').filter(Boolean).slice(-3).join(' '))
     }
@@ -148,6 +151,7 @@ async function runClipJob(clip) {
 
   appendClipLog(clip, '[clip] 读取媒体信息')
   const media = await probeMedia(input)
+  if (clip.cancelled || clip.finalized) return
   clip.media = media
   if (!media || (!media.hasVideo && !media.hasAudio)) {
     throw new Error('这个文件里没有可用的音频或视频轨')
@@ -188,6 +192,7 @@ async function runClipJob(clip) {
 
   appendClipLog(clip, '[clip] 截取 ' + formatClock(clip.start) + ' 起 ' + clip.duration.toFixed(2) + ' 秒（' + (clip.mode === 'fast' && videoMode ? '快速流复制' : '精确重编码') + '）')
   const result = await runProcess(FFMPEG, args, (chunk) => appendClipLog(clip, chunk), { onChild: (child) => { clip.child = child } })
+  if (clip.cancelled || clip.finalized) return
   if (result.code !== 0 || !existsSync(outputPath)) {
     throw new Error('ffmpeg 截取失败：' + (result.tail || '').split('\n').filter(Boolean).slice(-3).join(' '))
   }
@@ -216,7 +221,8 @@ async function runClipJob(clip) {
 }
 
 function finishClip(clip) {
-  if (clip.finalized) return
+  // 取消（cancelJob）会先置 cancelled + finalized；这里不能再把状态改回 done/error。
+  if (clip.finalized || clip.cancelled) return
   clip.finalized = true
   clip.endedAt = Date.now()
   if (clip.outputPath && existsSync(clip.outputPath)) {
@@ -297,7 +303,7 @@ function loadClips() {
 async function waitForClip(clip, timeoutMs) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    if (clip.status === 'done' || clip.status === 'error') return clip
+    if (clip.status === 'done' || clip.status === 'error' || clip.status === 'cancelled') return clip
     await new Promise((resolve) => setTimeout(resolve, 700))
   }
   return clip
