@@ -10,6 +10,7 @@
  */
 
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync, existsSync, statSync, globSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { tmpdir, homedir as osHomedir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
@@ -1285,51 +1286,270 @@ console.log('\n=== B4 SenseVoice 模型候选目录 / yt-dlp 环境变量 ===')
   else process.env.XIYOUNG_YTDLP = savedYtEnv
 }
 
-console.log('\n=== B3 模型下载源：镜像 / 单模型 URL 覆盖 ===')
+console.log('\n=== B14 ffmpeg/ffprobe：XIYOUNG_FFMPEG / XIYOUNG_FFPROBE 环境变量覆盖 ===')
 {
-  const { DOWNLOADABLE_MODELS, modelDownloadUrls, modelDownloadFileName, fetchFirstAvailable } = await import(
-    pathToFileURL(path.join(ROOT, 'src/modules/maintenance/download-models.js')).href)
-  const model = DOWNLOADABLE_MODELS.sensevoice
-  const fileName = model.url.split('/').pop()
+  const { findFfmpeg, findFfprobe, pythonEnv } = await import(pathToFileURL(path.join(ROOT, 'src/core/runtime.js')).href)
+  // 用真实文件名（ffmpeg.exe / ffprobe.exe）放在独立目录里，findCommand 才能按名字命中
+  const ffmpegBin = path.join(SANDBOX, 'ffmpeg-bin')
+  mkdirSync(ffmpegBin, { recursive: true })
+  const fakeFfmpeg = path.join(ffmpegBin, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg')
+  const fakeFfprobe = path.join(ffmpegBin, process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe')
+  writeFileSync(fakeFfmpeg, 'x')
+  writeFileSync(fakeFfprobe, 'x')
+  const savedFfmpegEnv = process.env.XIYOUNG_FFMPEG
+  const savedFfprobeEnv = process.env.XIYOUNG_FFPROBE
+  const savedPathEnv = process.env.PATH
+
+  process.env.XIYOUNG_FFMPEG = fakeFfmpeg
+  process.env.XIYOUNG_FFPROBE = fakeFfprobe
+  check('findFfmpeg 优先返回 XIYOUNG_FFMPEG', () => (
+    findFfmpeg() === fakeFfmpeg ? true : '得到 ' + String(findFfmpeg())))
+  check('findFfprobe 优先返回 XIYOUNG_FFPROBE', () => (
+    findFfprobe() === fakeFfprobe ? true : '得到 ' + String(findFfprobe())))
+  const pyEnv = pythonEnv()
+  check('pythonEnv 透传 XIYOUNG_FFMPEG / XIYOUNG_FFPROBE', () => (
+    pyEnv.XIYOUNG_FFMPEG === fakeFfmpeg && pyEnv.XIYOUNG_FFPROBE === fakeFfprobe
+      ? true : JSON.stringify({ ffmpeg: pyEnv.XIYOUNG_FFMPEG, ffprobe: pyEnv.XIYOUNG_FFPROBE })))
+
+  process.env.XIYOUNG_FFMPEG = path.join(SANDBOX, 'not-there-ffmpeg.exe')
+  process.env.XIYOUNG_FFPROBE = path.join(SANDBOX, 'not-there-ffprobe.exe')
+  check('XIYOUNG_FFMPEG 指向不存在的文件时忽略（回退 PATH/固定目录）', () => (
+    findFfmpeg() !== process.env.XIYOUNG_FFMPEG ? true : '返回了不存在的路径'))
+  check('XIYOUNG_FFPROBE 指向不存在的文件时忽略（回退 PATH/固定目录）', () => (
+    findFfprobe() !== process.env.XIYOUNG_FFPROBE ? true : '返回了不存在的路径'))
+
+  // 只设 XIYOUNG_FFMPEG 时，同目录的 ffprobe 也要能找到（PATH 置空排除本机已装 ffprobe 的干扰）
+  process.env.PATH = ''
+  delete process.env.XIYOUNG_FFPROBE
+  process.env.XIYOUNG_FFMPEG = fakeFfmpeg
+  check('只设 XIYOUNG_FFMPEG 时，同目录的 ffprobe 也能找到', () => (
+    findFfprobe() === fakeFfprobe ? true : '得到 ' + String(findFfprobe())))
+
+  // FFMPEG/FFPROBE 是模块加载时求值的常量，换环境变量必须新起进程才能验证真实导出值。
+  const runtimeUrl = pathToFileURL(path.join(ROOT, 'src/core/runtime.js')).href
+  const childCode = [
+    'const rt = await import(' + JSON.stringify(runtimeUrl) + ')',
+    'process.stdout.write(JSON.stringify({ ffmpeg: rt.FFMPEG, ffprobe: rt.FFPROBE, path: rt.pythonEnv().PATH }))',
+  ].join('\n')
+  const baseEnv = {
+    ...process.env,
+    DSH_HOME: SANDBOX,
+    XIYOUNG_CONFIG: process.env.XIYOUNG_CONFIG || path.join(SANDBOX, 'config.json'),
+    // 别让子进程的 detectPython 逐个探测本机 Python（每个可能要等 15 秒）
+    XIYOUNG_PYTHON: '',
+  }
+  const runChild = (env) => {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', childCode], {
+      env, encoding: 'utf8', timeout: 30000, windowsHide: true,
+    })
+    if (r.status !== 0) return { error: String(r.stderr || r.error || '').slice(-400) }
+    try { return JSON.parse(r.stdout) } catch {
+      return { error: '输出无法解析: ' + String(r.stdout).slice(0, 200) }
+    }
+  }
+
+  const fromEnv = runChild({ ...baseEnv, PATH: '', XIYOUNG_FFMPEG: fakeFfmpeg, XIYOUNG_FFPROBE: fakeFfprobe })
+  check('模块加载时 FFMPEG/FFPROBE 常量取自环境变量', () => (
+    fromEnv.ffmpeg === fakeFfmpeg && fromEnv.ffprobe === fakeFfprobe ? true : JSON.stringify(fromEnv)))
+  check('环境变量覆盖后子进程 PATH 也含 ffmpeg 目录', () => (
+    String(fromEnv.path || '').split(path.delimiter).includes(path.dirname(fakeFfmpeg))
+      ? true : JSON.stringify(fromEnv)))
+
+  const fakeBin = path.join(SANDBOX, 'fake-bin')
+  mkdirSync(fakeBin, { recursive: true })
+  const binFfmpeg = path.join(fakeBin, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg')
+  const binFfprobe = path.join(fakeBin, process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe')
+  writeFileSync(binFfmpeg, 'x')
+  writeFileSync(binFfprobe, 'x')
+  const fromPath = runChild({ ...baseEnv, PATH: fakeBin, XIYOUNG_FFMPEG: '', XIYOUNG_FFPROBE: '' })
+  check('没设环境变量时，FFMPEG/FFPROBE 仍从 PATH 找', () => (
+    fromPath.ffmpeg === binFfmpeg && fromPath.ffprobe === binFfprobe ? true : JSON.stringify(fromPath)))
+  const badEnv = runChild({
+    ...baseEnv,
+    PATH: fakeBin,
+    XIYOUNG_FFMPEG: path.join(SANDBOX, 'not-there-ffmpeg.exe'),
+    XIYOUNG_FFPROBE: path.join(SANDBOX, 'not-there-ffprobe.exe'),
+  })
+  check('环境变量指向不存在的文件时，模块常量回退到 PATH', () => (
+    badEnv.ffmpeg === binFfmpeg && badEnv.ffprobe === binFfprobe ? true : JSON.stringify(badEnv)))
+
+  // doctor / 环境卡读的是 health 的 ffmpeg/ffprobe 字段，确认它直接来自 runtime 常量
+  const healthSrc = readFileSync(path.join(ROOT, 'src/core/health.js'), 'utf8')
+  check('health.js 的 ffmpeg/ffprobe 字段取自 runtime 常量', () => (
+    /ffmpeg:\s*FFMPEG\b/.test(healthSrc) && /ffmpegExists:\s*Boolean\(FFMPEG\)/.test(healthSrc)
+      && /ffprobe:\s*FFPROBE\b/.test(healthSrc) && /ffprobeExists:\s*Boolean\(FFPROBE\)/.test(healthSrc)
+      ? true : 'health.js 没有直接用 FFMPEG/FFPROBE 常量'))
+
+  if (savedFfmpegEnv === undefined) delete process.env.XIYOUNG_FFMPEG
+  else process.env.XIYOUNG_FFMPEG = savedFfmpegEnv
+  if (savedFfprobeEnv === undefined) delete process.env.XIYOUNG_FFPROBE
+  else process.env.XIYOUNG_FFPROBE = savedFfprobeEnv
+  process.env.PATH = savedPathEnv
+}
+
+console.log('\n=== B3 模型下载源：多文件 / 内置 ModelScope 镜像 / 单模型 URL 覆盖 ===')
+{
+  const {
+    DOWNLOADABLE_MODELS, modelDownloadUrls, modelDownloadFileName, resolveModelPlan, fetchFirstAvailable,
+  } = await import(pathToFileURL(path.join(ROOT, 'src/modules/maintenance/download-models.js')).href)
+  const { materializeModel, summarizeModelErrors } = await import(
+    pathToFileURL(path.join(ROOT, 'src/host/routes/health.js')).href)
+  const { createHash } = await import('node:crypto')
+  const { readdirSync } = await import('node:fs')
+  const sha = (text) => createHash('sha256').update(text).digest('hex')
   const savedMirror = process.env.XIYOUNG_MODEL_MIRROR
-  const savedUrl = process.env.XIYOUNG_MODEL_URL_SENSEVOICE
+  const savedOverrides = {}
+  for (const key of ['SENSEVOICE', 'PUNCT', 'PYANNOTESEG', 'ERES2NET', 'CAMPPLUS']) {
+    savedOverrides[key] = process.env['XIYOUNG_MODEL_URL_' + key]
+    delete process.env['XIYOUNG_MODEL_URL_' + key]
+  }
   delete process.env.XIYOUNG_MODEL_MIRROR
-  delete process.env.XIYOUNG_MODEL_URL_SENSEVOICE
-  check('默认只有官方地址', () => {
-    const urls = modelDownloadUrls('sensevoice', model)
-    return urls.length === 1 && urls[0] === model.url ? true : JSON.stringify(urls)
+
+  const sv = DOWNLOADABLE_MODELS.sensevoice
+  const svFile = sv.files[0]
+  const svTokens = sv.files[1]
+  const svTar = sv.archive
+  const svMs = 'https://www.modelscope.cn/models/pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue/resolve/master'
+
+  check('SenseVoice 定义两个 ModelScope 文件（含 sha256/size）', () => (
+    sv.files.length === 2
+      && svFile.name === 'model.int8.onnx' && svFile.size === 239233841 && /^[0-9a-f]{64}$/.test(svFile.sha256)
+      && svTokens.name === 'tokens.txt' && svTokens.size === 315894 && /^[0-9a-f]{64}$/.test(svTokens.sha256)
+      && svFile.urls[0] === svMs + '/model.int8.onnx'
+      && svTokens.urls[0] === svMs + '/tokens.txt'
+      ? true : JSON.stringify(sv.files)))
+  check('SenseVoice 仍保留官方 tar 兜底（sha256/after）', () => (
+    svTar && svTar.after === 'tar'
+      && svTar.sha256 === '7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e'
+      && svTar.official[0] === sv.url
+      ? true : JSON.stringify(svTar)))
+  check('punct 两个 ModelScope 文件 + 落盘目录（TOOLBOX_HOME/models/punct-ct-transformer）', () => {
+    const p = DOWNLOADABLE_MODELS.punct
+    const base = 'https://www.modelscope.cn/models/csukuangfj/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12/resolve/master'
+    return p.files.length === 2
+      && p.files[0].name === 'model.onnx' && p.files[0].size === 294372519
+      && p.files[1].name === 'tokens.json' && p.files[1].size === 4207480
+      && p.files[0].urls[0] === base + '/model.onnx'
+      && p.files[1].urls[0] === base + '/tokens.json'
+      && p.to(SANDBOX) === path.join(SANDBOX, 'xiyoungtools', 'models', 'punct-ct-transformer')
+      ? true : JSON.stringify(p.files)
   })
+  check('pyannoteSeg：远端 model.onnx 落盘改名，官方 GitHub tar 兜底并改名', () => {
+    const m = DOWNLOADABLE_MODELS.pyannoteSeg
+    const f = m.files[0]
+    return f.name === 'pyannote-segmentation-3-0.onnx'
+      && f.urls[0].includes('/pengzhendong/sherpa-onnx-pyannote-segmentation-3-0/resolve/master/model.onnx')
+      && f.official.length === 0
+      && f.size === 5992913 && /^[0-9a-f]{64}$/.test(f.sha256)
+      && m.archive && m.archive.name === 'sherpa-onnx-pyannote-segmentation-3-0.tar.bz2'
+      && m.archive.official[0].endsWith('/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2')
+      && m.archive.sha256 === '24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488'
+      && m.archive.moves[0].from === 'sherpa-onnx-pyannote-segmentation-3-0/model.onnx'
+      && m.archive.moves[0].to === 'pyannote-segmentation-3-0.onnx'
+      ? true : JSON.stringify(m)
+  })
+  check('eres2net / campplus 只有官方 GitHub（无内置 ModelScope），资产名与落盘名可不同', () => {
+    const e = DOWNLOADABLE_MODELS.eres2net.files[0]
+    const c = DOWNLOADABLE_MODELS.campplus.files[0]
+    return e.urls.length === 0 && e.name === '3dspeaker-eres2net-en.onnx'
+      && e.official[0].endsWith('/3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx')
+      && e.size === 26485264
+      && c.urls.length === 0 && c.name === '3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx'
+      && c.official[0].endsWith(c.name) && c.size === 28281139
+      ? true : JSON.stringify({ e, c })
+  })
+  check('pyannote bundle = pyannoteSeg + eres2net', () => (
+    Array.isArray(DOWNLOADABLE_MODELS.pyannote.bundle)
+      && DOWNLOADABLE_MODELS.pyannote.bundle.join(',') === 'pyannoteSeg,eres2net'
+      ? true : JSON.stringify(DOWNLOADABLE_MODELS.pyannote.bundle)))
+
+  check('默认候选：SenseVoice 主文件只有内置 ModelScope 源', () => {
+    const urls = modelDownloadUrls('sensevoice', sv, svFile)
+    return urls.length === 1 && urls[0] === svMs + '/model.int8.onnx' ? true : JSON.stringify(urls)
+  })
+  check('默认候选：单文件模型 = 内置 ModelScope（pyannoteSeg 无裸 onnx 官方地址）', () => {
+    const f = DOWNLOADABLE_MODELS.pyannoteSeg.files[0]
+    const urls = modelDownloadUrls('pyannoteSeg', DOWNLOADABLE_MODELS.pyannoteSeg, f)
+    return urls.length === 1 && urls[0] === f.urls[0] ? true : JSON.stringify(urls)
+  })
+  check('默认候选：无内置镜像的模型 = 官方 GitHub（campplus）', () => {
+    const m = DOWNLOADABLE_MODELS.campplus
+    const urls = modelDownloadUrls('campplus', m, m.files[0])
+    return urls.length === 1 && urls[0] === m.files[0].official[0] ? true : JSON.stringify(urls)
+  })
+
   process.env.XIYOUNG_MODEL_MIRROR = 'https://mirror.example.com/models/, https://mirror2.example.com/x'
-  check('XIYOUNG_MODEL_MIRROR 支持多个前缀且官方地址兜底', () => {
-    const urls = modelDownloadUrls('sensevoice', model)
-    return urls[0] === 'https://mirror.example.com/models/' + fileName
-      && urls[1] === 'https://mirror2.example.com/x/' + fileName
-      && urls[urls.length - 1] === model.url
+  check('XIYOUNG_MODEL_MIRROR 目录前缀按 file.name 拼接，官方地址兜底', () => {
+    const m = DOWNLOADABLE_MODELS.campplus
+    const f = m.files[0]
+    const urls = modelDownloadUrls('campplus', m, f)
+    return urls[0] === 'https://mirror.example.com/models/' + f.name
+      && urls[1] === 'https://mirror2.example.com/x/' + f.name
+      && urls[urls.length - 1] === f.official[0]
       ? true : JSON.stringify(urls)
   })
-  process.env.XIYOUNG_MODEL_URL_SENSEVOICE = 'https://custom.example.com/sv.tar.bz2'
-  check('XIYOUNG_MODEL_URL_<KEY> 优先级最高', () => {
-    const urls = modelDownloadUrls('sensevoice', model)
-    return urls[0] === 'https://custom.example.com/sv.tar.bz2' ? true : JSON.stringify(urls)
+  check('pyannoteSeg 镜像候选排在内置 ModelScope 之后', () => {
+    const f = DOWNLOADABLE_MODELS.pyannoteSeg.files[0]
+    const urls = modelDownloadUrls('pyannoteSeg', DOWNLOADABLE_MODELS.pyannoteSeg, f)
+    return urls[0] === f.urls[0]
+      && urls[1] === 'https://mirror.example.com/models/' + f.name
+      && urls.length === 3
+      ? true : JSON.stringify(urls)
   })
-  // 复核补修：完整 URL 可带查询参数、可改名；目录前缀仍拼官方文件名
+  check('多文件模型：镜像目录前缀对每个文件分别拼接', () => {
+    const urls = modelDownloadUrls('punct', DOWNLOADABLE_MODELS.punct, DOWNLOADABLE_MODELS.punct.files[1])
+    return urls[0] === DOWNLOADABLE_MODELS.punct.files[1].urls[0]
+      && urls[1] === 'https://mirror.example.com/models/tokens.json'
+      && urls[2] === 'https://mirror2.example.com/x/tokens.json'
+      ? true : JSON.stringify(urls)
+  })
+  process.env.XIYOUNG_MODEL_MIRROR = 'https://mirror.example.com/custom-name.onnx?token=xyz, https://mirror.example.com/dir/'
+  check('镜像完整 URL（改名+查询参数）原样使用，目录前缀拼 file.name', () => {
+    const f = DOWNLOADABLE_MODELS.pyannoteSeg.files[0]
+    const urls = modelDownloadUrls('pyannoteSeg', DOWNLOADABLE_MODELS.pyannoteSeg, f)
+    return urls[1] === 'https://mirror.example.com/custom-name.onnx?token=xyz'
+      && urls[2] === 'https://mirror.example.com/dir/' + f.name
+      ? true : JSON.stringify(urls)
+  })
+  delete process.env.XIYOUNG_MODEL_MIRROR
+
+  process.env.XIYOUNG_MODEL_URL_PYANNOTESEG = 'https://custom.example.com/seg.onnx?token=abc'
+  check('XIYOUNG_MODEL_URL_<KEY> 单文件覆盖优先级最高（查询参数原样保留）', () => {
+    const f = DOWNLOADABLE_MODELS.pyannoteSeg.files[0]
+    const urls = modelDownloadUrls('pyannoteSeg', DOWNLOADABLE_MODELS.pyannoteSeg, f)
+    return urls[0] === 'https://custom.example.com/seg.onnx?token=abc'
+      && urls[1] === f.urls[0] && urls.length === 2
+      ? true : JSON.stringify(urls)
+  })
+  delete process.env.XIYOUNG_MODEL_URL_PYANNOTESEG
+
+  process.env.XIYOUNG_MODEL_URL_PUNCT = 'https://intranet.example.com/models/'
+  check('多文件模型 XIYOUNG_MODEL_URL_<KEY> 支持目录前缀', () => {
+    const f = DOWNLOADABLE_MODELS.punct.files[1]
+    const urls = modelDownloadUrls('punct', DOWNLOADABLE_MODELS.punct, f)
+    return urls[0] === 'https://intranet.example.com/models/tokens.json'
+      && urls[1] === f.urls[0]
+      ? true : JSON.stringify(urls)
+  })
+  delete process.env.XIYOUNG_MODEL_URL_PUNCT
+
   process.env.XIYOUNG_MODEL_URL_SENSEVOICE = 'https://custom.example.com/sv.tar.bz2?token=abc'
-  process.env.XIYOUNG_MODEL_MIRROR = 'https://mirror.example.com/custom-name.tar.bz2?token=xyz, https://mirror.example.com/dir/'
-  check('镜像完整 URL（改名+查询参数）原样使用，目录前缀拼官方文件名', () => {
-    const urls = modelDownloadUrls('sensevoice', model)
-    return urls[0] === 'https://custom.example.com/sv.tar.bz2?token=abc'
-      && urls[1] === 'https://mirror.example.com/custom-name.tar.bz2?token=xyz'
-      && urls[2] === 'https://mirror.example.com/dir/' + fileName
-      && urls[urls.length - 1] === model.url
-      ? true : JSON.stringify(urls)
+  check('XIYOUNG_MODEL_URL_SENSEVOICE 仍指向整包 tar（跳过 ModelScope 分文件）', () => {
+    const plan = resolveModelPlan('sensevoice', sv)
+    const urls = modelDownloadUrls('sensevoice', sv, sv.archive)
+    return plan.files.length === 0 && plan.archive === sv.archive
+      && urls[0] === 'https://custom.example.com/sv.tar.bz2?token=abc'
+      && urls[urls.length - 1] === sv.archive.official[0]
+      ? true : JSON.stringify({ files: plan.files.length, urls })
   })
   check('modelDownloadFileName 用 pathname 取文件名（不带查询参数）', () => {
-    const got1 = modelDownloadFileName('https://mirror.example.com/custom-name.tar.bz2?token=xyz', model)
-    const got2 = modelDownloadFileName('https://custom.example.com/sv.tar.bz2?token=abc', model)
-    const got3 = modelDownloadFileName('https://mirror.example.com/dir/' + fileName + '?x=1', model)
-    return got1 === 'custom-name.tar.bz2' && got2 === 'sv.tar.bz2' && got3 === fileName
+    const got1 = modelDownloadFileName('https://mirror.example.com/custom-name.tar.bz2?token=xyz', sv)
+    const got2 = modelDownloadFileName('https://custom.example.com/sv.tar.bz2?token=abc', sv)
+    const got3 = modelDownloadFileName('https://mirror.example.com/dir/' + svTar.name + '?x=1', sv)
+    return got1 === 'custom-name.tar.bz2' && got2 === 'sv.tar.bz2' && got3 === svTar.name
       ? true : JSON.stringify([got1, got2, got3])
   })
+
   // 镜像失败 → 下一个源兜底；全部失败 → 带已尝试地址的错误摘要
   const seen = []
   const picked = await fetchFirstAvailable(
@@ -1356,10 +1576,191 @@ console.log('\n=== B3 模型下载源：镜像 / 单模型 URL 覆盖 ===')
   check('全部源失败时返回错误摘要（含已尝试地址）', () => (
     failed.resp === null && /503/.test(String(failed.error)) && String(failed.error).includes('a.example.com')
       ? true : JSON.stringify({ error: failed.error })))
+
+  // ---- 多文件 / 校验 / 换源 / 整包兜底：假 fetch + 临时目录（不下载大文件） ----
+  const tmpRoot = mkdtempSync(path.join(tmpdir(), 'xiyoungtools-dl-'))
+  const fakeDir = path.join(tmpRoot, 'multi')
+  mkdirSync(fakeDir)
+  const okResp = (text) => new Response(text, { status: 200 })
+  const fakeModel = {
+    name: 'fake',
+    to: () => fakeDir,
+    files: [
+      { name: 'a.bin', urls: ['https://ms.example.com/a.bin'], official: [], size: 5, sha256: sha('hello') },
+      { name: 'b.txt', urls: ['https://ms.example.com/b.txt'], official: ['https://gh.example.com/b.txt'], size: 3, sha256: sha('abc') },
+    ],
+  }
+  const multi = await materializeModel('fake', fakeModel, {
+    dir: fakeDir,
+    fetchImpl: async (url) => {
+      if (String(url).endsWith('/a.bin')) return okResp('hello')
+      if (String(url).endsWith('/b.txt') && String(url).includes('ms.example.com')) return new Response('nope', { status: 503 })
+      if (String(url).endsWith('/b.txt')) return okResp('abc')
+      return new Response('missing', { status: 404 })
+    },
+  })
+  check('多文件逐个下载、校验通过、换源到官方、原子落盘', () => {
+    const names = multi.files.map((f) => f.name).sort().join(',')
+    return multi.ok === true && multi.bytes === 8 && names === 'a.bin,b.txt'
+      && readFileSync(path.join(fakeDir, 'a.bin'), 'utf8') === 'hello'
+      && readFileSync(path.join(fakeDir, 'b.txt'), 'utf8') === 'abc'
+      && multi.usedUrls.includes('https://ms.example.com/a.bin')
+      && multi.usedUrls.includes('https://gh.example.com/b.txt')
+      && globSync('*.part', { cwd: fakeDir }).length === 0
+      ? true : JSON.stringify(multi)
+  })
+
+  // sha256 不符 → 拒绝该源并换下一个源
+  const badDir = path.join(tmpRoot, 'bad')
+  mkdirSync(badDir)
+  const badModel = {
+    name: 'bad', to: () => badDir,
+    files: [{ name: 'x.bin', urls: ['https://ms.example.com/x.bin'], official: ['https://gh.example.com/x.bin'], size: 5, sha256: sha('hello') }],
+  }
+  const badResult = await materializeModel('bad', badModel, {
+    dir: badDir,
+    fetchImpl: async (url) => (String(url).includes('ms.example.com') ? okResp('HELLO') : okResp('hello')),
+  })
+  check('sha256 不符时拒绝该源并换下一个源', () => (
+    badResult.ok === true && badResult.usedUrls.length === 1
+      && badResult.usedUrls[0] === 'https://gh.example.com/x.bin'
+      && readFileSync(path.join(badDir, 'x.bin'), 'utf8') === 'hello'
+      ? true : JSON.stringify(badResult)))
+
+  // 大小超过预期 → 拒绝并清理临时文件
+  const sizeDir = path.join(tmpRoot, 'size')
+  mkdirSync(sizeDir)
+  const sizeModel = {
+    name: 'size', to: () => sizeDir,
+    files: [{ name: 'y.bin', urls: ['https://ms.example.com/y.bin'], official: [], size: 5, sha256: sha('hello') }],
+  }
+  const sizeResult = await materializeModel('size', sizeModel, {
+    dir: sizeDir,
+    fetchImpl: async () => okResp('hello!'),
+  })
+  check('大小超过预期时拒绝并清理临时文件', () => (
+    sizeResult.ok === false && !existsSync(path.join(sizeDir, 'y.bin'))
+      && globSync('*.part', { cwd: sizeDir }).length === 0
+      && /大小/.test(JSON.stringify(sizeResult.errors))
+      ? true : JSON.stringify(sizeResult)))
+
+  // 全部源失败 → 错误摘要包含每个文件尝试过的源
+  const failDir = path.join(tmpRoot, 'fail')
+  mkdirSync(failDir)
+  const failResult = await materializeModel('fake', fakeModel, {
+    dir: failDir,
+    fetchImpl: async () => new Response('bad', { status: 502 }),
+  })
+  check('全部源失败：错误摘要包含每个文件尝试过的源', () => {
+    const summary = summarizeModelErrors(failResult.errors)
+    return failResult.ok === false && failResult.errors.length === 1
+      && failResult.errors[0].name === 'a.bin' && failResult.errors[0].tried.length === 1
+      && /a\.bin/.test(summary) && /502/.test(summary) && summary.includes('https://ms.example.com/a.bin')
+      ? true : JSON.stringify({ errors: failResult.errors, summary })
+  })
+
+  // SenseVoice：ModelScope 两文件失败 → 官方 tar 兜底解包
+  const arcDir = path.join(tmpRoot, 'arc')
+  mkdirSync(arcDir)
+  const fakeTar = 'FAKE-TAR-CONTENT'
+  const svSmall = {
+    ...sv,
+    to: () => arcDir,
+    files: sv.files.map((f) => ({
+      ...f,
+      size: f.name === 'model.int8.onnx' ? 5 : 3,
+      sha256: f.name === 'model.int8.onnx' ? sha('hello') : sha('abc'),
+    })),
+    archive: { ...sv.archive, sha256: sha(fakeTar), size: null },
+  }
+  const arcResult = await materializeModel('sensevoice', svSmall, {
+    dir: arcDir,
+    fetchImpl: async (url) => {
+      if (String(url).includes('modelscope.cn')) return new Response('down', { status: 503 })
+      if (String(url) === sv.archive.official[0]) return okResp(fakeTar)
+      return new Response('nope', { status: 404 })
+    },
+    extractArchive: async (_tarPath, dir) => {
+      writeFileSync(path.join(dir, 'model.int8.onnx'), 'hello')
+      writeFileSync(path.join(dir, 'tokens.txt'), 'abc')
+    },
+  })
+  check('SenseVoice：ModelScope 两文件失败 → 官方 tar 兜底解包', () => (
+    arcResult.ok === true
+      && arcResult.usedUrls.includes(sv.archive.official[0])
+      && arcResult.files.length === 2
+      && arcResult.files.every((f) => f.fromArchive === true)
+      && readFileSync(path.join(arcDir, 'model.int8.onnx'), 'utf8') === 'hello'
+      && globSync('*.part', { cwd: arcDir }).length === 0
+      ? true : JSON.stringify(arcResult)))
+
+  // pyannoteSeg：ModelScope 失败 → 官方 tar 解包 + 只搬出 model.onnx 并改名
+  const pDir = path.join(tmpRoot, 'pyannote')
+  mkdirSync(pDir)
+  const pyModel = {
+    ...DOWNLOADABLE_MODELS.pyannoteSeg,
+    to: () => pDir,
+    files: [{ ...DOWNLOADABLE_MODELS.pyannoteSeg.files[0], size: 5, sha256: sha('hello') }],
+    archive: { ...DOWNLOADABLE_MODELS.pyannoteSeg.archive, sha256: sha(fakeTar), size: null },
+  }
+  const pyResult = await materializeModel('pyannoteSeg', pyModel, {
+    dir: pDir,
+    fetchImpl: async (url) => {
+      if (String(url).includes('modelscope.cn')) return new Response('down', { status: 503 })
+      if (String(url).endsWith('.tar.bz2')) return okResp(fakeTar)
+      return new Response('nope', { status: 404 })
+    },
+    extractArchive: async (_tarPath, dir) => {
+      mkdirSync(path.join(dir, 'sherpa-onnx-pyannote-segmentation-3-0'), { recursive: true })
+      writeFileSync(path.join(dir, 'sherpa-onnx-pyannote-segmentation-3-0', 'model.onnx'), 'hello')
+      writeFileSync(path.join(dir, 'sherpa-onnx-pyannote-segmentation-3-0', 'model.int8.onnx'), 'x')
+    },
+  })
+  check('pyannoteSeg：ModelScope 失败 → 官方 tar 解包并改名（int8 与脚本不进 models/）', () => (
+    pyResult.ok === true
+      && readFileSync(path.join(pDir, 'pyannote-segmentation-3-0.onnx'), 'utf8') === 'hello'
+      && readdirSync(pDir).sort().join(',') === 'pyannote-segmentation-3-0.onnx'
+      ? true : JSON.stringify({ pyResult, files: readdirSync(pDir) })))
+
+  // 已存在且校验通过 → 跳过下载（bundle 重复点击不重下）
+  let fetchCount = 0
+  const reuseResult = await materializeModel('fake', fakeModel, {
+    dir: fakeDir,
+    fetchImpl: async () => { fetchCount += 1; return new Response('x', { status: 500 }) },
+  })
+  check('已存在且通过校验的文件跳过下载', () => (
+    reuseResult.ok === true && fetchCount === 0 && reuseResult.files.every((f) => f.reused === true)
+      ? true : JSON.stringify({ fetchCount, reuseResult })))
+
+  // XIYOUNG_MODEL_URL_SENSEVOICE 覆盖 → 只请求覆盖地址，不碰 ModelScope
+  const ovDir = path.join(tmpRoot, 'override')
+  mkdirSync(ovDir)
+  const ovSeen = []
+  const ovResult = await materializeModel('sensevoice', { ...svSmall, to: () => ovDir }, {
+    dir: ovDir,
+    fetchImpl: async (url) => {
+      ovSeen.push(String(url))
+      return String(url).startsWith('https://custom.example.com/')
+        ? okResp(fakeTar)
+        : new Response('no', { status: 404 })
+    },
+    extractArchive: async (_tarPath, dir) => {
+      writeFileSync(path.join(dir, 'model.int8.onnx'), 'hello')
+      writeFileSync(path.join(dir, 'tokens.txt'), 'abc')
+    },
+  })
+  check('XIYOUNG_MODEL_URL_SENSEVOICE 覆盖时直接走整包，不再试 ModelScope 分文件', () => (
+    ovResult.ok === true && ovSeen.length === 1 && ovSeen[0].startsWith('https://custom.example.com/')
+      ? true : JSON.stringify({ ovSeen, ovResult })))
+
+  rmSync(tmpRoot, { recursive: true, force: true })
+
+  for (const key of Object.keys(savedOverrides)) {
+    if (savedOverrides[key] === undefined) delete process.env['XIYOUNG_MODEL_URL_' + key]
+    else process.env['XIYOUNG_MODEL_URL_' + key] = savedOverrides[key]
+  }
   if (savedMirror === undefined) delete process.env.XIYOUNG_MODEL_MIRROR
   else process.env.XIYOUNG_MODEL_MIRROR = savedMirror
-  if (savedUrl === undefined) delete process.env.XIYOUNG_MODEL_URL_SENSEVOICE
-  else process.env.XIYOUNG_MODEL_URL_SENSEVOICE = savedUrl
 }
 
 console.log('\n=== B13 config.json 带 UTF-8 BOM 也能读 ===')

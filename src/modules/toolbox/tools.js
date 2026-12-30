@@ -812,7 +812,7 @@ const toolboxDoctorTool = {
       // 第一次跑 prosody_analyze 才蹦 no_model，部署方无从下手。
       // 这一项同时看两件事（缺哪个说哪个）：
       //   包 sherpa_onnx 不在  → 走 install-deps
-      //   包在但模型不在      → 走 download-models（163 MB，有自动按钮）
+      //   包在但模型不在      → 走 download-models（约 240 MB，优先 ModelScope，有自动按钮）
       transcribeModel: (() => {
         const py = probePythonDeps()
         const pkg = py.sherpa_onnx || { ok: false, err: '未探测' }
@@ -840,7 +840,7 @@ const toolboxDoctorTool = {
           fix: ok ? null
             : (!pkg.ok
                 ? '点下面的按钮装 sherpa-onnx 包（约 40 MB）；装完如果还报模型缺，再用下面的「下载模型」。'
-                : '点下面的按钮下载 SenseVoice 模型（约 163 MB），会自动解包到位：'
+                : '点下面的按钮下载 SenseVoice 模型（约 240 MB，优先 ModelScope 国内源，失败自动回退官方 tar 约 163 MB），会自动解包到位：'
                   + (detail && detail.dir ? detail.dir : '~/.dsh/speech-to-text/sensevoice/models/sensevoice-onnx')),
           autoInstall: !pkg.ok,
           optional: true
@@ -859,15 +859,19 @@ const toolboxDoctorTool = {
         const convert = Boolean(py.zhconv && py.zhconv.ok)
         const modelOK = Boolean(h.modelFiles && h.modelFiles.punctuation)
         const ok = pkg && convert && modelOK
-        return {
+        const item = {
           ok,
           label: '转写后处理（简体 + 标点）',
           value: ok ? '可用' : [pkg ? null : 'sherpa-onnx 包', convert ? null : 'zhconv 包', modelOK ? null : 'CT-Transformer 模型'].filter(Boolean).join('；') + '缺失',
           blocks: ok ? [] : ['转写后处理（原转写仍可用；回执会标明降级）'],
-          fix: ok ? null : '安装 sherpa-onnx、zhconv，并将 CT-Transformer ONNX 模型放到 '
+          fix: ok ? null : '安装 sherpa-onnx、zhconv；CT-Transformer 模型（约 280 MB，ModelScope 源，可用「下载模型」按钮自动下载）放到 '
             + ((h.modelFiles && h.modelFiles.punctuationDir) || '~/.dsh/xiyoungtools/models/punct-ct-transformer') + '（model.onnx 与 tokens.json）。',
           optional: true,
         }
+        // 模型缺失时告诉前端可以走 download-models 路由（punct 条目）。
+        // 只在缺的时候加：值为 undefined 的属性会让 DSH 判非无损 JSON。
+        if (!modelOK) item.modelKey = 'punct'
+        return item
       })()
     }
 

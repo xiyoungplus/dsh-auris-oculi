@@ -12,8 +12,17 @@ from auris.transcription import _is_singing_like
 def detect_tonal_events(y, sr, a, min_ratio=0.25, min_level=0.005, min_duration=0.1):
     """找非语音的稳定音调事件（提示音、乐音、纯音）。
 
-    只看 VAD 判为 silence 的帧，避免把人声谐波当提示音；用频谱主峰占比
-    和连续频率稳定性做粗筛。事件只说明“有一个稳定音调”，不判断声源。
+    silero 下只看 VAD 判为 silence 的帧，避免把人声谐波当提示音；用频谱
+    主峰占比和连续频率稳定性做粗筛。事件只说明“有一个稳定音调”，不判断声源。
+
+    RMS 兜底与 webrtcvad 下 state 可能把纯音/乐音标成 voiced/unvoiced，
+    不能再只扫 silence 帧（否则提示音、纯音事件完全漏掉）：RMS 由能量阈值 +
+    基频决定；实测 webrtcvad 也会把 880Hz 纯音判成语音。此时扫描全部帧，
+    并把单峰能量占比门槛提高到 0.5：实测合成 880Hz 纯音峰值占比约 0.56，
+    旁白 24s 最大 0.45、唱歌 188s 最大 0.59 但过线帧频率不稳/持续不足
+    0.1 秒，被稳定性规则滤掉（0.5 门槛下两者均 0 个事件）。
+    这些事件只是**候选**（VAD 不一定把纯音判成静音）；silero 仍保持原行为
+    （只看 silence 帧）。
     """
     import numpy as _np
     import librosa
@@ -21,6 +30,10 @@ def detect_tonal_events(y, sr, a, min_ratio=0.25, min_level=0.005, min_duration=
     state = a.get("state")
     if state is None or len(y) == 0:
         return []
+    # 实际 VAD 后端由 analyze() 写入 a["vadBackend"]；缺省/silero 按原行为（只看 silence）。
+    _vad_backend = str(a.get("vadBackend") or "").strip().lower()
+    _candidate_scan = _vad_backend in ("rms", "webrtcvad")
+    _ratio_gate = max(float(min_ratio), 0.5) if _candidate_scan else float(min_ratio)
     hop_s = float(a.get("hop_s") or 0.05)
     hop = max(1, int(round(sr * 0.05)))
     n_fft = 2048
@@ -36,7 +49,7 @@ def detect_tonal_events(y, sr, a, min_ratio=0.25, min_level=0.005, min_duration=
     frames = []
     for i, t in enumerate(times):
         idx = min(len(state) - 1, max(0, int(round(float(t) / hop_s))))
-        if state[idx] != "silence":
+        if not _candidate_scan and state[idx] != "silence":
             continue
         col = S2[:, i]
         k = int(_np.argmax(col))
@@ -45,7 +58,7 @@ def detect_tonal_events(y, sr, a, min_ratio=0.25, min_level=0.005, min_duration=
             continue
         ratio = float(col[k] ** 2) / total
         level = float(_np.sqrt(total / max(1, len(col))))
-        if ratio >= min_ratio and level >= min_level:
+        if ratio >= _ratio_gate and level >= min_level:
             frames.append((float(t), float(f2[k]), ratio))
 
     groups = []

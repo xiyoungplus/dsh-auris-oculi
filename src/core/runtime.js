@@ -128,8 +128,42 @@ function findYtDlp() {
   return null
 }
 
+/**
+ * 外部程序查找：显式环境变量最优先（存在才用），否则 PATH + 额外目录。
+ *
+ * 和 Python 侧 find_ffmpeg()/find_ytdlp() 的语义对齐：env 指向的路径不存在时
+ * 不报错，忽略它继续走原有查找——用户写错路径不该让原本能用的 ffmpeg 消失。
+ */
+function findExternal(name, envKey, extraDirs = []) {
+  const fromEnv = String(process.env[envKey] || '').trim()
+  if (fromEnv && existsSync(fromEnv)) return fromEnv
+  return findCommand(name, extraDirs)
+}
+
+/** ffmpeg/ffprobe 的额外查找目录（PATH 没刷新时用）。 */
+function ffmpegSearchDirs() {
+  const dirs = [path.join(process.env.ProgramData || 'C:\\ProgramData', 'chocolatey', 'bin')]
+  // 手动解压 ffmpeg 的常见落点；Python 侧 find_ffmpeg() 也认这里。
+  if (process.platform === 'win32') dirs.push('C:\\ffmpeg\\bin')
+  return dirs
+}
+
+/** 找 ffmpeg：XIYOUNG_FFMPEG → PATH → chocolatey / C:\ffmpeg\bin。 */
+function findFfmpeg() {
+  return findExternal('ffmpeg', 'XIYOUNG_FFMPEG', ffmpegSearchDirs())
+}
+
+/** 找 ffprobe：XIYOUNG_FFPROBE → PATH → ffmpeg 所在目录 → 固定目录。 */
+function findFfprobe() {
+  // 用户只设了 XIYOUNG_FFMPEG 时，ffprobe 通常就在同一个 bin 目录里。
+  const dirs = ffmpegSearchDirs()
+  const ffmpeg = findFfmpeg()
+  if (ffmpeg) dirs.unshift(path.dirname(ffmpeg))
+  return findExternal('ffprobe', 'XIYOUNG_FFPROBE', dirs)
+}
+
 const PYTHON = detectPython()
-const FFMPEG = findCommand('ffmpeg', [path.join(process.env.ProgramData || 'C:\\ProgramData', 'chocolatey', 'bin')])
+const FFMPEG = findFfmpeg()
 const YTDLP = findYtDlp()
 
 /** 把 "90" / "1:30" / "0:01:30" 转成秒数。看不懂返回 null。
@@ -292,7 +326,7 @@ function pythonEnv(extra = {}) {
   return Object.assign(env, extra)
 }
 
-const FFPROBE = findCommand('ffprobe', [path.join(process.env.ProgramData || 'C:\\ProgramData', 'chocolatey', 'bin')])
+const FFPROBE = findFfprobe()
 
 function runProcess(command, args, onLine, options = {}) {
   return new Promise((resolve) => {
@@ -332,4 +366,4 @@ function runProcess(command, args, onLine, options = {}) {
   })
 }
 
-export { detectPython, librosaCache, pythonHasLibrosa, resemblyzerProbe, probeResemblyzer, findCommand, findYtDlp, PYTHON, FFMPEG, YTDLP, timeToSeconds, modelEnvOverrides, changesEnvOverrides, pythonEnv, FFPROBE, runProcess }
+export { detectPython, librosaCache, pythonHasLibrosa, resemblyzerProbe, probeResemblyzer, findCommand, findExternal, findFfmpeg, findFfprobe, findYtDlp, PYTHON, FFMPEG, YTDLP, timeToSeconds, modelEnvOverrides, changesEnvOverrides, pythonEnv, FFPROBE, runProcess }

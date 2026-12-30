@@ -118,6 +118,39 @@ def main():
     y = np.zeros(sr * 2, dtype=np.float32)
     tt = np.arange(sr) / sr
     y[sr:sr + sr // 2] = (0.35 * np.sin(2 * np.pi * 880 * tt[:sr // 2])).astype(np.float32)
+    # RMS 兜底：纯音会被 state 标成 voiced，detect_tonal_events 不能只扫 silence 帧。
+    import auris.analysis as _an_tone
+    _orig_r, _orig_s = _an_tone.resolve_vad_backend, _an_tone.silero_speech_mask
+    _orig_w = _an_tone.webrtc_speech_mask
+    try:
+        _an_tone.resolve_vad_backend = lambda: "rms"
+        a_rms = _an_tone.analyze(y, sr, hop_s=0.05, fast_pitch=True)
+        assert a_rms.get("vadBackend") == "rms"
+        assert any(s == "voiced" for s in a_rms["state"]), "纯音在 RMS 下应被标成 voiced"
+        events_rms = prosody.detect_tonal_events(y, sr, a_rms)
+        assert len(events_rms) == 1, events_rms
+        assert abs(events_rms[0]["freqHz"] - 880) < 30
+        assert events_rms[0]["start"] <= 1.05 and events_rms[0]["end"] >= 1.45
+        # webrtcvad 也可能把纯音判成语音（state 里没有 silence 帧）：候选扫描仍要能找到。
+        _an_tone.resolve_vad_backend = lambda: "webrtcvad"
+        _an_tone.webrtc_speech_mask = lambda *args, **kwargs: np.ones(1000, dtype=bool)
+        a_webrtc = _an_tone.analyze(y, sr, hop_s=0.05, fast_pitch=True)
+        assert a_webrtc.get("vadBackend") == "webrtcvad"
+        assert not any(s == "silence" for s in a_webrtc["state"]), "模拟 webrtcvad 把纯音判成语音"
+        events_webrtc = prosody.detect_tonal_events(y, sr, a_webrtc)
+        assert len(events_webrtc) == 1, events_webrtc
+        assert abs(events_webrtc[0]["freqHz"] - 880) < 30
+        # 非 RMS/webrtcvad 行为不变：silero 全判 silence 时仍按 silence 帧找到纯音。
+        _an_tone.resolve_vad_backend = lambda: "silero"
+        _an_tone.silero_speech_mask = lambda *args, **kwargs: np.zeros(1000, dtype=bool)
+        a_sil = _an_tone.analyze(y, sr, hop_s=0.05, fast_pitch=True)
+        assert a_sil.get("vadBackend") == "silero"
+        events_sil = prosody.detect_tonal_events(y, sr, a_sil)
+        assert len(events_sil) == 1, events_sil
+    finally:
+        _an_tone.resolve_vad_backend, _an_tone.silero_speech_mask = _orig_r, _orig_s
+        _an_tone.webrtc_speech_mask = _orig_w
+    # 当前环境默认后端下也必须有 tone 事件。
     a = prosody.analyze(y, sr, hop_s=0.05, fast_pitch=True)
     events = prosody.detect_tonal_events(y, sr, a)
     assert len(events) == 1, events

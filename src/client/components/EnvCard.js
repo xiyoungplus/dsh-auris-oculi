@@ -40,6 +40,16 @@ module.exports = function createEnvCard(ctx) {
         how: '点按钮安装，约 400 MB，1-2 分钟。',
         detail: pyMissing.length ? '缺：' + pyMissing.join(', ') : ''
       })
+      // VAD（2026-12-30）：silero_vad / webrtcvad 都没有时会回退 RMS 能量阈值，
+      // 唱歌/旁白容易误判。webrtcvad-wheels 轻量、无需 torch。
+      items.push({
+        key: 'vad', name: '语音活动检测（VAD）',
+        ok: Boolean((py.silero_vad && py.silero_vad.ok) || (py.webrtcvad && py.webrtcvad.ok)),
+        affects: '人声/静音切分（缺它回退 RMS 能量阈值，唱歌/旁白可能误判）',
+        mode: 'auto',
+        packages: ['webrtcvad-wheels'],
+        how: '点按钮安装 webrtcvad-wheels（约 1 MB，无需 torch）；不要装 webrtcvad（Python 3.12 编译失败）。'
+      })
       // 语音转写模型（2026-12-02）。之前环境卡完全不查：
       // sherpa_onnx 装了、模型没装，跑 prosody 时 transcriptStatus=no_model 才知道。
       items.push({
@@ -48,15 +58,24 @@ module.exports = function createEnvCard(ctx) {
         affects: 'prosody_analyze 的 transcript（不装则语速/文本缺失）',
         mode: 'download',
         model: 'sensevoice',
-        how: '点下载（约 163 MB，解包到 DSH speech-to-text 目录，语音输入插件共用）'
+        how: '点下载（优先 ModelScope 国内源，约 240 MB；失败自动回退官方 tar 约 163 MB），解包到 DSH speech-to-text 目录，语音输入插件共用'
+      })
+      // 标点模型（2026-12-30）：CT-Transformer，ModelScope 源两个文件。
+      items.push({
+        key: 'punct', name: '标点模型（CT-Transformer）',
+        ok: Boolean(health.modelFiles && health.modelFiles.punctuation),
+        affects: '转写后处理（简体 + 标点；缺它原转写仍可用，回执会标明降级）',
+        mode: 'download',
+        model: 'punct',
+        how: '点下载（约 280 MB，ModelScope 源：model.onnx + tokens.json），装到 ~/.dsh/xiyoungtools/models/punct-ct-transformer'
       })
       items.push({
         key: 'pyannote', name: '说话人分离模型（pyannote 后端）',
         ok: Boolean(health.modelFiles && health.modelFiles.pyannoteSeg && health.modelFiles.pyannoteEmb),
         affects: 'speaker_diarize 的 pyannote 后端（分不开人时才需要）',
         mode: 'download',
-        model: 'pyannoteSeg',
-        how: '两个 ONNX 约 32 MB，下载到插件 models/ 目录'
+        model: 'pyannote',
+        how: '两个 ONNX 约 32 MB：分段模型优先 ModelScope，ERes2Net 走官方源，下载到插件 models/ 目录'
       })
       items.push({
         key: 'ytdlp', name: 'yt-dlp',
@@ -83,6 +102,19 @@ module.exports = function createEnvCard(ctx) {
     }
 
     const missing = items.filter((it) => !it.ok)
+
+    // health 还没读到时先给个占位 + 重查按钮（放在最前面，别让长列表把它挤没）。
+    if (!health) {
+      return h('div', { style: S.card },
+        h('div', { style: S.cardTitle }, '环境检查'),
+        h('div', { style: { fontSize: 12.5, color: C.muted, marginTop: 8 } },
+          '还没读到环境状态。'),
+        h('button', {
+          style: Object.assign({}, S.button, { marginTop: 10 }),
+          onClick: onRecheck
+        }, '重新检查')
+      )
+    }
 
     // 下载模型（2026-12-02）。大文件直链，和 pip 安装分开。
 
@@ -138,18 +170,6 @@ module.exports = function createEnvCard(ctx) {
       } finally {
         setBusy('')
       }
-    }
-
-    if (!health) {
-      return h('div', { style: S.card },
-        h('div', { style: S.cardTitle }, '环境检查'),
-        h('div', { style: { fontSize: 12.5, color: C.muted, marginTop: 8 } },
-          '还没读到环境状态。'),
-        h('button', {
-          style: Object.assign({}, S.button, { marginTop: 10 }),
-          onClick: onRecheck
-        }, '重新检查')
-      )
     }
 
     return h('div', { style: S.card },

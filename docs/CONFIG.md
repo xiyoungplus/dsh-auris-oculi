@@ -89,8 +89,27 @@ bge-m3:latest   1.2GB  （纯嵌入，不显示在可选列表）
 默认输出简体中文；繁简归一用 `zhconv`，标点用本地 CT-Transformer。
 缺组件或结果无法与分段逐字对齐时，保留识别器原文并标 `transcriptPostprocess.status = degraded`，
 不中断声学分析。关闭后处理仍可做停顿断句，不做繁简归一；停顿句读不是语言标点。
-需要 `XIYOUNG_PUNCTUATION_DIR` 时，目录须有 `model.onnx` 与 `tokens.json`；默认在
-`<TOOLBOX_HOME>/models/punct-ct-transformer/` 查找。模型推理不访问网络。
+标点模型可用环境卡的「标点模型（CT-Transformer）」按钮从 ModelScope 下载（约 280 MB，
+`punct` 条目：`model.onnx` + `tokens.json`）。需要 `XIYOUNG_PUNCTUATION_DIR` 时，目录须有
+`model.onnx` 与 `tokens.json`；默认在 `<TOOLBOX_HOME>/models/punct-ct-transformer/` 查找。
+模型推理不访问网络。
+
+### 模型下载镜像（环境变量）
+
+模型下载路由（环境卡「下载」按钮，`POST /xiyoungtools/download-models`）内置 ModelScope 源，
+按「单模型覆盖 → 内置 ModelScope → `XIYOUNG_MODEL_MIRROR` → 官方 GitHub」换源，
+逐文件校验大小/SHA-256 后原子落盘。相关环境变量：
+
+| 变量 | 作用 |
+|---|---|
+| `XIYOUNG_MODEL_URL_<KEY>` | 单模型覆盖。`<KEY>`：`SENSEVOICE` / `PUNCT` / `PYANNOTESEG` / `ERES2NET` / `CAMPPLUS`。单文件模型填完整 URL；SenseVoice 保持旧语义，填**整包 tar** URL（设置后直接走整包，不再先试 ModelScope 分文件）；`punct` 等多文件模型只支持以 `/` 结尾的目录前缀 |
+| `XIYOUNG_MODEL_MIRROR` | 一个或多个镜像项（逗号/分号/换行分隔）。目录前缀（以 `/` 结尾，或末段不是同名/同扩展名文件）会拼上文件本地名；完整文件 URL（末段同名或扩展名一致）原样使用，允许改名和 `?token=...` |
+
+ModelScope 大文件会 302 到 `cdn-lfs-cn-1.modelscope.cn`，代理/防火墙需同时放行
+`www.modelscope.cn` 和该 CDN 域（至少 `*.modelscope.cn`）。CAM++ / ERes2Net 没有可用的
+ModelScope ONNX，只能走官方 GitHub 或上面的环境变量；`pyannoteSeg` 的官方 GitHub 兜底是
+tar.bz2（自动解包并改名落盘）；ffmpeg 不在模型下载范围内，也没有内置镜像。
+详见 [INSTALL.md](INSTALL.md)。
 
 ### 机况预设
 

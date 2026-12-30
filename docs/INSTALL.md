@@ -67,6 +67,37 @@ $py = "$env:USERPROFILE\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pytho
 & $py -c "import librosa, soundfile, scipy, numpy; print('ok', librosa.__version__)"
 ```
 
+### pip 镜像与自动回退（国内网络）
+
+插件自动装依赖（`install_deps`）默认**先走国内镜像**，一个源不通就自动换下一个：
+
+| 顺序 | 源 | 地址 |
+|---|---|---|
+| 1 | 腾讯云 | `https://mirrors.cloud.tencent.com/pypi/simple/` |
+| 2 | 阿里云 | `https://mirrors.aliyun.com/pypi/simple/` |
+| 3 | 中科大 | `https://pypi.mirrors.ustc.edu.cn/simple/` |
+| 4 | 清华 | `https://pypi.tuna.tsinghua.edu.cn/simple/` |
+| 5 | 官方 PyPI（兜底） | `https://pypi.org/simple` |
+
+- 一个源超时、连不上、被限流（403/429）或找不到版本时，自动换下一个；全部失败时错误信息会同时保留**首次**和**最后**一次失败摘要（不只留最后一次）。
+- 每个源都带 `--timeout 20 --retries 1`：坏源快速失败，不会在一个源上干等。
+- 顺序来自 2026-12-30 的实测：腾讯最快最稳；阿里偶发慢；中科大 HEAD 返回 403 但 GET/pip 正常；清华实测 403（可能限流），所以放在末位。
+- 全部是 HTTPS，**不需要** `--trusted-host`。
+- 官方 PyPI 放最后兜底：多数用户没有代理，先试官方往往很慢或直接不通。
+
+**自定义 / 强制官方**：设置环境变量 `XIYOUNG_PIP_INDEX_URL`，该源会排在最前面（失败后仍会回退到上面的列表）：
+
+```powershell
+$env:XIYOUNG_PIP_INDEX_URL = "https://pypi.org/simple"          # 强制先走官方
+$env:XIYOUNG_PIP_INDEX_URL = "https://pypi.example.com/simple/" # 公司内网源
+```
+
+如果环境里已经设置了 pip 的标准变量 `PIP_INDEX_URL`，插件会**尊重它并排在镜像之前**，不会覆盖。手动装也可以直接指定源：
+
+```powershell
+& $py -m pip install -i https://mirrors.cloud.tencent.com/pypi/simple/ librosa soundfile scipy numpy
+```
+
 ### 按功能装
 
 | 功能 | 装什么 | 不装的后果 |
@@ -105,8 +136,9 @@ doctor 也会如实报告 `backend=rms`。
 
 **pip 权限失败**：插件安装依赖时默认装到当前 Python（全局）；如果输出里有
 `Permission denied` / `Access is denied` / `WinError 5` / `拒绝访问` 等权限特征，
-`install_deps` 会自动用 `pip install --user --no-cache-dir ...` 重试一次，
-返回信息会写明「用了 --user」。手动装也可以直接加 `--user`：
+`install_deps` 会先在**同一个源**上用 `pip install --user --no-cache-dir ...` 重试一次，
+返回信息会写明「用了 --user」和实际用的源。`--user` 重试若是网络/找不到版本问题，
+会继续换下一个源；两次都是权限问题则直接报错（换源也解决不了权限）。手动装也可以直接加 `--user`：
 
 ```powershell
 & $py -m pip install --user webrtcvad-wheels
@@ -129,6 +161,72 @@ https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-mode
 查找顺序：配置 `speaker.modelPath` → `models/` → `datasets/speaker-models/`
 → `~/.dsh/xiyoungtools/speaker-models/`。详见 `models/README.md`。
 
+> **ModelScope 上没有 sherpa-onnx 可用的 CAM++ / ERes2Net ONNX**（只有 PyTorch 文件，
+> 不能直接给 sherpa-onnx 用），所以这两项没有内置镜像。
+> - **CAM++**：环境卡不提供一键下载，只能走官方 GitHub 手动下载，或用
+>   `XIYOUNG_MODEL_URL_CAMPPLUS` 指向内网镜像。
+> - **ERes2Net**：环境卡没有单独按钮，但会随「说话人分离模型」按钮（`pyannote` bundle）一起
+>   从官方 GitHub 下载；单独放也可以，或用 `XIYOUNG_MODEL_URL_ERES2NET` 指向内网镜像。
+>
+> 注意官方资产名与落盘名可能不同：ERes2Net 官方叫
+> `3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx`，插件要求落盘为
+> `3dspeaker-eres2net-en.onnx`；CAM++ 两者同名
+> （`3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx`）。
+
+### 模型下载：内置 ModelScope 源（环境卡一键下载）
+
+环境检查卡片里的模型「下载」按钮走 `POST /xiyoungtools/download-models`：逐文件流式下载
+到临时文件、校验字节数与 SHA-256、通过后原子 rename；每个文件按顺序换源，全部失败才报错
+（错误里列出每个文件试过的源）。大文件不会整包读进内存，下载有 60 秒无数据超时，客户端
+断开即取消。
+
+候选源顺序：`XIYOUNG_MODEL_URL_<KEY>` 单文件覆盖 → 内置 ModelScope 镜像 →
+`XIYOUNG_MODEL_MIRROR` → 官方 GitHub（有的话）。
+
+| 模型（key） | 内置源 | 文件 / 大小 / SHA-256 | 落盘位置 |
+|---|---|---|---|
+| SenseVoice 转写（`sensevoice`） | ModelScope `pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue` | `model.int8.onnx` 239,233,841 B `c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51`；`tokens.txt` 315,894 B `f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc` | `%DSH_HOME%\speech-to-text\sensevoice\models\sensevoice-onnx` |
+| 标点 CT-Transformer（`punct`） | ModelScope `csukuangfj/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12` | `model.onnx` 294,372,519 B `e93593a6dbd69a07f8734ef269dbe861a379755f8d1c8354719432116f2c44bd`；`tokens.json` 4,207,480 B `c960ab87bccea4aa15cf49a59f71973c2c330b46668048cd8da253749ec71ee3` | `%DSH_HOME%\xiyoungtools\models\punct-ct-transformer` |
+| pyannote 分段（`pyannoteSeg`） | ModelScope `pengzhendong/sherpa-onnx-pyannote-segmentation-3-0` | 远端 `model.onnx` 5,992,913 B `220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079`，**落盘改名** `pyannote-segmentation-3-0.onnx` | 插件 `models/` |
+| ERes2Net 嵌入（`eres2net`） | **无 ModelScope**，仅官方 GitHub | 官方资产 `3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx`（26,485,264 B），落盘改名 `3dspeaker-eres2net-en.onnx`（无内置 SHA-256） | 插件 `models/` |
+| CAM++ 嵌入（`campplus`） | **无 ModelScope**，仅官方 GitHub | `3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx`（28,281,139 B，无内置 SHA-256） | 插件 `models/` |
+
+- SenseVoice 若两个 ModelScope 文件都失败，会自动回退官方 GitHub tar（约 163 MB，
+  SHA-256 `7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e`），
+  解包出 `model.int8.onnx` + `tokens.txt`。
+- pyannote 分段另有官方 GitHub tar 兜底：`sherpa-onnx-pyannote-segmentation-3-0.tar.bz2`
+  （6,958,444 B，SHA-256 `24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488`）。
+  包里的 `sherpa-onnx-pyannote-segmentation-3-0/model.onnx` 与 ModelScope 的 `model.onnx`
+  同一 SHA-256；下载路由解包到临时目录后只把该文件改名成 `pyannote-segmentation-3-0.onnx`
+  放进插件 `models/`（包里的 `model.int8.onnx` 和脚本不会留在插件目录）。
+  环境卡的「说话人分离模型」按钮下载 `pyannote` bundle = `pyannoteSeg` + `eres2net`（约 32 MB）。
+- **ModelScope resolve URL 模板**：
+  `https://www.modelscope.cn/models/<owner>/<repo>/resolve/master/<file>`。
+  上表仓库名拼进模板即可，例如 SenseVoice 的
+  `.../pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue/resolve/master/model.int8.onnx`。
+- **⚠️ CDN 域也要放行**：ModelScope 的大文件会 302 跳到 `cdn-lfs-cn-1.modelscope.cn`
+  才真正开始传输。代理/防火墙只放行 `www.modelscope.cn` 不够，还要放行
+  `*.modelscope.cn`（至少 `cdn-lfs-cn-1.modelscope.cn`），否则会看到 302 之后失败。
+- 以上文件大小与 SHA-256 为 2026-12-30 匿名（无 token）实测值。
+
+**镜像环境变量（可选，不改变默认顺序）**：
+
+- `XIYOUNG_MODEL_URL_<KEY>`：按模型单独覆盖，`<KEY>` 取 `SENSEVOICE` / `PUNCT` /
+  `PYANNOTESEG` / `ERES2NET` / `CAMPPLUS`。
+  - 单文件模型（`pyannoteSeg` / `eres2net` / `campplus`）：填完整 URL，排在内置源之前；
+  - SenseVoice：保持旧语义，填的是**整包 tar** 的完整 URL；设置后直接走整包，不再先试
+    ModelScope 分文件；
+  - 多文件模型（`punct`）：只支持以 `/` 结尾的目录前缀（会拼上每个文件名）；
+    单个文件 URL 无法同时对应两个文件，会被忽略。
+- `XIYOUNG_MODEL_MIRROR`：一个或多个镜像项（逗号/分号/换行分隔），对所有模型文件生效：
+  - **目录前缀**（以 `/` 结尾，或末段不是同名/同扩展名文件，如 `https://mirror/models/`）：
+    自动拼上该文件的本地文件名（如 `model.int8.onnx`、`tokens.txt`）；
+  - **完整文件 URL**（末段与文件名相同，或扩展名一致）：原样使用，允许改名和带
+    `?token=...` 查询参数；落盘仍用文件清单里的本地名。
+
+`XIYOUNG_MODEL_MIRROR` 与内置 ModelScope 源只作用于模型下载；ffmpeg 没有内置镜像
+（见下文「ffmpeg + ffprobe」）。
+
 ### SenseVoice 模型（转写用）
 
 `sherpa-onnx` 装好后还需要模型文件。没有的话转写会被跳过，
@@ -146,23 +244,16 @@ https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-mode
 目录里要有 `model.int8.onnx` 和 `tokens.txt`。`toolbox_doctor` 的「转写模型（SenseVoice）」
 项会同时检查 `sherpa-onnx` 包和模型文件，缺哪个说哪个。
 
-**下载源连不上 GitHub 时**：环境变量提供两个出口（不改变默认官方地址）——
-`XIYOUNG_MODEL_URL_SENSEVOICE` 填完整 URL 单独覆盖 SenseVoice；
-`XIYOUNG_MODEL_MIRROR` 填一个或多个镜像项（逗号/分号/换行分隔）。每一项可以是：
-
-- **目录前缀**（以 `/` 结尾，或末段不含官方扩展名，如 `https://mirror/models/`）：
-  自动拼上官方文件名（如 `sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2`）；
-- **完整文件 URL**（末段与官方同名，或扩展名一致）：原样使用，允许改名和带
-  `?token=...` 查询参数，落盘文件名取 URL pathname 的最后一段。
-
-下载路由按「单模型 URL → 镜像 → 官方」依次尝试。也可以从 ModelScope 手动下载同名
-`tar.bz2`，解压到上面任一目录（需包含 `model.int8.onnx` 与 `tokens.txt`）。
+环境卡的「下载」按钮会自动下载（优先 ModelScope 两个文件，失败回退官方 tar 解包）。
+手动下载或自备镜像见上面的「模型下载：内置 ModelScope 源」。
 
 ### 转写后处理（可选，默认开启）
 
 要开箱得到简体、标点：`& $py -m pip install zhconv`（1.4.3），已有 `sherpa-onnx`。
-将 [sherpa-onnx 的 CT-Transformer 模型](https://huggingface.co/csukuangfj/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12/tree/432aeba669265e7aeb06b9359753419683b38597)
-的 `model.onnx`（294,372,519 字节，SHA-256 `e93593a6dbd69a07f8734ef269dbe861a379755f8d1c8354719432116f2c44bd`）和
+环境卡的「标点模型（CT-Transformer）」按钮可直接从 ModelScope 下载（约 280 MB，
+`punct` 条目），或手动从
+[ModelScope 仓库](https://www.modelscope.cn/models/csukuangfj/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12)
+下载 `model.onnx`（294,372,519 字节，SHA-256 `e93593a6dbd69a07f8734ef269dbe861a379755f8d1c8354719432116f2c44bd`）和
 `tokens.json`（4,207,480 字节，SHA-256 `c960ab87bccea4aa15cf49a59f71973c2c330b46668048cd8da253749ec71ee3`）放到
 `~/.dsh/xiyoungtools/models/punct-ct-transformer/`（或 `XIYOUNG_PUNCTUATION_DIR` 指向的目录）。
 也可以使用本机 `~/.dsh` 自定义的 `DSH_HOME`；`toolbox_doctor` 的「转写后处理」项查依赖与模型。
@@ -230,6 +321,27 @@ choco install ffmpeg
 ffmpeg -version      # 应输出 ffmpeg version 7.x 以上
 ffprobe -version
 ```
+
+**装在自定义目录 / 不想改 PATH**：设环境变量指向可执行文件本身，插件会优先用它
+（Host 侧和 Python 侧都认 `XIYOUNG_FFMPEG`）：
+
+```powershell
+[Environment]::SetEnvironmentVariable('XIYOUNG_FFMPEG', 'G:\tools\ffmpeg\bin\ffmpeg.exe', 'User')
+[Environment]::SetEnvironmentVariable('XIYOUNG_FFPROBE', 'G:\tools\ffmpeg\bin\ffprobe.exe', 'User')
+```
+
+- `XIYOUNG_FFMPEG` 生效后，它所在的目录也会被加进插件调起的子进程 `PATH`，
+  yt-dlp 分片下载（DASH）同样能找到 ffmpeg。
+- `XIYOUNG_FFPROBE` 不设时，会先在 ffmpeg 所在目录（`XIYOUNG_FFMPEG` 或 PATH 里找到的那个）
+  找 ffprobe，再回退固定目录。
+- 环境变量指向的文件不存在时会被忽略，继续走 PATH / 固定目录查找——
+  路径写错不会让原本能用的 ffmpeg「变没」。
+- 设完环境变量要重开终端（或重开 DSH）才生效。
+
+**镜像**：ffmpeg 目前没有可靠的国内镜像（gyan.dev、GitHub Releases 在大陆网络下可能很慢）。
+建议自备安装包，后续如有稳定网盘再补充；这里不列具体镜像地址，也不声称任何镜像已验证可用。
+（`XIYOUNG_MODEL_MIRROR` 和模型下载路由的内置 ModelScope 镜像只作用于模型文件，
+对 ffmpeg 无效。）
 
 **坑**：装完要重开终端 PATH 才刷新。不过插件会额外去
 `C:\ProgramData\chocolatey\bin`、`C:\ffmpeg\bin` 等位置直接找，
@@ -365,6 +477,16 @@ cache/     下载缓存（cache/video）与复用索引（cache/prosody/reuse-in
 1. 在 **设置 → 感知工具箱** 出现 **Auris Oculi 感知工具箱** 入口（不再占左侧栏快捷位）
 2. 页面底部显示 `Python: 已检测 · ffmpeg: OK · yt-dlp: OK · Ollama: 在线`
 3. 新建会话，工具表里能看到 `toolbox_analyze`、`prosody_analyze` 等 8 个
+4. 页面里的**环境检查卡片**逐项列依赖与模型；缺什么直接点对应按钮：
+
+| 卡片条目 | 按钮做什么 |
+|---|---|
+| 音频分析组件 | 装 `librosa`/`soundfile`/`scipy`/`numpy`（走 pip 多源回退） |
+| 语音活动检测（VAD） | 装 `webrtcvad-wheels`（约 1 MB，无需 torch）；缺 `silero_vad`/`webrtcvad` 时才会提示，不要装 `webrtcvad` |
+| 语音转写模型（SenseVoice） | 下载 `sensevoice`（优先 ModelScope 两个文件，失败回退官方 tar） |
+| 标点模型（CT-Transformer） | 下载 `punct`（约 280 MB，`model.onnx` + `tokens.json`，落 `~/.dsh/xiyoungtools/models/punct-ct-transformer`） |
+| 说话人分离模型（pyannote 后端） | 下载 `pyannote` bundle = `pyannoteSeg` + `eres2net`（约 32 MB；分段走 ModelScope，ERes2Net 走官方 GitHub） |
+| yt-dlp / Ollama / ffmpeg | 见下方「外部程序」；ffmpeg 没有一键下载，也没有内置镜像 |
 
 ## 1.6 只想要「耳朵」（不用视觉、不用声纹）
 

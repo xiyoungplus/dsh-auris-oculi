@@ -68,6 +68,38 @@
 - 真实 RMS 复测：旁白 28–52 秒普通模式 `transcriptStatus=ok`（130 字 / 7 段、`vadBackend=rms`、`singingUnavailable=true`、`singingLike=null`），同片段 soundMap `vadBackend=rms`、`singingUnavailable=true`、`singingRuns=0`、`singingLike` 全 `false`；唱歌 188 秒 soundMap 95 格、`vadBackend=rms`、`singingUnavailable=true`、`singingRuns=0`、`singingLike` 全 `false`。
 - 2026-12-30 Bilibili E2E 复跑：24 步 **23 pass / 0 fail / 1 skip**，`findings=[]`；唯一 skip 仍是缺真实 CAM++ 模型。`toolbox_doctor` 的 `vad` 项显示「可用（实际后端：silero；配置：auto）」。
 
+### 0.40 · 依赖下载镜像与安装门槛
+
+**pip 多源回退（`lib/auris/config.py`）**
+
+- 新增 `PIP_MIRRORS`：腾讯云 → 阿里云 → 中科大 → 清华，官方 PyPI 兜底；`XIYOUNG_PIP_INDEX_URL` 最优先（可用来强制官方或内网源），已设置的 `PIP_INDEX_URL` 被尊重并排在镜像之前，去重后依次尝试。
+- 每个源都带 `--timeout 20 --retries 1`（`PIP_TIMEOUT`/`PIP_RETRIES`）：源超时、连不上、被限流（403/429）或找不到版本时自动换下一个；编译失败等非网络错误不换源。
+- 权限失败（`Permission denied` / `Access is denied` / `WinError 5` / `拒绝访问`）先在**同一个源**上 `--user --no-cache-dir` 重试一次；`--user` 重试若变成网络/找不到版本问题再换源，两次都是权限问题直接报错。
+- 成功/失败信息都写明实际用的源；全部源失败时同时保留**首次**和**最后**一次失败摘要并列出尝试顺序；整次安装（含换源与 `--user` 重试）共用一个总时限。
+- 顺序来自 2026-12-30 实测（腾讯最稳、阿里偶发慢、中科大 HEAD 403 但 GET/pip 正常、清华实测 403 放末位）；全部 HTTPS，不需要 `--trusted-host`。
+
+**模型下载：多文件 + 内置 ModelScope 源（`src/modules/maintenance/download-models.js`）**
+
+- 模型清单从「单 URL + 整包」升级为 `files[]` + `archive` 多文件结构，每个文件自带 `urls`（镜像）/`official`（官方兜底）/`size`/`sha256`；兼容旧字段 `url`/`sha256`/`sizeMB`/`after`。
+- 内置 ModelScope 源：SenseVoice（`model.int8.onnx` 239,233,841 B + `tokens.txt` 315,894 B，失败回退官方 GitHub tar）、标点 CT-Transformer（`model.onnx` 294,372,519 B + `tokens.json` 4,207,480 B，落 `xiyoungtools/models/punct-ct-transformer`）、pyannote 分段（ModelScope `model.onnx` 5,992,913 B，落盘改名 `pyannote-segmentation-3-0.onnx`；官方 GitHub tar 兜底，解包后只取该文件）。
+- 候选顺序逐文件解析：`XIYOUNG_MODEL_URL_<KEY>` 单模型覆盖 → 内置 ModelScope → `XIYOUNG_MODEL_MIRROR` → 官方 GitHub。SenseVoice 的 `XIYOUNG_MODEL_URL_SENSEVOICE` 保持旧语义（整包 tar，设置后直接走整包）；多文件模型（`punct`）的 `XIYOUNG_MODEL_URL_PUNCT` 只支持以 `/` 结尾的目录前缀；`XIYOUNG_MODEL_MIRROR` 区分目录前缀与完整文件 URL（可改名、可带 `?token=...`）。
+- 下载路由：逐文件流式落临时文件 → 校验字节数与 SHA-256 → 通过后原子 rename；校验不符/超长即丢弃该源并换源；单文件失败不影响已成功文件（已存在且通过校验的文件跳过）；60 秒无数据超时、客户端断开即取消；全部失败时错误摘要列出每个文件试过的源。
+- CAM++ 与 ERes2Net 仍只有官方 GitHub（ModelScope 上没有 sherpa-onnx 可用的 ONNX，只有 PyTorch 文件），无内置镜像：ERes2Net 官方资产名是 `3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx`（26,485,264 B），落盘改名 `3dspeaker-eres2net-en.onnx`；CAM++ 两者同名（28,281,139 B）；两者都无内置 SHA-256，可用 `XIYOUNG_MODEL_URL_CAMPPLUS`/`XIYOUNG_MODEL_URL_ERES2NET` 指向内网镜像或手动放入插件 `models/`。
+- ModelScope 大文件会 302 到 `cdn-lfs-cn-1.modelscope.cn`：代理/防火墙需放行 `*.modelscope.cn`（至少 `www.modelscope.cn` 与 `cdn-lfs-cn-1.modelscope.cn`），否则会看到 302 之后失败。
+
+**EnvCard / 外部程序**
+
+- 环境检查卡片新增「语音活动检测（VAD）」项：缺 `silero_vad`/`webrtcvad` 时推荐一键装 `webrtcvad-wheels`（约 1 MB、无需 torch；不要装 `webrtcvad`）。
+- 新增「标点模型（CT-Transformer）」下载项（`punct`，约 280 MB）；「说话人分离模型」改用 `pyannote` bundle（= `pyannoteSeg` + `eres2net`，约 32 MB）；`client.js` 已按源码重新构建。
+- ffmpeg/ffprobe：JS 侧读取 `XIYOUNG_FFMPEG`/`XIYOUNG_FFPROBE`（`XIYOUNG_FFMPEG` 所在目录会加进插件子进程 `PATH`，yt-dlp 分片下载也能用）；环境变量指向的文件不存在时忽略并继续走 PATH/固定目录。
+- ffmpeg 目前**没有可靠国内镜像**（gyan.dev、GitHub Releases 在大陆网络下可能很慢），`XIYOUNG_MODEL_MIRROR` 与内置 ModelScope 只作用于模型文件；ffmpeg 仍需自备安装包，后续有稳定网盘/蓝奏云再补分发（尚未做）。
+
+**文档与测试**
+
+- `docs/INSTALL.md` 新增「pip 镜像与自动回退」「模型下载：内置 ModelScope 源」两节（镜像顺序、ModelScope 仓库/文件/大小/SHA-256 清单、CDN 域提醒、`XIYOUNG_MODEL_URL_<KEY>`/`XIYOUNG_MODEL_MIRROR` 语义、CAM++/ERes2Net/ffmpeg 手动说明）与 ffmpeg 环境变量说明；`docs/CONFIG.md` 补标点模型下载与模型下载镜像小节；`docs/网络去向.md` 补 pip 镜像与 ModelScope/GitHub 模型拉取去向；`docs/INSTALL.md` 的「验证装好了」补环境卡条目表（VAD / 标点 / pyannote bundle / ffmpeg 无镜像）。
+- `scripts/test_install_deps.py` 扩到 **17 项**（pip 镜像顺序、`--timeout 20 --retries 1`、网络失败换源、官方兜底、权限同源 `--user`、权限后转网络再换源、编译失败不换源、全部失败保留首次+最后摘要、`XIYOUNG_PIP_INDEX_URL`/`PIP_INDEX_URL` 优先级、超时 kill 子进程、stdout 不 EOF 时超时仍生效），2026-12-30 实跑 17 项全部通过（另有一条依赖 numpy 的环境检查按设计 SKIP，不计入 17 项）。
+- `scripts/test-host.mjs` 新增 B3（模型清单多文件 / ModelScope 地址 / 单模型 URL 覆盖 / 下载路由校验与换源 / tar 兜底改名 / 断流与超时）与 B14（`XIYOUNG_FFMPEG`/`XIYOUNG_FFPROBE` 覆盖、指向不存在文件时忽略、只设 ffmpeg 时同目录 ffprobe 仍可找到、`pythonEnv` 透传与子进程 `PATH` 含 ffmpeg 目录）等回归，2026-12-30 实跑全部通过；`docs/TESTING.md` 同步。
+
 ## 未发布
 
 ### 标准代码结构切分（纯重构，无功能变更）

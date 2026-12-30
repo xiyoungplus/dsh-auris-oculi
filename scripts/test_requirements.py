@@ -674,22 +674,34 @@ def t_download_accepts_any_video():
     报告 4.3b：没有 ffmpeg 时 yt-dlp 写出 video.f30080.mp4，
     写死查 video.mp4 会把下载成功判成失败。
     """
-    src = host_source()
-    # 找预下载 close 回调那段
-    i = src.find("child.on('close', (code) => {")
-    if i < 0:
+    # 2026-12-30：预下载的 close 回调在 src/modules/toolbox/analyze.js。
+    # 之前用 host_source().find(...) 取整个 Host 合并源码里的第一个匹配；
+    # host/routes/health.js 新增 extractTarArchive 后也有同一行，且 host 在
+    # modules 之前拼接，1200 字符窗口就落到了错误的回调上。
+    # 这里直接读 analyze.js，并遍历文件内所有 close 回调，取包含
+    # `const cands =` 的那一段——多一个同名回调不再影响定位。
+    src = host_module("src/modules/toolbox/analyze.js")
+    needle = "child.on('close', (code) => {"
+    starts = []
+    pos = src.find(needle)
+    while pos >= 0:
+        starts.append(pos)
+        pos = src.find(needle, pos + len(needle))
+    if not starts:
         return "找不到下载完成回调"
-    seg = src[i:i + 1200]
     # 找实际赋值那行，验证它真的调用 readdirSync——
     # 查词会命中「// readdirSync(dlDir)」这种注释（踩过）
-    lines = seg.split(chr(10))
     hit = None
-    for line in lines:
-        s = line.strip()
-        if s.startswith("//"):
-            continue
-        if s.startswith("const cands ="):
-            hit = s
+    for i in starts:
+        seg = src[i:i + 1200]
+        for line in seg.split(chr(10)):
+            s = line.strip()
+            if s.startswith("//"):
+                continue
+            if s.startswith("const cands ="):
+                hit = s
+                break
+        if hit is not None:
             break
     if hit is None:
         return "找不到 cands 赋值"
