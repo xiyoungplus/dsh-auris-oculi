@@ -7,6 +7,31 @@ python lib/prosody.py 的命令行入口，供 speaker_diarize.py 等脚本与�
 可变模块状态（如 _BACKEND_USED）通过属性代理读写所属实现模块，语义与拆分前一致。
 """
 
+# ---------------------------------------------------------------------------
+# 2026-12-30：--install-deps 快速路径，必须在任何 numpy/auris 重模块 import 之前。
+#
+# 之前 --install-deps 由 auris.cli.main() 处理，而本文件顶部就 import 了
+# numpy 和 auris；auris/__init__.py 还会调 _require_deps()。核心依赖缺失时
+# （用户截图「音频分析组件 帮我装」返回 500）安装入口自己先 SystemExit/
+# ImportError，pip 根本没机会运行。这里只依赖标准库 + auris.config（它只
+# import os），解析 --packages 后执行安装并退出；正常 CLI/facade 不受影响。
+# ---------------------------------------------------------------------------
+import sys as _sys
+
+if __name__ == "__main__" and "--install-deps" in _sys.argv:
+    _pkgs = None
+    if "--packages" in _sys.argv:
+        try:
+            _i = _sys.argv.index("--packages")
+            _raw = _sys.argv[_i + 1] if _i + 1 < len(_sys.argv) else ""
+            _pkgs = [p.strip() for p in _raw.split(",") if p.strip()] or None
+        except Exception:
+            _pkgs = None
+    from auris.config import install_deps
+    _ok, _msg = install_deps(_pkgs)
+    print(_msg)
+    _sys.exit(0 if _ok else 1)
+
 import argparse
 import glob
 import json

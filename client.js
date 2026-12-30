@@ -1822,20 +1822,15 @@ window.__ModuleLoader__.load({
             err ? h('div', {
               style: { marginTop: 10, fontSize: 12, color: '#f85149', lineHeight: 1.7 }
             },
-              err,
-              h('div', { style: { marginTop: 6 } },
-                h('button', {
-                  style: S.button,
-                  onClick: () => { setErr(''); if (onRecheck) onRecheck() }
-                }, '重新检查')
-              )
+              err
             ) : null,
 
             h('div', { style: { marginTop: 14 } },
               h('button', {
                 style: S.button,
                 disabled: Boolean(busy),
-                onClick: onRecheck
+                // 错误/日志在重查时一起清掉；全卡片只保留这一个「重新检查」按钮。
+                onClick: () => { setLog([]); setErr(''); if (onRecheck) onRecheck() }
               }, '重新检查')
             )
           )

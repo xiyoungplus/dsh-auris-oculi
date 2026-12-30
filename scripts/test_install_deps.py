@@ -587,6 +587,114 @@ def t_sensevoice_dirs_include_toolbox_home():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _run_py_with_shadow(code, extra_env=None):
+    """用当前解释器跑一段子进程代码，并稳定模拟「缺 numpy」。
+
+    PYTHONPATH 只给 shadow(numpy.py 必抛 ImportError) + lib，不继承测试
+    进程的 venv site-packages；这样 bundled python 和带 numpy 的 venv 下
+    结果一致。只跑 import/runpy，不会真的 pip 安装。
+    """
+    shadow = tempfile.mkdtemp(prefix="auris-shadow-")
+    try:
+        with open(os.path.join(shadow, "numpy.py"), "w", encoding="utf-8") as f:
+            f.write("raise ImportError('simulated missing numpy')\n")
+        env = dict(os.environ)
+        env["PYTHONPATH"] = shadow + os.pathsep + os.path.join(ROOT, "lib")
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        for key in ("XIYOUNG_SENSEVOICE_DIR", "DSH_HOME"):
+            env.pop(key, None)
+        if extra_env:
+            env.update(extra_env)
+        return subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=60, env=env, cwd=ROOT)
+    finally:
+        shutil.rmtree(shadow, ignore_errors=True)
+
+
+def t_install_deps_guard_skipped():
+    """--install-deps 进程 import auris 不能被核心依赖守卫拦住。
+
+    用户截图：音频分析组件「帮我装」返回 500。根因是缺 librosa/scipy/
+    soundfile/numpy 时，安装入口在 import auris 阶段就被 _require_deps()
+    SystemExit，pip 根本没机会运行。
+    """
+    code = (
+        "import sys\n"
+        "sys.argv = ['prosody.py', '--install-deps']\n"
+        "import auris\n"
+        "print('AURIS-IMPORT-OK')\n"
+    )
+    proc = _run_py_with_shadow(code)
+    out = (proc.stdout or "") + (proc.stderr or "")
+    if proc.returncode != 0:
+        return "带 --install-deps 仍失败（rc=%s）：%s" % (proc.returncode, out[-300:])
+    if "AURIS-IMPORT-OK" not in (proc.stdout or ""):
+        return "没打印成功标记：%s" % out[-300:]
+    return True
+
+
+def t_normal_import_still_guarded():
+    """正常 import auris 仍必须触发缺依赖提示并退出（守卫不能一起关掉）。"""
+    code = (
+        "import sys\n"
+        "sys.argv = ['prosody.py']\n"
+        "import auris\n"
+        "print('SHOULD-NOT-REACH')\n"
+    )
+    proc = _run_py_with_shadow(code)
+    out = (proc.stdout or "") + (proc.stderr or "")
+    if proc.returncode == 0:
+        return "缺 numpy 时 import auris 没退出（guard 失效）"
+    if "SHOULD-NOT-REACH" in (proc.stdout or ""):
+        return "guard 失效：继续执行了后续代码"
+    if "还缺几个 Python 组件" not in out:
+        return "缺依赖提示丢失：%s" % out[-300:]
+    if "numpy" not in out:
+        return "缺依赖提示没列出 numpy：%s" % out[-300:]
+    return True
+
+
+def t_prosody_install_deps_fast_path():
+    """lib/prosody.py 的 --install-deps 快速路径必须在 numpy/auris 重 import 之前。
+
+    用假 install_deps 验证：只解析 --packages、调用安装、退出 0；不真的 pip。
+    若快速路径被放回 numpy import 之后，子进程会因 shadow numpy 直接失败。
+    """
+    prosody = os.path.join(ROOT, "lib", "prosody.py")
+    code = (
+        "import os, runpy, sys\n"
+        "sys.argv = ['prosody.py', '--install-deps', '--packages', 'demo-a, demo-b']\n"
+        "import auris.config as C\n"
+        "calls = []\n"
+        "def fake_install(pkgs=None, on_line=None, timeout=1800):\n"
+        "    calls.append(pkgs)\n"
+        "    return True, 'FAKE-INSTALL:' + ','.join(pkgs or [])\n"
+        "C.install_deps = fake_install\n"
+        "rc = None\n"
+        "try:\n"
+        "    runpy.run_path(os.environ['AURIS_TEST_PROSODY'], run_name='__main__')\n"
+        "except SystemExit as e:\n"
+        "    rc = e.code\n"
+        "print('EXIT', rc)\n"
+        "print('CALLS', calls)\n"
+        "print('FAKE-OK' if calls == [['demo-a', 'demo-b']] else 'FAKE-BAD')\n"
+    )
+    proc = _run_py_with_shadow(code, extra_env={"AURIS_TEST_PROSODY": prosody})
+    out = (proc.stdout or "") + (proc.stderr or "")
+    if proc.returncode != 0:
+        return "prosody.py 快速路径失败（可能先 import 了 numpy）：%s" % out[-400:]
+    if "FAKE-INSTALL:demo-a,demo-b" not in (proc.stdout or ""):
+        return "快速路径没调用 install_deps 或没解析 --packages：%s" % out[-400:]
+    if "EXIT 0" not in (proc.stdout or ""):
+        return "快速路径没正常退出 0：%s" % out[-400:]
+    if "FAKE-OK" not in (proc.stdout or ""):
+        return "install_deps 收到的包名不对：%s" % out[-400:]
+    return True
+
+
 print("=" * 60)
 print("安装门槛回归：pip 权限回退 --user + 国内镜像多源回退")
 print("=" * 60)
@@ -607,6 +715,9 @@ check("env PIP_INDEX_URL 被尊重且不覆盖", t_env_pip_index_url_respected)
 check("超时不重试且 kill 子进程", t_timeout_no_retry)
 check("stdout 不 EOF 时超时仍生效", t_timeout_while_stdout_open)
 check("B4 SenseVoice 候选含 TOOLBOX_HOME 且环境变量优先", t_sensevoice_dirs_include_toolbox_home)
+check("安装入口：--install-deps 跳过核心依赖守卫", t_install_deps_guard_skipped)
+check("正常 import auris 仍触发缺依赖提示/退出", t_normal_import_still_guarded)
+check("prosody.py --install-deps 快速路径在 numpy 之前", t_prosody_install_deps_fast_path)
 
 print()
 if failures:
