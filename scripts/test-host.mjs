@@ -888,6 +888,166 @@ console.log('\n=== 下载主机白名单：非 B 站直链默认拒绝 ===')
 }
 
 // ---------------------------------------------------------------------
+// H1 下载白名单覆盖：speaker_compare 的 a/b/extra、speaker_diarize 的 source、
+// prosody_analyze 的 compare。之前这些入口只做 normalizeSource，没有走白名单。
+// ---------------------------------------------------------------------
+console.log('\n=== H1 下载白名单：speaker_compare / speaker_diarize / prosody compare ===')
+{
+  const tmp = mkdtempSync(path.join(tmpdir(), 'xiyoungtools-h1-'))
+  const localA = path.join(tmp, 'a.wav')
+  const localB = path.join(tmp, 'b.wav')
+  const missing = path.join(tmp, 'missing.wav')
+  writeFileSync(localA, 'x')
+  writeFileSync(localB, 'x')
+
+  const speakerCompare = toolsSeen.find((d) => d.name === 'speaker_compare')
+  const speakerDiarize = toolsSeen.find((d) => d.name === 'speaker_diarize')
+  const prosody = toolsSeen.find((d) => d.name === 'prosody_analyze')
+  check('speaker_compare / speaker_diarize / prosody_analyze 已注册', () => (
+    speakerCompare && speakerDiarize && prosody ? true : '工具没注册'))
+
+  const nonBili = 'https://example.com/a.mp3'
+  const bili = 'https://www.bilibili.com/video/BV1xx411c7mD'
+  const errOf = async (fn) => {
+    try { await fn(); return '' } catch (error) { return String(error && error.message ? error.message : error) }
+  }
+  const isWhitelistError = (text) => /下载白名单/.test(String(text))
+  const notWhitelist = (text) => Boolean(text) && !isWhitelistError(text)
+
+  if (speakerCompare) {
+    const e1 = await errOf(() => speakerCompare.execute({ a: nonBili, b: localB }))
+    check('speaker_compare：a 为非 B 站 URL 被拒', () => (
+      isWhitelistError(e1) ? true : 'error=' + e1))
+    const e2 = await errOf(() => speakerCompare.execute({ a: localA, b: nonBili }))
+    check('speaker_compare：b 为非 B 站 URL 被拒', () => (
+      isWhitelistError(e2) ? true : 'error=' + e2))
+    const e3 = await errOf(() => speakerCompare.execute({ a: localA, b: localB, extra: [nonBili] }))
+    check('speaker_compare：extra 为非 B 站 URL 被拒', () => (
+      isWhitelistError(e3) ? true : 'error=' + e3))
+    const e4 = await errOf(() => speakerCompare.execute({ a: localA, b: missing }))
+    check('speaker_compare：本地文件不被白名单拦（走到找不到文件）', () => (
+      notWhitelist(e4) && /找不到文件/.test(e4) ? true : 'error=' + e4))
+    const e5 = await errOf(() => speakerCompare.execute({ a: bili, b: missing }))
+    check('speaker_compare：B 站链接不被白名单拦（走到找不到文件）', () => (
+      notWhitelist(e5) && /找不到文件/.test(e5) ? true : 'error=' + e5))
+    const e6 = await errOf(() => speakerCompare.execute({ a: missing, b: localB, extra: [bili] }))
+    check('speaker_compare：extra 为 B 站链接不被白名单拦', () => (
+      notWhitelist(e6) && /找不到文件/.test(e6) ? true : 'error=' + e6))
+    const e7 = await errOf(() => speakerCompare.execute({ a: nonBili, b: missing, allowDirectUrl: true }))
+    check('speaker_compare：显式 allowDirectUrl 放行非 B 站直链', () => (
+      notWhitelist(e7) && /找不到文件/.test(e7) ? true : 'error=' + e7))
+    const props = (speakerCompare.parameters && speakerCompare.parameters.properties) || {}
+    check('speaker_compare 参数声明 allowDirectUrl', () => (
+      props.allowDirectUrl && props.allowDirectUrl.type === 'boolean' ? true : JSON.stringify(Object.keys(props))))
+  }
+
+  if (speakerDiarize) {
+    const e1 = await errOf(() => speakerDiarize.execute({ source: nonBili }))
+    check('speaker_diarize：source 为非 B 站 URL 被拒', () => (
+      isWhitelistError(e1) ? true : 'error=' + e1))
+    const e2 = await errOf(() => speakerDiarize.execute({ source: bili, aligned: path.join(tmp, 'nope.json') }))
+    check('speaker_diarize：B 站链接不被白名单拦（走到 aligned 校验）', () => (
+      notWhitelist(e2) && /aligned/.test(e2) ? true : 'error=' + e2))
+    const e3 = await errOf(() => speakerDiarize.execute({ source: localA, aligned: path.join(tmp, 'nope.json') }))
+    check('speaker_diarize：本地文件不被白名单拦（走到 aligned 校验）', () => (
+      notWhitelist(e3) && /aligned/.test(e3) ? true : 'error=' + e3))
+    const props = (speakerDiarize.parameters && speakerDiarize.parameters.properties) || {}
+    check('speaker_diarize 参数声明 allowDirectUrl', () => (
+      props.allowDirectUrl && props.allowDirectUrl.type === 'boolean' ? true : JSON.stringify(Object.keys(props))))
+  }
+
+  // speaker-compare HTTP 路由（页面入口）
+  {
+    const r1 = await call('POST', ROUTES.speakerCompare, { body: { a: nonBili, b: localB } })
+    check('speaker-compare 路由：a 非 B 站 URL → 400 + 白名单错误', () => (
+      r1.status === 400 && isWhitelistError((r1.json || {}).error) ? true : JSON.stringify(r1)))
+    const r2 = await call('POST', ROUTES.speakerCompare, { body: { a: localA, b: nonBili } })
+    check('speaker-compare 路由：b 非 B 站 URL → 400 + 白名单错误', () => (
+      r2.status === 400 && isWhitelistError((r2.json || {}).error) ? true : JSON.stringify(r2)))
+    const r3 = await call('POST', ROUTES.speakerCompare, { body: { a: localA, b: localB, extra: [nonBili] } })
+    check('speaker-compare 路由：extra 非 B 站 URL → 400 + 白名单错误', () => (
+      r3.status === 400 && isWhitelistError((r3.json || {}).error) ? true : JSON.stringify(r3)))
+    const r4 = await call('POST', ROUTES.speakerCompare, { body: { a: bili, b: missing } })
+    check('speaker-compare 路由：B 站链接不被白名单拦', () => (
+      r4.status === 400 && notWhitelist((r4.json || {}).error) && /找不到文件/.test(String((r4.json || {}).error))
+        ? true : JSON.stringify(r4)))
+    const r5 = await call('POST', ROUTES.speakerCompare, { body: { a: localA, b: missing } })
+    check('speaker-compare 路由：本地文件不被白名单拦', () => (
+      r5.status === 400 && notWhitelist((r5.json || {}).error) && /找不到文件/.test(String((r5.json || {}).error))
+        ? true : JSON.stringify(r5)))
+  }
+
+  // diarize HTTP 路由：用假 running 任务挡住 startDiarize，验证白名单放行路径不启动真实任务
+  {
+    const { diarizeJobs } = await import(pathToFileURL(path.join(ROOT, 'src/modules/speakers/jobs.js')).href)
+    const fakeId = 'h1-whitelist-running'
+    diarizeJobs.set(fakeId, { id: fakeId, status: 'running', source: localA })
+    try {
+      const r1 = await call('POST', ROUTES.diarize, { body: { source: nonBili } })
+      check('diarize 路由：非 B 站 URL → 400 + 白名单错误', () => (
+        r1.status === 400 && isWhitelistError((r1.json || {}).error) ? true : JSON.stringify(r1)))
+      const r2 = await call('POST', ROUTES.diarize, { body: { source: bili } })
+      check('diarize 路由：B 站链接不被白名单拦（走到已有任务 409）', () => (
+        r2.status === 409 ? true : JSON.stringify(r2)))
+      const r3 = await call('POST', ROUTES.diarize, { body: { source: localA } })
+      check('diarize 路由：本地文件不被白名单拦（走到已有任务 409）', () => (
+        r3.status === 409 ? true : JSON.stringify(r3)))
+    } finally {
+      diarizeJobs.delete(fakeId)
+    }
+  }
+
+  // prosody_analyze：compare 也必须过白名单
+  {
+    const { resolveCompareSource } = await import(pathToFileURL(path.join(ROOT, 'src/modules/prosody/tools.js')).href)
+    let e1 = ''
+    try { resolveCompareSource(nonBili, false) } catch (error) { e1 = String(error && error.message ? error.message : error) }
+    check('prosody compare：非 B 站 URL 被拒', () => (isWhitelistError(e1) ? true : 'error=' + e1))
+    let biliResolved = ''
+    try { biliResolved = resolveCompareSource(bili, false) } catch (error) { biliResolved = 'ERR:' + error.message }
+    check('prosody compare：B 站链接放行', () => (biliResolved === bili ? true : biliResolved))
+    let localResolved = ''
+    try { localResolved = resolveCompareSource(localA, false) } catch (error) { localResolved = 'ERR:' + error.message }
+    check('prosody compare：本地文件放行', () => (localResolved === localA ? true : localResolved))
+    let e2 = ''
+    try { resolveCompareSource(missing, false) } catch (error) { e2 = String(error && error.message ? error.message : error) }
+    check('prosody compare：本地文件不存在时给出明确错误', () => (
+      notWhitelist(e2) && /找不到 compare 本地文件/.test(e2) ? true : 'error=' + e2))
+    let e3 = ''
+    try { resolveCompareSource(nonBili, true) } catch (error) { e3 = String(error && error.message ? error.message : error) }
+    check('prosody compare：显式 allowDirectUrl 放行非 B 站直链', () => (e3 === '' ? true : 'error=' + e3))
+
+    if (prosody) {
+      const e4 = await errOf(() => prosody.execute({ source: localA, compare: nonBili }))
+      check('prosody_analyze.execute：compare 为非 B 站 URL 被拒', () => (
+        isWhitelistError(e4) ? true : 'error=' + e4))
+      const e5 = await errOf(() => prosody.execute({ source: localA, compare: missing }))
+      check('prosody_analyze.execute：compare 本地文件不被白名单拦（走到找不到文件）', () => (
+        notWhitelist(e5) && /找不到 compare 本地文件/.test(e5) ? true : 'error=' + e5))
+    }
+  }
+
+  try { rmSync(tmp, { recursive: true, force: true }) } catch { /* 忽略 */ }
+}
+
+// ---------------------------------------------------------------------
+// H6 /install-deps 失败响应要带 error（前端 api.js 统一读 error）
+// ---------------------------------------------------------------------
+console.log('\n=== H6 /install-deps 失败响应包含 error ===')
+{
+  const healthRouteSrc = readFileSync(path.join(ROOT, 'src/host/routes/health.js'), 'utf8')
+  const start = healthRouteSrc.indexOf('register(ROUTES.installDeps')
+  const end = healthRouteSrc.indexOf('register(', start + 10)
+  const block = start >= 0 ? healthRouteSrc.slice(start, end > start ? end : start + 3000) : ''
+  check('找得到 installDeps 路由源码', () => (block ? true : '没找到 register(ROUTES.installDeps'))
+  check('install-deps 失败响应同时带 error 字段', () => (
+    /if\s*\(!ok\)\s*payload\.error\s*=/.test(block) ? true : '失败分支没有设置 payload.error'))
+  check('install-deps 成功响应仍保留 ok/installed/message', () => (
+    /ok,/.test(block) && /installed:\s*ok/.test(block) && /\bmessage,/.test(block)
+      ? true : '成功响应字段被改动'))
+}
+
+// ---------------------------------------------------------------------
 // 同类错误全量扫：配置包装函数被当成值用（没加括号）
 //
 // 这一类 bug 的共同点：语法合法、`node --check` 通过、跑起来不报错，
@@ -1763,6 +1923,209 @@ console.log('\n=== B3 模型下载源：多文件 / 内置 ModelScope 镜像 / �
   else process.env.XIYOUNG_MODEL_MIRROR = savedMirror
 }
 
+// ---------------------------------------------------------------------
+// H2 SenseVoice 官方 tar 兜底（带顶层目录） + M10 tar 解包安全 / 整包大小上限
+//
+// 用 Node 直接造一个合法 tar.gz（不下载 163MB），再用真实 Python 解包。
+// ---------------------------------------------------------------------
+console.log('\n=== H2/M10 模型整包：SenseVoice 顶层目录兜底 + tar 安全校验 ===')
+{
+  const { materializeModel, extractTarArchive, archiveSizeLimit } = await import(
+    pathToFileURL(path.join(ROOT, 'src/host/routes/health.js')).href)
+  const { DOWNLOADABLE_MODELS } = await import(
+    pathToFileURL(path.join(ROOT, 'src/modules/maintenance/download-models.js')).href)
+  const { gzipSync } = await import('node:zlib')
+  const { createHash } = await import('node:crypto')
+  const { readdirSync } = await import('node:fs')
+  const sha = (data) => createHash('sha256').update(data).digest('hex')
+
+  const makeTarGz = (entries) => {
+    const blocks = []
+    for (const entry of entries) {
+      const data = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(String(entry.data), 'utf8')
+      const header = Buffer.alloc(512)
+      header.write(entry.name, 0, 100, 'utf8')
+      header.write('0000644\0', 100, 8, 'ascii')
+      header.write('0000000\0', 108, 8, 'ascii')
+      header.write('0000000\0', 116, 8, 'ascii')
+      header.write(data.length.toString(8).padStart(11, '0') + '\0', 124, 12, 'ascii')
+      header.write('00000000000\0', 136, 12, 'ascii')
+      header.fill(0x20, 148, 156)
+      header.write('0', 156, 1, 'ascii')
+      header.write('ustar\0', 257, 6, 'ascii')
+      header.write('00', 263, 2, 'ascii')
+      let sum = 0
+      for (let i = 0; i < 512; i += 1) sum += header[i]
+      header.write(sum.toString(8).padStart(6, '0') + '\0 ', 148, 8, 'ascii')
+      blocks.push(header)
+      if (data.length) {
+        blocks.push(data)
+        const pad = (512 - (data.length % 512)) % 512
+        if (pad) blocks.push(Buffer.alloc(pad))
+      }
+    }
+    blocks.push(Buffer.alloc(1024))
+    return gzipSync(Buffer.concat(blocks))
+  }
+
+  // 找一个真的能跑的 Python（Windows 上 PATH 里的 python 可能只是商店占位符）
+  const pyCandidates = [
+    process.env.XIYOUNG_PYTHON,
+    path.join(osHomedir(), '.dsh', 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'python', 'python.exe'),
+    path.join(osHomedir(), '.dsh', 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies', 'python', 'bin', 'python3'),
+    'python3',
+    'python',
+  ].filter(Boolean)
+  let realPython = null
+  for (const candidate of pyCandidates) {
+    const probe = spawnSync(candidate, ['-c', 'import tarfile'], { stdio: 'ignore', windowsHide: true })
+    if (probe.status === 0) { realPython = candidate; break }
+  }
+  check('找到可用 Python 以跑真实 tar 解包测试', () => (realPython ? true : '没有可用 Python'))
+
+  check('archive 大小上限：SenseVoice 163MB → 约 326MB（2 倍）', () => {
+    const limit = archiveSizeLimit(DOWNLOADABLE_MODELS.sensevoice.archive)
+    return limit === 163 * 1024 * 1024 * 2 ? true : 'limit=' + limit
+  })
+
+  if (realPython) {
+    const root = mkdtempSync(path.join(tmpdir(), 'xiyoungtools-tar-'))
+    const sv = DOWNLOADABLE_MODELS.sensevoice
+
+    // ---- H2：官方 tar 带顶层目录，解包后应递归找到并搬平到目标目录 ----
+    const svDir = path.join(root, 'sensevoice')
+    mkdirSync(svDir)
+    const svTar = makeTarGz([
+      { name: 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/model.int8.onnx', data: 'hello' },
+      { name: 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/tokens.txt', data: 'abc' },
+      { name: 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/README.md', data: 'ignored' },
+    ])
+    const svSpec = {
+      ...sv,
+      to: () => svDir,
+      files: sv.files.map((f) => ({
+        ...f,
+        size: f.name === 'model.int8.onnx' ? 5 : 3,
+        sha256: sha(f.name === 'model.int8.onnx' ? 'hello' : 'abc'),
+      })),
+      archive: { ...sv.archive, sha256: sha(svTar), size: null },
+    }
+    const svResult = await materializeModel('sensevoice', svSpec, {
+      dir: svDir,
+      fetchImpl: async (url) => {
+        if (String(url).includes('modelscope.cn')) return new Response('down', { status: 503 })
+        if (String(url) === sv.archive.official[0]) return new Response(svTar, { status: 200 })
+        return new Response('nope', { status: 404 })
+      },
+      extractArchive: (tarPath, dir) => extractTarArchive(tarPath, dir, svSpec.archive, realPython),
+    })
+    check('H2 SenseVoice 官方 tar 带顶层目录 → 解包后搬平成功', () => (
+      svResult.ok === true
+        && svResult.files.length === 2
+        && svResult.files.every((f) => f.fromArchive === true)
+        && readFileSync(path.join(svDir, 'model.int8.onnx'), 'utf8') === 'hello'
+        && readFileSync(path.join(svDir, 'tokens.txt'), 'utf8') === 'abc'
+        ? true : JSON.stringify({ svResult, files: readdirSync(svDir) })))
+    check('H2 解包临时目录已清理，多余文件不落盘', () => (
+      readdirSync(svDir).sort().join(',') === 'model.int8.onnx,tokens.txt'
+        ? true : readdirSync(svDir).join(',')))
+
+    // ---- M10：恶意 ../ 成员必须被拒绝，且不能写到目标目录外 ----
+    const evilRoot = path.join(root, 'evil')
+    const evilDir = path.join(evilRoot, 'out')
+    mkdirSync(evilDir, { recursive: true })
+    const evilTar = path.join(evilRoot, 'evil.tar.gz')
+    writeFileSync(evilTar, makeTarGz([{ name: '../evil.txt', data: 'pwn' }]))
+    let evilErr = ''
+    try {
+      await extractTarArchive(evilTar, evilDir, { sizeMB: 163 }, realPython)
+    } catch (error) {
+      evilErr = String(error && error.message ? error.message : error)
+    }
+    check('M10 恶意 ../ tar 成员被拒绝', () => (
+      /不安全|逃逸/.test(evilErr) ? true : 'error=' + evilErr))
+    check('M10 恶意成员没有写到目标目录外', () => (
+      !existsSync(path.join(evilRoot, 'evil.txt')) && !existsSync(path.join(evilDir, 'evil.txt'))
+        ? true : '逃逸文件被创建了'))
+
+    // ---- M10：解包总大小超过上限也要拒绝 ----
+    const bombDir = path.join(root, 'bomb')
+    mkdirSync(bombDir)
+    const bombTar = path.join(root, 'bomb.tar.gz')
+    writeFileSync(bombTar, makeTarGz([{ name: 'a.txt', data: 'hello' }]))
+    let bombErr = ''
+    try {
+      // 故意把上限设得极小（sizeMB ≈ 1 字节 → 解包上限 4 字节 < 5 字节成员）
+      await extractTarArchive(bombTar, bombDir, { sizeMB: 0.000001 }, realPython)
+    } catch (error) {
+      bombErr = String(error && error.message ? error.message : error)
+    }
+    check('M10 tar 解包总量超限被拒绝', () => (
+      /超过上限/.test(bombErr) ? true : 'error=' + bombErr))
+
+    // ---- M10：整包下载超过大小上限（不落盘、不留 .part） ----
+    const capDir = path.join(root, 'cap')
+    mkdirSync(capDir)
+    const capModel = {
+      name: 'cap',
+      to: () => capDir,
+      files: [{ name: 'model.int8.onnx', urls: ['https://ms.example.com/model.int8.onnx'], official: [], size: 5, sha256: sha('hello') }],
+      archive: {
+        name: 'cap.tar.gz',
+        urls: [],
+        official: ['https://gh.example.com/cap.tar.gz'],
+        size: null,
+        sizeMB: 0.001, // 上限 ≈ 2097 字节
+        sha256: null,
+        after: 'tar',
+      },
+    }
+    const capResult = await materializeModel('cap', capModel, {
+      dir: capDir,
+      fetchImpl: async (url) => {
+        if (String(url).includes('modelscope.cn')) return new Response('no', { status: 503 })
+        return new Response(Buffer.alloc(4096, 1), { status: 200 })
+      },
+    })
+    check('M10 archive 下载超过大小上限被拒绝并清理临时文件', () => (
+      capResult.ok === false
+        && /超过上限/.test(JSON.stringify(capResult.errors))
+        && globSync('*.part', { cwd: capDir }).length === 0
+        && !existsSync(path.join(capDir, 'cap.tar.gz'))
+        ? true : JSON.stringify(capResult)))
+
+    // ---- pyannoteSeg 现有 moves 保持：真实 tar 解包 + 改名，不留下 int8 ----
+    const pyDir = path.join(root, 'pyannote')
+    mkdirSync(pyDir)
+    const pyTar = makeTarGz([
+      { name: 'sherpa-onnx-pyannote-segmentation-3-0/model.onnx', data: 'hello' },
+      { name: 'sherpa-onnx-pyannote-segmentation-3-0/model.int8.onnx', data: 'x' },
+    ])
+    const pySpec = {
+      ...DOWNLOADABLE_MODELS.pyannoteSeg,
+      to: () => pyDir,
+      files: [{ ...DOWNLOADABLE_MODELS.pyannoteSeg.files[0], size: 5, sha256: sha('hello') }],
+      archive: { ...DOWNLOADABLE_MODELS.pyannoteSeg.archive, sha256: sha(pyTar), size: null },
+    }
+    const pyResult = await materializeModel('pyannoteSeg', pySpec, {
+      dir: pyDir,
+      fetchImpl: async (url) => {
+        if (String(url).includes('modelscope.cn')) return new Response('down', { status: 503 })
+        if (String(url).endsWith('.tar.bz2')) return new Response(pyTar, { status: 200 })
+        return new Response('nope', { status: 404 })
+      },
+      extractArchive: (tarPath, dir) => extractTarArchive(tarPath, dir, pySpec.archive, realPython),
+    })
+    check('pyannoteSeg moves 保持：真实 tar 解包后只留改名文件', () => (
+      pyResult.ok === true
+        && readFileSync(path.join(pyDir, 'pyannote-segmentation-3-0.onnx'), 'utf8') === 'hello'
+        && readdirSync(pyDir).sort().join(',') === 'pyannote-segmentation-3-0.onnx'
+        ? true : JSON.stringify({ pyResult, files: readdirSync(pyDir) })))
+
+    try { rmSync(root, { recursive: true, force: true }) } catch { /* 忽略 */ }
+  }
+}
+
 console.log('\n=== B13 config.json 带 UTF-8 BOM 也能读 ===')
 {
   const cfgPath = process.env.XIYOUNG_CONFIG
@@ -1798,9 +2161,12 @@ console.log('\n=== B8 dsh 只支持文字：doctor 的 dshModel / 视频逐帧�
     const v = await doctor.execute({})
     const dsh = (v.dependencies || {}).dshModel || {}
     const h = await collectHealth()
-    check('dshModel.ok 仍表示文字模型可用', () => (
-      dsh.ok === Boolean(h.dshLlmAvailable && Array.isArray(h.dshModels) && h.dshModels.length > 0)
-        ? true : 'ok=' + dsh.ok))
+    const providerNow = String(((await call('GET', '/xiyoungtools/config')).json.config.model || {}).provider || '').toLowerCase()
+    check('dshModel.ok 只在当前后端是 DSH 且能列出模型时为 true（M14）', () => {
+      const want = Boolean(h.dshLlmAvailable && Array.isArray(h.dshModels) && h.dshModels.length > 0
+        && providerNow === 'dsh')
+      return dsh.ok === want ? true : 'ok=' + dsh.ok + ' 期望 ' + want + ' provider=' + providerNow
+    })
     check('dshModel 不再把视频/画面列为能力', () => {
       const blocks = (dsh.blocks || []).map(String)
       if (blocks.some((b) => /视频|逐帧|画面|图片/.test(b))) {
@@ -1828,26 +2194,51 @@ console.log('\n=== B8 dsh 只支持文字：doctor 的 dshModel / 视频逐帧�
     // provider=openai：配了 host/name 视为可用（前提 ffmpeg+ytdlp 都在）
     await setProvider('openai')
     const vOpenai = await doctor.execute({})
-    check('provider=openai 时「视频逐帧观看」按 host/model 判断', () => {
-      const want = Boolean(vOpenai.dependencies.ffmpeg.ok) && Boolean(vOpenai.dependencies.ytdlp.ok)
+    const ocfg = ((await call('GET', '/xiyoungtools/config')).json.config.model || {})
+    check('provider=openai 时「视频逐帧观看」按 host/model 判断（本地文件不要求 yt-dlp）', () => {
+      const want = Boolean(vOpenai.dependencies.ffmpeg.ok) && Boolean(ocfg.host && ocfg.name)
       return vOpenai.features['视频逐帧观看'] === want
         ? true : '实际 ' + JSON.stringify(vOpenai.features['视频逐帧观看']) + ' 期望 ' + want
+    })
+    check('provider=openai 时「视频链接观看」才要求 yt-dlp', () => {
+      const want = Boolean(vOpenai.dependencies.ffmpeg.ok) && Boolean(vOpenai.dependencies.ytdlp.ok)
+        && Boolean(ocfg.host && ocfg.name)
+      return vOpenai.features['视频链接观看'] === want
+        ? true : '实际 ' + JSON.stringify(vOpenai.features['视频链接观看']) + ' 期望 ' + want
     })
 
     // provider=ollama：仍按 ollamaOK
     await setProvider('ollama')
     const vOllama = await doctor.execute({})
-    check('provider=ollama 时「视频逐帧观看」仍按 ollamaOK', () => {
-      const want = Boolean(vOllama.dependencies.ffmpeg.ok)
-        && Boolean(vOllama.dependencies.ytdlp.ok)
-        && Boolean(vOllama.dependencies.ollama.ok)
+    const hOllama = await collectHealth()
+    check('provider=ollama 时「视频逐帧观看」按 ollamaOK（本地文件不要求 yt-dlp）', () => {
+      const want = Boolean(vOllama.dependencies.ffmpeg.ok) && Boolean(vOllama.dependencies.ollama.ok)
       return vOllama.features['视频逐帧观看'] === want
         ? true : '实际 ' + JSON.stringify(vOllama.features['视频逐帧观看']) + ' 期望 ' + want
     })
-    check('features 其他项不变（片段截取 / 韵律分析）', () => (
+    check('provider=ollama 时「视频链接观看」还要求 yt-dlp', () => {
+      const want = Boolean(vOllama.dependencies.ffmpeg.ok) && Boolean(vOllama.dependencies.ytdlp.ok)
+        && Boolean(vOllama.dependencies.ollama.ok)
+      return vOllama.features['视频链接观看'] === want
+        ? true : '实际 ' + JSON.stringify(vOllama.features['视频链接观看']) + ' 期望 ' + want
+    })
+    check('features：片段截取只要求 ffmpeg', () => (
       vOllama.features['片段截取'] === Boolean(vOllama.dependencies.ffmpeg.ok)
-        && vOllama.features['韵律分析'] === (Boolean(vOllama.dependencies.ffmpeg.ok) && Boolean(vOllama.dependencies.python.ok))
         ? true : JSON.stringify(vOllama.features)))
+    check('features：韵律分析要求 ffmpeg+python+numpy/scipy/librosa/soundfile（M5）', () => {
+      const pd = hOllama.pythonDeps || {}
+      const depsOK = ['numpy', 'scipy', 'librosa', 'soundfile'].every((k) => Boolean(pd[k] && pd[k].ok))
+      const want = Boolean(vOllama.dependencies.ffmpeg.ok) && Boolean(vOllama.dependencies.python.ok) && depsOK
+      return vOllama.features['韵律分析'] === want
+        ? true : '实际 ' + JSON.stringify(vOllama.features['韵律分析']) + ' 期望 ' + want
+        + ' deps=' + JSON.stringify(Object.fromEntries(['numpy', 'scipy', 'librosa', 'soundfile'].map((k) => [k, Boolean(pd[k] && pd[k].ok)])))
+    })
+    check('features：声纹比对接受 CAM++ 或 resemblyzer（M5）', () => {
+      const want = Boolean(vOllama.dependencies.python.ok)
+        && (Boolean(hOllama.speakerModelAvailable) || Boolean(hOllama.modelFiles && hOllama.modelFiles.campplus))
+      return vOllama.features['声纹比对'] === want
+        ? true : '实际 ' + JSON.stringify(vOllama.features['声纹比对']) + ' 期望 ' + want
+    })
     await setProvider('ollama')
   }
 }
@@ -2085,6 +2476,424 @@ console.log('\n=== B11 toolbox_job：按任务取消 ===')
   for (const id of cleanup.analyzeJobs) analyzeJobs.delete(id)
   for (const id of cleanup.clips) clips.delete(id)
   try { rmSync(path.join(HOME, 'runs', 'test-cancel-disk'), { recursive: true, force: true }) } catch { /* 忽略 */ }
+}
+
+// ---------------------------------------------------------------------------
+// 2026-12-30 审查修复回归（M1/M2/M3/M4/M6/M7/M9/M10/M12/M13/M14）
+// ---------------------------------------------------------------------------
+console.log('\n=== M1 HTTP 取消统一走 cancelJob ===')
+{
+  const { jobs, finalize } = await import(pathToFileURL(path.join(ROOT, 'src/core/jobs.js')).href)
+  const { prosodies, finishProsody } = await import(pathToFileURL(path.join(ROOT, 'src/modules/prosody/jobs.js')).href)
+  const { clips, finishClip } = await import(pathToFileURL(path.join(ROOT, 'src/modules/media-clip/jobs.js')).href)
+  const makeDir = (root, id) => {
+    const dir = path.join(HOME, root, id)
+    mkdirSync(dir, { recursive: true })
+    return dir
+  }
+  const counter = () => ({ kills: 0, ends: 0 })
+  const makeChild = (c) => ({ kill() { c.kills += 1 } })
+  const makeStream = (c) => ({ end() { c.ends += 1 } })
+  const base = (id, outDir, extra) => Object.assign({
+    id, outDir, status: 'running', stage: '运行中', createdAt: Date.now(), endedAt: null,
+    error: null, log: [], child: null, logStream: null, finalized: false,
+  }, extra || {})
+  const cases = [
+    { kind: 'video', route: '/xiyoungtools/cancel', map: jobs, root: 'runs', meta: 'job.json' },
+    { kind: 'prosody', route: '/xiyoungtools/prosody-cancel', map: prosodies, root: 'prosody', meta: 'job.json' },
+    { kind: 'clip', route: '/xiyoungtools/clip-cancel', map: clips, root: 'clips', meta: 'clip.json' },
+  ]
+  for (const c of cases) {
+    const id = 'test-m1-' + c.kind
+    const cnt = counter()
+    const job = base(id, makeDir(c.root, id), {
+      kind: c.kind, source: 'x.wav', child: makeChild(cnt), logStream: makeStream(cnt),
+    })
+    c.map.set(id, job)
+    const r = await call('POST', c.route, { body: { id } })
+    check('M1 ' + c.kind + '：HTTP 取消返回 200 + ok/cancelled/status', () => (
+      r.status === 200 && r.json && r.json.ok === true && r.json.cancelled === true && r.json.status === 'cancelled'
+        ? true : r.status + ' ' + JSON.stringify(r.json)))
+    check('M1 ' + c.kind + '：状态钉成 cancelled/已取消/finalized，子进程与日志流已收', () => (
+      job.status === 'cancelled' && job.cancelled === true && job.stage === '已取消'
+        && job.finalized === true && job.error === '用户取消' && cnt.kills === 1 && cnt.ends === 1
+        ? true : JSON.stringify({ status: job.status, stage: job.stage, cancelled: job.cancelled, finalized: job.finalized, error: job.error, kills: cnt.kills, ends: cnt.ends })))
+    check('M1 ' + c.kind + '：meta 写回 cancelled', () => {
+      let meta = null
+      try { meta = JSON.parse(readFileSync(path.join(job.outDir, c.meta), 'utf8')) } catch { meta = null }
+      return meta && meta.status === 'cancelled' ? true : JSON.stringify(meta)
+    })
+    check('M1 ' + c.kind + '：取消后 finish/finalize 不改回 done/error', () => {
+      if (c.kind === 'video') finalize(job, 0)
+      else if (c.kind === 'prosody') finishProsody(job, 0)
+      else finishClip(job)
+      return job.status === 'cancelled' && job.stage === '已取消' ? true : job.status + '/' + job.stage
+    })
+    const again = await call('POST', c.route, { body: { id } })
+    check('M1 ' + c.kind + '：再次取消返回 400 且状态不变', () => (
+      again.status === 400 && job.status === 'cancelled' ? true : again.status + '/' + job.status))
+    c.map.delete(id)
+    rmSync(job.outDir, { recursive: true, force: true })
+  }
+}
+
+console.log('\n=== M2 重启后 cancelled 状态保留 ===')
+{
+  const { jobs, loadHistory } = await import(pathToFileURL(path.join(ROOT, 'src/core/jobs.js')).href)
+  const { prosodies, loadProsodies } = await import(pathToFileURL(path.join(ROOT, 'src/modules/prosody/jobs.js')).href)
+  const { clips, loadClips } = await import(pathToFileURL(path.join(ROOT, 'src/modules/media-clip/jobs.js')).href)
+  const { analyzeJobs, loadAnalyzes } = await import(pathToFileURL(path.join(ROOT, 'src/modules/toolbox/analyze.js')).href)
+  const { diarizeJobs, loadDiarizes } = await import(pathToFileURL(path.join(ROOT, 'src/modules/speakers/jobs.js')).href)
+  const mk = (root, id, files) => {
+    const dir = path.join(HOME, root, id)
+    mkdirSync(dir, { recursive: true })
+    for (const [name, content] of Object.entries(files || {})) {
+      const full = path.join(dir, name)
+      mkdirSync(path.dirname(full), { recursive: true })
+      writeFileSync(full, typeof content === 'string' ? content : JSON.stringify(content), 'utf8')
+    }
+    return dir
+  }
+  const cleanups = []
+
+  {
+    const id = 'test-m2-prosody'
+    const dir = mk('prosody', id, {
+      'job.json': { id, source: 'a.wav', status: 'cancelled', error: '用户取消', createdAt: 1 },
+      'prosody.json': { summary: { duration: 1 } },
+    })
+    loadProsodies()
+    const job = prosodies.get(id)
+    check('M2 prosody：有产物但 meta=cancelled 仍是 cancelled/已取消', () => (
+      job && job.status === 'cancelled' && job.stage === '已取消' && job.error === '用户取消'
+        ? true : JSON.stringify(job && { status: job.status, stage: job.stage, error: job.error })))
+    cleanups.push(() => { prosodies.delete(id); rmSync(dir, { recursive: true, force: true }) })
+  }
+  {
+    const id = 'test-m2-clip'
+    const dir = mk('clips', id, {
+      'clip.json': { id, source: 'a.mp4', status: 'cancelled', error: '用户取消' },
+      'out.mp4': 'x',
+    })
+    loadClips()
+    const job = clips.get(id)
+    check('M2 clip：有成品但 meta=cancelled 仍是 cancelled/已取消', () => (
+      job && job.status === 'cancelled' && job.stage === '已取消'
+        ? true : JSON.stringify(job && { status: job.status, stage: job.stage })))
+    cleanups.push(() => { clips.delete(id); rmSync(dir, { recursive: true, force: true }) })
+  }
+  {
+    const id = 'test-m2-analyze'
+    const dir = mk('analyze', id, {
+      'job.json': { id, source: 'a.mp4', status: 'cancelled', error: '用户取消' },
+      'audio/prosody.json': { summary: { duration: 1 } },
+    })
+    loadAnalyzes()
+    const job = analyzeJobs.get(id)
+    check('M2 analyze：取消前已有音频产物也不能标 done', () => (
+      job && job.status === 'cancelled' && job.stage === '已取消'
+        ? true : JSON.stringify(job && { status: job.status, stage: job.stage })))
+    cleanups.push(() => { analyzeJobs.delete(id); rmSync(dir, { recursive: true, force: true }) })
+  }
+  {
+    const id = 'test-m2-video'
+    const dir = mk('runs', id, {
+      'job.json': { id, url: 'x', status: 'cancelled', error: '用户取消' },
+      'report.md': '# r',
+    })
+    loadHistory()
+    const job = jobs.get(id)
+    check('M2 video：有 report.md 但 meta=cancelled 仍是 cancelled/已取消', () => (
+      job && job.status === 'cancelled' && job.stage === '已取消'
+        ? true : JSON.stringify(job && { status: job.status, stage: job.stage })))
+    cleanups.push(() => { jobs.delete(id); rmSync(dir, { recursive: true, force: true }) })
+  }
+  {
+    const id = 'test-m2-diarize'
+    const dir = mk('diarize', id, {
+      'job.json': { id, source: 'a.wav', status: 'cancelled', error: '用户取消' },
+      'diarization.json': { speakerCount: 2 },
+    })
+    loadDiarizes()
+    const job = diarizeJobs.get(id)
+    check('M2 diarize：有产物但 meta=cancelled 仍是 cancelled/已取消', () => (
+      job && job.status === 'cancelled' && job.stage === '已取消'
+        ? true : JSON.stringify(job && { status: job.status, stage: job.stage })))
+    cleanups.push(() => { diarizeJobs.delete(id); rmSync(dir, { recursive: true, force: true }) })
+  }
+  for (const fn of cleanups) fn()
+}
+
+console.log('\n=== M3 图片分析重启后按 image/image.json 判 done ===')
+{
+  const { analyzeJobs, loadAnalyzes } = await import(pathToFileURL(path.join(ROOT, 'src/modules/toolbox/analyze.js')).href)
+  const id = 'test-m3-image'
+  const dir = path.join(HOME, 'analyze', id)
+  mkdirSync(path.join(dir, 'image'), { recursive: true })
+  writeFileSync(path.join(dir, 'job.json'), JSON.stringify({ id, source: 'a.png' }), 'utf8')
+  writeFileSync(path.join(dir, 'image', 'image.json'), JSON.stringify({ ok: true, description: 'x' }), 'utf8')
+  loadAnalyzes()
+  const job = analyzeJobs.get(id)
+  check('M3 图片任务重启后 loadAnalyzes 判 done', () => (
+    job && job.status === 'done' && job.stage === '已完成'
+      ? true : JSON.stringify(job && { status: job.status, stage: job.stage })))
+  analyzeJobs.delete(id)
+  rmSync(dir, { recursive: true, force: true })
+}
+
+console.log('\n=== M4 diarize 历史恢复 ===')
+{
+  const { diarizeJobs, loadDiarizes } = await import(pathToFileURL(path.join(ROOT, 'src/modules/speakers/jobs.js')).href)
+  const id = 'test-m4-diarize'
+  const dir = path.join(HOME, 'diarize', id)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(path.join(dir, 'job.json'), JSON.stringify({ id, source: 'a.wav', status: 'done', createdAt: 123 }), 'utf8')
+  writeFileSync(path.join(dir, 'diarization.json'), JSON.stringify({
+    speakerCount: 2, resultStatus: { version: 'diarize-v1', reason: 'raw_candidate' },
+  }), 'utf8')
+  writeFileSync(path.join(dir, 'job.log'), 'line1\nline2\n', 'utf8')
+  loadDiarizes()
+  const job = diarizeJobs.get(id)
+  check('M4 loadDiarizes 恢复历史（done + speakerCount + log）', () => (
+    job && job.status === 'done' && job.stage === '已完成' && job.speakerCount === 2
+      && job.log.length === 2 && job.source === 'a.wav'
+      ? true : JSON.stringify(job && { status: job.status, stage: job.stage, speakerCount: job.speakerCount, log: job.log, source: job.source })))
+  const list = await call('GET', '/xiyoungtools/diarizes')
+  check('M4 GET /diarizes 重启后能列出历史', () => (
+    list.status === 200 && Array.isArray(list.json.diarizes) && list.json.diarizes.some((d) => d.id === id)
+      ? true : JSON.stringify(((list.json && list.json.diarizes) || []).map((d) => d.id))))
+  diarizeJobs.delete(id)
+  rmSync(dir, { recursive: true, force: true })
+}
+
+console.log('\n=== M6 /_selfcheck 校验来源/Content-Type 与 maxTokens 上限 ===')
+{
+  const handler = routes.get('/xiyoungtools/_selfcheck')
+  const rawCall = async (headers, body) => {
+    const res = makeRes()
+    const chunks = body === undefined ? [] : [Buffer.from(JSON.stringify(body), 'utf8')]
+    const req = {
+      method: 'POST',
+      url: 'http://127.0.0.1/xiyoungtools/_selfcheck',
+      headers,
+      on(event, cb) {
+        if (event === 'data') chunks.forEach(cb)
+        if (event === 'end') cb()
+        return req
+      },
+      destroy() {},
+    }
+    await handler(req, res)
+    let json = null
+    try { json = JSON.parse(res.body) } catch { /* 非 JSON */ }
+    return { status: res.statusCode, json }
+  }
+  const badOrigin = await rawCall({ origin: 'http://evil.example', 'content-type': 'application/json' }, {})
+  check('M6 非法 origin 返回 403', () => (badOrigin.status === 403 ? true : badOrigin.status))
+  const badType = await rawCall({ origin: 'http://127.0.0.1:52403', 'content-type': 'text/plain' }, {})
+  check('M6 非 JSON Content-Type 返回 415', () => (badType.status === 415 ? true : badType.status))
+
+  // 用假的 DSH llm 捕获实际传入的 maxTokens（不真调模型）
+  const { setDshLlm, _dshModelsCache } = await import(pathToFileURL(path.join(ROOT, 'src/core/models.js')).href)
+  const seen = []
+  setDshLlm({
+    stream(options) {
+      seen.push(options.maxTokens)
+      return (async function* () { yield { type: 'finish', reason: { kind: 'done' } } })()
+    },
+    async listProviders() { return [] },
+    async listModels() { return [] },
+    async resolveModelInfo() { return {} },
+  })
+  const capped = await rawCall({ origin: 'http://127.0.0.1:52403', 'content-type': 'application/json' }, { prompt: 'x', maxTokens: 999999 })
+  check('M6 maxTokens 被夹到上限 8000（3 次调用都 ≤ 8000）', () => (
+    capped.status === 200 && capped.json && capped.json.ok === true && capped.json.maxTokens === 8000
+      && seen.length === 3 && seen.every((n) => n <= 8000)
+      ? true : JSON.stringify({ status: capped.status, json: capped.json && { ok: capped.json.ok, maxTokens: capped.json.maxTokens, error: capped.json.error }, seen })))
+  setDshLlm(null)
+  _dshModelsCache.value = null
+  _dshModelsCache.at = 0
+}
+
+console.log('\n=== M7 /clip 并发守卫 ===')
+{
+  const { clips } = await import(pathToFileURL(path.join(ROOT, 'src/modules/media-clip/jobs.js')).href)
+  const id = 'test-m7-running-clip'
+  const dir = path.join(HOME, 'clips', id)
+  mkdirSync(dir, { recursive: true })
+  const running = {
+    id, outDir: dir, status: 'running', stage: '截取', createdAt: Date.now(),
+    log: [], child: null, logStream: null, finalized: false,
+  }
+  clips.set(id, running)
+  const beforeKeys = new Set(clips.keys())
+  const r = await call('POST', '/xiyoungtools/clip', { body: { source: LABELS, start: 0, duration: 1 } })
+  check('M7 已有截取在跑时 /clip 返回 409 + clipId', () => (
+    r.status === 409 && r.json && r.json.clipId === id ? true : r.status + ' ' + JSON.stringify(r.json)))
+  check('M7 409 时没有再启动新任务（clips 里没有新增条目）', () => {
+    const added = [...clips.keys()].filter((k) => !beforeKeys.has(k))
+    return added.length === 0 ? true : '新增了 ' + added.join(',')
+  })
+  clips.delete(id)
+  rmSync(dir, { recursive: true, force: true })
+}
+
+console.log('\n=== M9 toolbox_analyze.prompt 传进 startAnalyze ===')
+{
+  check('M9 execute 把 args.prompt 传给 startAnalyze', () => (
+    /prompt:\s*args && args\.prompt/.test(HOST_SRC) ? true : '没找到 prompt 传递'))
+  const analyzeTool = toolsSeen.find((d) => d.name === 'toolbox_analyze')
+  check('M9 toolbox_analyze 声明了 prompt 参数', () => (
+    analyzeTool && analyzeTool.parameters && analyzeTool.parameters.properties && analyzeTool.parameters.properties.prompt
+      ? true : '缺 prompt'))
+}
+
+console.log('\n=== M10 cache-clean maxAgeDays 对 clips 默认保留成品 ===')
+{
+  const mkOldClip = (id) => {
+    const dir = path.join(HOME, 'clips', id)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(path.join(dir, 'clip.json'), JSON.stringify({ id, status: 'done' }), 'utf8')
+    writeFileSync(path.join(dir, 'out.mp4'), Buffer.alloc(64))
+    writeFileSync(path.join(dir, 'source.mp4'), Buffer.alloc(128))
+    const old = new Date(Date.now() - 10 * 86400000)
+    utimesSync(dir, old, old)
+    return dir
+  }
+  const keepDir = mkOldClip('test-m10-keep')
+  await call('POST', '/xiyoungtools/cache-clean', { body: { kind: 'clips', maxAgeDays: 7 } })
+  check('M10 maxAgeDays 清理 clips 时默认保留成品 mp4', () => (
+    existsSync(path.join(keepDir, 'out.mp4')) ? true : '成品被删了'))
+  check('M10 maxAgeDays 仍清掉 clips 的中间产物 source.mp4', () => (
+    !existsSync(path.join(keepDir, 'source.mp4')) ? true : 'source.mp4 还在'))
+  const dropDir = mkOldClip('test-m10-drop')
+  const r2 = await call('POST', '/xiyoungtools/cache-clean', { body: { kind: 'clips', maxAgeDays: 7, includeOutputs: true } })
+  check('M10 includeOutputs=true 时 maxAgeDays 才删整个 clips 目录', () => (
+    !existsSync(dropDir) && r2.json.removedJobs === 1
+      ? true : JSON.stringify({ exists: existsSync(dropDir), removedJobs: r2.json && r2.json.removedJobs })))
+  rmSync(keepDir, { recursive: true, force: true })
+}
+
+console.log('\n=== M13 labels.json 带 UTF-8 BOM 可读、损坏仍拒绝 ===')
+{
+  const archived = readFileSync(LABELS, 'utf8')
+  writeFileSync(LABELS, '\uFEFF' + '[{"id":"bom-1","label":"催","note":"x"}]', 'utf8')
+  const get = await call('GET', '/xiyoungtools/labels')
+  check('M13 带 BOM 的 labels.json 能读出（count=1）', () => (
+    get.status === 200 && get.json && get.json.count === 1 && get.json.labels[0].id === 'bom-1'
+      ? true : get.status + ' ' + JSON.stringify(get.json && { count: get.json.count, error: get.json.error })))
+  const post = await call('POST', '/xiyoungtools/labels', { body: { note: 'BOM 后新增' } })
+  check('M13 带 BOM 时 POST 新增成功且写入 2 条', () => {
+    const list = JSON.parse(readFileSync(LABELS, 'utf8'))
+    return post.status === 200 && Array.isArray(list) && list.length === 2
+      ? true : post.status + ' ' + JSON.stringify(list).slice(0, 100)
+  })
+  writeFileSync(LABELS, '\uFEFF' + '[{"id":"broken"', 'utf8')
+  const bad = await call('POST', '/xiyoungtools/labels', { body: { note: '坏文件' } })
+  check('M13 带 BOM 的损坏 labels.json 仍拒绝写入（400）', () => (
+    bad.status === 400 && readFileSync(LABELS, 'utf8') === '\uFEFF' + '[{"id":"broken"'
+      ? true : bad.status + ' ' + JSON.stringify(bad.json).slice(0, 120)))
+  writeFileSync(LABELS, archived, 'utf8')
+}
+
+console.log('\n=== M12 job id 路径穿越校验 ===')
+{
+  const { findJobAnyKind } = await import(pathToFileURL(path.join(ROOT, 'src/modules/toolbox/job-kinds.js')).href)
+  const { jobs } = await import(pathToFileURL(path.join(ROOT, 'src/core/jobs.js')).href)
+  // 在任务根目录之外造一个带 job.json 的目录，看能不能被 ../ 读到
+  const outside = path.join(SANDBOX, 'evil-job')
+  mkdirSync(outside, { recursive: true })
+  writeFileSync(path.join(outside, 'job.json'), JSON.stringify({ id: 'evil', status: 'done' }), 'utf8')
+  check('M12 ../ 形状的 id 被拒绝', () => (findJobAnyKind('../evil-job') === null ? true : '竟然找到了'))
+  check('M12 绝对路径 id 被拒绝', () => (findJobAnyKind(outside) === null ? true : '竟然找到了'))
+  check('M12 含斜杠的 id 被拒绝', () => (findJobAnyKind('a/b') === null ? true : '竟然找到了'))
+  const id = 'test-m12-valid'
+  const job = { id, outDir: path.join(HOME, 'runs', id), status: 'running', log: [] }
+  jobs.set(id, job)
+  const found = findJobAnyKind(id)
+  check('M12 正常形状的 id 仍能查到', () => (found && found.job === job ? true : JSON.stringify(found && found.kind)))
+  jobs.delete(id)
+  rmSync(outside, { recursive: true, force: true })
+}
+
+console.log('\n=== M14 doctor dshModel 只在 provider=dsh 时算可用 ===')
+{
+  const { setDshLlm, _dshModelsCache } = await import(pathToFileURL(path.join(ROOT, 'src/core/models.js')).href)
+  const { resetConfigCache } = await import(pathToFileURL(path.join(ROOT, 'src/core/config.js')).href)
+  const doctor = toolsSeen.find((d) => d.name === 'toolbox_doctor')
+  setDshLlm({
+    stream() { return (async function* () {})() },
+    async listProviders() { return [{ id: 'p1' }] },
+    async listModels() { return [{ id: 'm1', name: 'm1' }] },
+    async resolveModelInfo() { return { inputModalities: ['text'] } },
+  })
+  _dshModelsCache.value = null
+  _dshModelsCache.at = 0
+  await call('POST', '/xiyoungtools/config', { body: { patch: { model: { provider: 'ollama' } } } })
+  resetConfigCache()
+  const vOllama = await doctor.execute({})
+  check('M14 DSH 服务可用但 provider=ollama 时 dshModel.ok=false', () => (
+    vOllama.dependencies.dshModel.ok === false ? true : 'ok=' + vOllama.dependencies.dshModel.ok))
+  await call('POST', '/xiyoungtools/config', { body: { patch: { model: { provider: 'dsh' } } } })
+  resetConfigCache()
+  const vDsh = await doctor.execute({})
+  check('M14 provider=dsh 且模型列表非空时 dshModel.ok=true', () => (
+    vDsh.dependencies.dshModel.ok === true ? true : 'ok=' + vDsh.dependencies.dshModel.ok))
+  await call('POST', '/xiyoungtools/config', { body: { patch: { model: { provider: 'ollama' } } } })
+  resetConfigCache()
+  setDshLlm(null)
+  _dshModelsCache.value = null
+  _dshModelsCache.at = 0
+}
+
+console.log('\n=== M14 预下载失败收尾 ===')
+{
+  const src = readFileSync(path.join(ROOT, 'src/modules/toolbox/analyze.js'), 'utf8')
+  const idx = src.indexOf('下载失败，两条流水线都无法继续')
+  const seg = idx >= 0 ? src.slice(idx, idx + 800) : ''
+  check('M14 预下载失败分支结束 logStream 并置 finalized', () => (
+    /job\.finalized\s*=\s*true/.test(seg) && /logStream\.end\(\)/.test(seg) && /writeAnalyzeMeta\(job\)/.test(seg)
+      ? true : '收尾不完整'))
+}
+
+console.log('\n=== M11 进程树清理 ===')
+{
+  const src = readFileSync(path.join(ROOT, 'src/modules/toolbox/job-kinds.js'), 'utf8')
+  check('M11 取消任务时 Windows 用 taskkill /T 杀整棵进程树', () => (
+    /taskkill/.test(src) && /'\/T'/.test(src) && /'\/F'/.test(src) ? true : '没有进程树清理'))
+}
+
+console.log('\n=== M8 diarize 人数来源：startDiarize 传 --count-source ===')
+{
+  const { resolveDiarizeCount } = await import(pathToFileURL(path.join(ROOT, 'src/modules/speakers/jobs.js')).href)
+  const empty = { speakers: 0, min: 0, max: 0 }
+  const cases = [
+    ['调用方显式人数 → call', { speakers: 3 }, { speakers: 2, min: 0, max: 0 }, { value: 3, source: 'call' }],
+    ['只有配置人数 → config', {}, { speakers: 2, min: 0, max: 0 }, { value: 2, source: 'config' }],
+    ['配置范围 → config_hint', {}, { speakers: 0, min: 1, max: 3 }, { value: null, source: 'config_hint', min: 1, max: 3 }],
+    ['调用方范围 → config_hint', { minSpeakers: 2 }, empty, { value: null, source: 'config_hint', min: 2, max: null }],
+    ['都没给 → auto', {}, empty, { value: null, source: 'auto', min: null, max: null }],
+    ['非正整数调用人数不算 call', { speakers: 0 }, { speakers: 2, min: 0, max: 0 }, { value: 2, source: 'config' }],
+  ]
+  for (const [name, options, configured, want] of cases) {
+    check('M8 ' + name, () => {
+      const got = resolveDiarizeCount(options, configured)
+      if (got.value !== want.value || got.source !== want.source) return JSON.stringify(got)
+      if ((got.min ?? null) !== (want.min ?? null) || (got.max ?? null) !== (want.max ?? null)) return JSON.stringify(got)
+      return true
+    })
+  }
+  const jobsSrc = readFileSync(path.join(ROOT, 'src/modules/speakers/jobs.js'), 'utf8')
+  const startAt = jobsSrc.indexOf('function startDiarize(')
+  const startBlock = startAt >= 0 ? jobsSrc.slice(startAt, jobsSrc.indexOf('\nfunction finishDiarize(', startAt)) : ''
+  check('M8 startDiarize 保留 --speakers 并新增 --count-source', () => (
+    /args\.push\('--speakers', String\(count\.value\)\)/.test(startBlock)
+      && /args\.push\('--count-source', count\.source\)/.test(startBlock)
+      ? true : 'startDiarize 没有同时传 --speakers 与 --count-source'))
+  check('M8 startDiarize 用 resolveDiarizeCount 判定来源', () => (
+    /resolveDiarizeCount\(options,\s*\{/.test(startBlock) ? true : '没有复用 resolveDiarizeCount'))
+  check('M8 job.speakerConstraint.countSource 与来源一致', () => (
+    /countSource:\s*count\.source/.test(startBlock) ? true : 'speakerConstraint 没记录来源'))
 }
 
 // 收拾临时目录

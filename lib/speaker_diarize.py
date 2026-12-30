@@ -55,6 +55,26 @@ def publishability(backend, status, *, trustworthy=False, constraint=None, segme
     }
 
 
+COUNT_SOURCES = ("call", "config", "config_hint", "auto")
+
+
+def resolve_count_source(args, num_spk):
+    """人数来源。显式 --count-source 优先；否则保留旧的推断（直接 CLI --speakers 仍视为 call）。
+
+    只有 call（调用方显式给出正整数人数）才可能通过 publishability 的候选校验；
+    config/config_hint/auto 都只是提示，必须保持 unverified。
+    """
+    source = getattr(args, "count_source", None)
+    if source in COUNT_SOURCES:
+        return source
+    explicit = getattr(args, "speakers", None)
+    if explicit and explicit == num_spk:
+        return "call"
+    if num_spk and os.environ.get("XIYOUNG_RESULT_VERIFICATION") == "diarize-v1":
+        return "config"
+    return "unverified"
+
+
 def compute_overlaps(segments, min_sec=0.05):
     """列出不同匿名候选组之间的重叠区间；不判断谁在说，也不把重叠当身份。"""
     segs = sorted(
@@ -461,9 +481,10 @@ def find_diar_models():
     """找分段 + 嵌入两个 ONNX 模型。找不到返回 (None, None, 候选目录)。"""
     here = os.path.dirname(os.path.abspath(__file__))
     root = os.path.dirname(here)
+    home = os.environ.get("DSH_HOME") or os.path.join(os.path.expanduser("~"), ".dsh")
     cands = [
         os.path.join(root, "models"),
-        os.path.expanduser(os.path.join("~", ".dsh", "xiyoungtools", "speaker-models")),
+        os.path.join(home, "xiyoungtools", "speaker-models"),
         os.path.join(root, "..", "datasets", "speaker-models"),
         os.path.join(root, "..", "..", "datasets", "speaker-models"),
     ]
@@ -504,7 +525,8 @@ def diarize_pyannote(y, sr, num_speakers=None, threshold=0.5, threads=2, max_spe
         return None, ("找不到 diarization 模型。需要两个文件："
                       "pyannote-segmentation-3-0/model.onnx（fp32，不是 int8）"
                       " 和 一个说话人嵌入模型（如 3dspeaker eres2net）。"
-                      "放在插件 models/ 或 ~/.dsh/xiyoungtools/speaker-models/")
+                      "放在插件 models/ 或 DSH_HOME/xiyoungtools/speaker-models/"
+                      "（默认 ~/.dsh/xiyoungtools/speaker-models/）")
 
     try:
         cfg = sherpa_onnx.OfflineSpeakerDiarizationConfig(
@@ -572,6 +594,9 @@ def run_pyannote_backend(args):
     if min_spk and max_spk and min_spk > max_spk:
         raise SystemExit("--min-speakers (%d) 不能大于 --max-speakers (%d)"
                          % (min_spk, max_spk))
+    # M8：人数来源由调用方显式传入（call/config/config_hint/auto），
+    # 不能再根据「配置值也走了 --speakers」反推成 call。
+    exact_source = resolve_count_source(args, num_spk)
 
     # 2026-12-05（锐评第 4 条）：前置判断「值不值得跑分钟级分离」。
     # 用户明确给了 speakers=N 时跳过——用户确定有多人，前置判断反而碍事。
@@ -589,7 +614,8 @@ def run_pyannote_backend(args):
                         "source": args.source,
                         "backend": "pyannote",
                         "nativeStatus": "precheck_skipped",
-                        "speakerConstraint": {"backend": "pyannote", "kind": "none", "value": None},
+                        "speakerConstraint": {"backend": "pyannote", "kind": "none", "value": None,
+                                              "countSource": exact_source},
                         "resultStatus": publishability("pyannote", "precheck_skipped", constraint=None, segments=None),
                         "duration": round(dur, 2),
                         "window": None,
@@ -724,8 +750,6 @@ def run_pyannote_backend(args):
             % (len(small), ", ".join("S%d" % (sp + 1) for sp in small))
         )
 
-    exact_source = ("call" if getattr(args, "speakers", None) == num_spk else
-                    "config" if num_spk and os.environ.get("XIYOUNG_RESULT_VERIFICATION") == "diarize-v1" else "unverified")
     count_constraint = {"backend": "pyannote", "kind": "exact" if num_spk else ("max" if max_spk else "auto"),
                         "value": num_spk, "min": min_spk, "max": max_spk, "countSource": exact_source}
     review = publishability("pyannote", "ok" if trustworthy else "over_split", trustworthy=trustworthy, segments=segments,
@@ -839,7 +863,12 @@ def main():
                     help="resemblyzer（默认）/ pyannote。也可用 "
                          "XIYOUNG_SPEAKER_DIARIZE_BACKEND 设置。")
     ap.add_argument("--speakers", type=int, default=None,
-                    help="已知说话人数（pyannote 后端用）。给了会明显更准。")
+                    help="已知说话人数。pyannote 后端用来约束人数（明显更准）；"
+                         "resemblyzer 后端只用来跳过前置判断（仍按声纹自动聚类）。")
+    ap.add_argument("--count-source", default=None, choices=COUNT_SOURCES,
+                    help="人数来源：call=调用方显式给出；config=配置；config_hint=配置范围提示；"
+                         "auto=自动估计。只有 call 才可能成为可核验候选（needs_review），"
+                         "其余来源保持 unverified。不传则保留旧推断（直接 CLI --speakers 视为 call）。")
     ap.add_argument("--min-speakers", type=int, default=None,
                     help="说话人数下限（pyannote 后端用）。只知道范围时用。")
     ap.add_argument("--max-speakers", type=int, default=None,
@@ -884,9 +913,19 @@ def main():
     #   单人独白 切点两侧相似度 0.846~0.919，双人对话会低到 0.454。
     # 判据：有没有切点两侧相似度 < 0.80。
     # 判 skip 时直接出结论，不跑分钟级流程——跑了也是把短说话人吞掉。
-    pre = precheck_separability(y, sr, enc)
-    print("[diar] 前置判断：%s（%s）" % (pre["decision"], pre["basis"]), flush=True)
-    if pre["decision"] == "skip":
+    #
+    # 2026-12-30（M7）：用户显式给了 --speakers 时跳过前置判断——和 pyannote
+    # 后端的约定一致：用户已经知道有多人，前置判断不该挡路。以前 resemblyzer
+    # 默认后端完全忽略 args.speakers，前置判断照跑照 skip。
+    explicit_speakers = getattr(args, "speakers", None)
+    if explicit_speakers:
+        pre = None
+        print("[diar] 已指定 speakers=%s，跳过前置判断（resemblyzer 仍按声纹自动聚类，不强制组数）"
+              % explicit_speakers, flush=True)
+    else:
+        pre = precheck_separability(y, sr, enc)
+        print("[diar] 前置判断：%s（%s）" % (pre["decision"], pre["basis"]), flush=True)
+    if pre is not None and pre["decision"] == "skip":
         payload = {
             "source": args.source,
             "duration": round(len(y) / sr, 2),
@@ -902,7 +941,7 @@ def main():
             "caveats": [
                 "前置判断认为这段不值得分离：%s" % pre["basis"],
                 "如果你是明确知道这段有多人（比如这是录音会议），"
-                "可以用 speaker_diarize({ source, speakers: N }) 强制指定人数重跑。",
+                "可以传 speakers: N 跳过前置判断重跑（resemblyzer 后端仍按声纹自动聚类，不指定组数）。",
             ],
             "groups": [],
             "segments": [{"speaker": 0, "start": 0.0,
@@ -917,7 +956,8 @@ def main():
              "时长：%.1f 秒" % payload["duration"], "",
              "> ⚠ 前置判断认为这段**不值得**跑分离：", "",
              "> " + pre["basis"], "",
-             "> 如果你明确知道这段有多人，指定 `speakers: N` 强制重跑。", ""]
+             "> 如果你明确知道这段有多人，指定 `speakers: N` 可跳过前置判断重跑"
+             "（resemblyzer 后端仍自动估计组数）。", ""]
         mp = os.path.join(args.outdir, "diarization.md")
         open(mp, "w", encoding="utf-8").write("\n".join(L))
         print("[diar] 已写 %s" % mp, flush=True)

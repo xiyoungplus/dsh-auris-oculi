@@ -29,6 +29,9 @@ module.exports = function createToolboxPage(ctx) {
     const [cleaning, setCleaning] = useState(false)
     const [health, setHealth] = useState(null)
     const [healthError, setHealthError] = useState('')
+    // 当前模型后端（ollama / dsh / openai）。ConfigCard 读配置后回传，
+    // EnvCard 据此把 Ollama / 本地视觉模型标成可选，而不是一律算「待处理」。
+    const [provider, setProvider] = useState('')
 
     const refreshCache = async () => {
       try {
@@ -100,7 +103,7 @@ module.exports = function createToolboxPage(ctx) {
           props && props.onBack ? h('button', { style: S.back, onClick: props.onBack }, '返回对话') : null
         ),
 
-        h('div', { style: S.tabs },
+        h('div', { style: S.tabs, role: 'tablist', 'aria-label': '感知工具箱页签' },
           [
             ['report', '报告'],
             ['run', '运行'],
@@ -109,6 +112,8 @@ module.exports = function createToolboxPage(ctx) {
           ].map((pair) => h('button', {
             key: pair[0],
             style: Object.assign({}, S.tab, tab === pair[0] ? S.tabActive : null),
+            role: 'tab',
+            'aria-selected': tab === pair[0],
             onClick: () => { setTab(pair[0]) }
           }, pair[1]))
         ),
@@ -126,7 +131,7 @@ module.exports = function createToolboxPage(ctx) {
         // 音频：截取 / 韵律与转写 / 声纹，纯操作，从配置页独立出来。
         // 子标签一次只看一件事。
         tab === 'audio' ? h('div', {},
-          h('div', { style: Object.assign({}, S.tabs, { marginBottom: 12 }) },
+          h('div', { style: Object.assign({}, S.tabs, { marginBottom: 12 }), role: 'tablist', 'aria-label': '音频子页签' },
             [
               ['clip', '截取'],
               ['prosody', '韵律与转写'],
@@ -134,6 +139,8 @@ module.exports = function createToolboxPage(ctx) {
             ].map((pair) => h('button', {
               key: pair[0],
               style: Object.assign({}, S.tab, audioTab === pair[0] ? S.tabActive : null),
+              role: 'tab',
+              'aria-selected': audioTab === pair[0],
               onClick: () => { setAudioTab(pair[0]) }
             }, pair[1]))
           ),
@@ -148,8 +155,8 @@ module.exports = function createToolboxPage(ctx) {
         // 配置：只留纯设置——环境检查在最上面（缺什么一眼看到，能装的直接点），
         // 下面是各配置项。
         tab === 'config' ? h('div', {},
-          h(EnvCard, { health: health, onRecheck: reloadHealth }),
-          h(ConfigCard, { health: health })
+          h(EnvCard, { health: health, healthError: healthError, provider: provider, onRecheck: reloadHealth }),
+          h(ConfigCard, { health: health, healthError: healthError, onProvider: setProvider, onRecheck: reloadHealth })
         ) : null,
         h('section', { style: S.more },
           h('div', { style: { fontWeight: 600, color: C.muted, marginBottom: 4 } }, '会话工具（8 个）'),

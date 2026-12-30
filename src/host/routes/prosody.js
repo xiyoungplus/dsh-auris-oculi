@@ -7,7 +7,8 @@ import { ROUTES } from '../../contracts/routes.js'
 import { BadRequestError, contentTypeOK, originOK, readBody, sendJson } from '../../core/http.js'
 import { normalizeSource } from '../../core/sources.js'
 import { startProsodyWithReuse } from '../../modules/prosody/reuse.js'
-import { activeProsody, finishProsody, prosodies, publicProsody, readProsodyCurves } from '../../modules/prosody/jobs.js'
+import { activeProsody, prosodies, publicProsody, readProsodyCurves } from '../../modules/prosody/jobs.js'
+import { cancelJob } from '../../modules/toolbox/job-kinds.js'
 import { readAnchorUsed, readAnchorsWithUsed, resolveAnchorTarget, writeAnchorUsed } from '../../modules/prosody/anchors.js'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -72,14 +73,20 @@ export function registerProsodyRoutes(register) {
       const job = prosodies.get(body.id || '')
       if (!job) return sendJson(res, 404, { error: 'prosody not found' })
       if (job.status !== 'running' && job.status !== 'queued') return sendJson(res, 400, { error: '已经结束' })
-      job.error = '已取消'
-      try {
-        if (job.child && typeof job.child.kill === 'function') job.child.kill()
-      } catch {
-        /* best effort */
-      }
-      finishProsody(job)
-      sendJson(res, 200, { ok: true })
+      // M1（2026-12-30 审查）：和 toolbox_job 的 cancel 走同一条路径。
+      // 以前这里只置 error 再调 finishProsody，而 finishProsody 看的是有没有
+      // prosody.json：产物已经写出来的话会把状态判成 done，客户端还在等取消。
+      // cancelJob 统一钉 cancelled/finalized/status、杀子进程、结束日志流并写 meta。
+      const outcome = cancelJob({ kind: 'prosody', job, source: 'memory' })
+      if (!outcome.ok) return sendJson(res, 400, { error: outcome.error })
+      sendJson(res, 200, {
+        ok: true,
+        cancelled: true,
+        kind: 'prosody',
+        id: job.id,
+        status: 'cancelled',
+        stage: '已取消',
+      })
     } catch (error) {
       const status = error instanceof BadRequestError ? 400 : 500
       sendJson(res, status, { error: String(error && error.message ? error.message : error) })

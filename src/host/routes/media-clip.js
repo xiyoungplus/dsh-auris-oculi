@@ -5,8 +5,9 @@
  */
 import { ROUTES } from '../../contracts/routes.js'
 import { BadRequestError, contentTypeOK, originOK, readBody, sendJson } from '../../core/http.js'
-import { appendClipLog, clips, finishClip, publicClip, startClip } from '../../modules/media-clip/jobs.js'
+import { activeClip, appendClipLog, clips, publicClip, startClip } from '../../modules/media-clip/jobs.js'
 import { prepareClipRequest } from '../../modules/media-clip/tools.js'
+import { cancelJob } from '../../modules/toolbox/job-kinds.js'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 
@@ -20,6 +21,10 @@ export function registerMediaClipRoutes(register) {
         const body = await readBody(req)
         const prepared = prepareClipRequest(body)
         if (prepared.error) return sendJson(res, 400, { error: prepared.error })
+        // M8（2026-12-30 审查）：HTTP 入口补并发守卫，和 media_clip 工具一致。
+        // 之前页面可以连点提交多个截取任务，工具侧却拒绝——两边行为不一致。
+        const running = activeClip()
+        if (running) return sendJson(res, 409, { error: '已有截取任务在运行，请等它结束', clipId: running.id })
         const clip = startClip(prepared.options)
         return sendJson(res, 200, { clipId: clip.id })
       } catch (error) {
@@ -51,16 +56,18 @@ export function registerMediaClipRoutes(register) {
       if (clip.status !== 'running' && clip.status !== 'queued') {
         return sendJson(res, 400, { error: '这个任务已经结束' })
       }
-      clip.error = '已取消'
-      clip.stage = '取消中'
+      // M1（2026-12-30 审查）：复用 cancelJob，统一 cancelled/finalized/status 与 meta 写入。
       appendClipLog(clip, '[clip] 用户取消任务')
-      try {
-        if (clip.child && typeof clip.child.kill === 'function') clip.child.kill()
-      } catch {
-        /* best effort */
-      }
-      finishClip(clip)
-      sendJson(res, 200, { ok: true })
+      const outcome = cancelJob({ kind: 'clip', job: clip, source: 'memory' })
+      if (!outcome.ok) return sendJson(res, 400, { error: outcome.error })
+      sendJson(res, 200, {
+        ok: true,
+        cancelled: true,
+        kind: 'clip',
+        id: clip.id,
+        status: 'cancelled',
+        stage: '已取消',
+      })
     } catch (error) {
       const status = error instanceof BadRequestError ? 400 : 500
       sendJson(res, status, { error: String(error && error.message ? error.message : error) })

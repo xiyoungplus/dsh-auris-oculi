@@ -153,10 +153,18 @@ export function registerConfigRoutes(register) {
    */
   register(ROUTES.selfcheck, async (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' })
+    // M7（2026-12-30 审查）：和其它 POST 路由一致，校验来源与 Content-Type；
+    // 这条路由会真调模型、烧 token，不能让任意页面/文本请求触发。
+    if (!originOK(req)) return sendJson(res, 403, { error: 'origin not allowed' })
+    if (!contentTypeOK(req)) return sendJson(res, 415, { error: 'content-type must be application/json' })
     try {
       const body = await readBody(req)
       const prompt = String(body.prompt || '逐句标出语言特征，格式：序号|特征。\n\n1. 你是不知道啊现在在深圳。\n2. 一块钱就没了。')
-      const maxTokens = Number(body.maxTokens) || 4000
+      // maxTokens 上限：一次自检会跑 3 次模型调用，不设上限等于放大 token 消耗。
+      const requestedMaxTokens = Number(body.maxTokens)
+      const maxTokens = Number.isFinite(requestedMaxTokens) && requestedMaxTokens > 0
+        ? Math.max(1, Math.min(8000, Math.floor(requestedMaxTokens)))
+        : 4000
 
       if (!dshLlmAvailable()) {
         return sendJson(res, 200, { ok: false, error: '没有 DSH 模型服务' })

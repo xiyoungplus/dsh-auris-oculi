@@ -120,6 +120,50 @@ check('每个 src/client 模块与 client.js 都能通过 node --check', () => {
   execFileSync(process.execPath, ['--check', OUT_FILE], { stdio: 'pipe' })
 })
 
+check('配置页：DSH 只做文字语义分析，画面指向 Ollama / OpenAI', () => {
+  expectIncludes(output, 'DSH 仅用于文字语义分析；视频/画面请切 Ollama 或 OpenAI 兼容端点')
+  assert(!output.includes('画面帧、以及 semantic 开启时的转写文本，会发给 DSH 模型服务'),
+    'DSH 文案仍在承诺发送画面帧')
+  expectIncludes(output, '此选项已停用，仅为兼容旧配置保留')
+  expectIncludes(output, "disabled: true")
+})
+
+check('配置页：语义模型同时保存 provider，检测当前模型要求 provider', () => {
+  expectIncludes(output, 'dshTextModel: model, dshProvider: provider')
+  expectIncludes(output, 'disabled: !probeState.llmAvailable || !m.dshModel || !m.dshProvider')
+})
+
+check('配置页：滑块/输入用本地草稿，松手/失焦才提交', () => {
+  expectIncludes(output, 'onMouseUp: commit')
+  expectIncludes(output, 'onTouchEnd: commit')
+  expectIncludes(output, 'onBlur: commit')
+  assert(!/onChange:\s*\(event\)\s*=>\s*onChange\(Number\(event\.target\.value\)\)/.test(output),
+    'slider 的 onChange 仍在直接保存')
+  expectIncludes(output, 'onChange: (e) => setDraft(key, e.target.value)')
+})
+
+check('配置页：health 有 loading/error 占位，minGapSec 默认 5.0，density 支持 smart', () => {
+  expectIncludes(output, '正在读取环境状态（DSH 模型服务可用性检查中）…')
+  expectIncludes(output, '环境检查失败：')
+  expectIncludes(output, 'minGapSec != null ? ch.minGapSec : 5.0')
+  expectIncludes(output, "value: 'smart'")
+})
+
+check('环境卡：可选后端、漏查依赖、标点 DSH_HOME 说明', () => {
+  expectIncludes(output, '核心就绪')
+  expectIncludes(output, 'DSH_HOME/xiyoungtools/models/punct-ct-transformer')
+  expectIncludes(output, 'sherpa_onnx')
+  expectIncludes(output, 'zhconv')
+  expectIncludes(output, 'speakerModelAvailable')
+})
+
+check('文案/转义小修：路径占位符、声纹说明、缓存数量', () => {
+  expectIncludes(output, 'D:\\\\media\\\\voice.wav')
+  assert(!output.includes('**相对排序**'), '声纹说明里还有 markdown 星号')
+  expectIncludes(output, '看相对排序')
+  expectIncludes(output, '数量未知')
+})
+
 // ---------------------------------------------------------------------------
 // 运行期冒烟：假 React + 单遍渲染，覆盖四个页签与音频子页签。
 // ---------------------------------------------------------------------------
@@ -259,6 +303,41 @@ for (const scenario of scenarios) {
     for (const expected of scenario.expect) {
       assert(flat.includes(expected), '渲染结果缺少文案：' + JSON.stringify(expected))
     }
+  })
+}
+
+// ---------------------------------------------------------------------------
+// api() 错误文案：非 2xx 时 data.error 优先，回退 data.message（install-deps 用 message）。
+// ---------------------------------------------------------------------------
+{
+  const apiSource = fs.readFileSync(path.join(SRC_DIR, 'api.js'), 'utf8')
+  const makeFactory = new Function('module', 'exports', 'fetch', apiSource + '\nreturn module.exports')
+  const loadApi = (payload, status) => {
+    const mod = { exports: {} }
+    const factory = makeFactory(mod, mod.exports, async () => ({
+      ok: false,
+      status: status || 500,
+      json: async () => payload,
+    }))
+    return factory().api
+  }
+  let message = ''
+  try {
+    await loadApi({ message: 'pip 装包失败：真实原因' })('/xiyoungtools/install-deps')
+  } catch (error) {
+    message = error && error.message
+  }
+  check('api() 非 2xx 回退 data.message', () => {
+    assert(message === 'pip 装包失败：真实原因', '实际错误文案：' + JSON.stringify(message))
+  })
+  let message2 = ''
+  try {
+    await loadApi({ error: 'error 优先', message: 'message 兜底' })('/x')
+  } catch (error) {
+    message2 = error && error.message
+  }
+  check('api() 非 2xx 仍优先 data.error', () => {
+    assert(message2 === 'error 优先', '实际错误文案：' + JSON.stringify(message2))
   })
 }
 

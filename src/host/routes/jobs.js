@@ -7,6 +7,7 @@ import { ROUTES } from '../../contracts/routes.js'
 import { appendLog, jobs, publicJob, readJobReport } from '../../core/jobs.js'
 import { BadRequestError, contentTypeOK, originOK, readBody, sendJson } from '../../core/http.js'
 import { analyzeJobs } from '../../modules/toolbox/analyze.js'
+import { cancelJob } from '../../modules/toolbox/job-kinds.js'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 
@@ -23,15 +24,20 @@ export function registerJobsRoutes(register) {
       if (job.status !== 'running' && job.status !== 'queued') {
         return sendJson(res, 400, { error: '这个任务已经结束' })
       }
-      job.error = '已取消'
-      job.stage = '取消中'
+      // M1（2026-12-30 审查）：和 toolbox_job 的 cancel 共用 cancelJob。
+      // 以前这里只把 error 写成「已取消」、杀掉子进程，但 finalize 仍会把
+      // 状态判成 error（有 report.md 时甚至是 done）；现在统一钉 cancelled。
       appendLog(job, '[toolbox] 用户取消任务')
-      try {
-        if (job.child && typeof job.child.kill === 'function') job.child.kill()
-      } catch {
-        /* best effort */
-      }
-      sendJson(res, 200, { ok: true })
+      const outcome = cancelJob({ kind: 'video', job, source: 'memory' })
+      if (!outcome.ok) return sendJson(res, 400, { error: outcome.error })
+      sendJson(res, 200, {
+        ok: true,
+        cancelled: true,
+        kind: 'video',
+        id: job.id,
+        status: 'cancelled',
+        stage: '已取消',
+      })
     } catch (error) {
       const status = error instanceof BadRequestError ? 400 : 500
       sendJson(res, status, { error: String(error && error.message ? error.message : error) })

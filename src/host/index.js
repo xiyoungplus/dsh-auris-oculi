@@ -13,7 +13,7 @@ import { jobs, loadHistory } from '../core/jobs.js'
 import { clips, loadClips } from '../modules/media-clip/index.js'
 import { prosodies, loadProsodies } from '../modules/prosody/index.js'
 import { analyzeJobs, loadAnalyzes } from '../modules/toolbox/index.js'
-import { diarizeJobs } from '../modules/speakers/index.js'
+import { diarizeJobs, loadDiarizes } from '../modules/speakers/index.js'
 import { registerConfigRoutes } from './routes/config.js'
 import { registerHealthRoutes } from './routes/health.js'
 import { registerJobsRoutes } from './routes/jobs.js'
@@ -82,6 +82,7 @@ export function apply(ctx) {
   loadClips()
   loadProsodies()
   loadAnalyzes()
+  loadDiarizes()
 
   const register = (routePath, handler, label) => {
     const dispose = webServer.register({ kind: 'exact', path: routePath, handler })

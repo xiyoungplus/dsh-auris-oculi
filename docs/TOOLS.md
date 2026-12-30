@@ -386,10 +386,18 @@ toolbox_doctor()
 
 页面底部的实时检测也是走它。缺什么、缺了影响哪些功能，一眼能看到。
 
-`dependencies.dshModel` 只表示**文字模型**可用（语义分析）；
+`dependencies.dshModel` 只表示**文字模型**可用（语义分析），且要求当前
+`model.provider = "dsh"` 并至少能列出一个 DSH 模型；后端是 `ollama` / `openai` 时
+语义分析不会走 DSH，doctor 会把这一项标成不可用并说明怎么切换。
 **DSH 模型不参与视频逐帧观看**。`features['视频逐帧观看']` 按 `model.provider` 判断：
 `ollama` 看 `ollamaOK`，`openai` 看是否配了 `model.host` / `model.name`，`dsh` 一律不可用
 （视频逐帧看图需要 Ollama 或 OpenAI 兼容端点）。
+本地文件只需要 ffmpeg + 视觉模型，**不依赖 yt-dlp**；B 站/直链下载另由
+`features['视频链接观看']` 表示（额外要求 yt-dlp）。
+
+其余功能项按真实依赖判定：`韵律分析` / `批量导入` 要求 ffmpeg、Python 以及
+numpy / scipy / librosa / soundfile 都能 import；`声纹比对` 接受 CAM++ 模型或
+resemblyzer 任一可用（`说话人聚类/分离` 仍要求 resemblyzer）。
 
 ---
 

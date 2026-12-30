@@ -243,6 +243,19 @@ CASIA 实测里 `liuchanhg` 与 `zhaoquanyin` 之间就有 0.717，比前者自�
 | Whisper 模型 | small / medium / large-v3 | 首次用自动下载 |
 | 转写后处理 | 开 / 关 | 开 = 默认简体 + 标点，需本地模型；关 = 仅停顿断句，不做繁简归一 |
 
+### 环境检查卡片（配置页）
+
+打开页面先点「检查环境」；health 未返回时显示 loading 占位，失败时显示错误与重试，不再把空状态当成「没有模型服务」。
+
+卡片按项列依赖与模型，每项带状态、影响范围和对应按钮：
+
+- 基础：Python 包、ffmpeg、yt-dlp、会话工具（8 个）。
+- 音频：音频分析组件（librosa/soundfile/scipy/numpy）、VAD、SenseVoice、标点模型（CT-Transformer）。
+- 声纹/分人：`sherpa_onnx`、`zhconv`、声纹嵌入（Resemblyzer / CAM++）、CAM++ 模型、pyannote bundle。
+- 模型服务：Ollama 与本地视觉模型按当前 `model.provider` 标为「可选」——DSH 仅做文字语义分析、OpenAI 兼容端点走远端时，不再一律提示缺本地画面模型。
+
+顶部状态区分「全部就绪」与「核心就绪 · N 项可选」；缺可选后端时不会误报全部就绪。模型路径提示按 `DSH_HOME` 显示（如 `DSH_HOME/xiyoungtools/models/punct-ct-transformer`），不再写死 `~/.dsh`。
+
 ### 缓存（在「运行」标签页）
 
 报告生成后中间产物就没用了。清理按类型分别处理：

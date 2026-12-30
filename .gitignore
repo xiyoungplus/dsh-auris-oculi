@@ -54,3 +54,4 @@ ramc-sample/
 _diag*
 _dbg*
 
+.auris-e2e-tmp/

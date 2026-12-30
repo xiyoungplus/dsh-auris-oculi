@@ -2325,6 +2325,299 @@ check("未知声音标「未知」不硬塞", t_background_unknown_rejected)
 
 # ══════════════════════════════════════════════════════
 print()
+print("=== 2026-12-30 Python 审查修复 ===")
+
+
+def t_whisper_only_auto_calls_transcribe():
+    """H3：backend=auto、无 SenseVoice 模型时也必须进入 transcribe() 调度器。
+
+    以前 cli 的门禁是 (model_info or backend == "whisper")，auto 且没有
+    SenseVoice 模型时直接走「没有可用的转写后端」，本机装了 Whisper 也永远
+    不会被尝试。这里用 mock 跑一遍 cli.main，只验调度器被调用、状态正确。
+    """
+    import auris.cli as C
+    import auris.transcription as T
+    tmp = tempfile.mkdtemp(prefix="h3-")
+    called = {}
+
+    def fake_transcribe(wav, model, tokens, lang):
+        called["args"] = (wav, model, tokens, lang)
+        # 模拟调度器选中的后端（auto 无 SenseVoice 模型时实际走 Whisper）
+        T._BACKEND_USED = "whisper"
+        return "hello world", [{"start": 0.0, "end": 1.0, "text": "hello world"}], "ok"
+
+    audio_result = {"times": np.array([0.0, 1.0]), "hop_s": 0.01, "vadBackend": "rms"}
+    patches = [
+        ("decode_to_wav", lambda *a, **k: os.path.join(tmp, "fake.wav")),
+        ("read_wav", lambda *a, **k: (np.zeros(16000 * 3, dtype=np.float32), 16000)),
+        ("resolve_vad_backend", lambda *a, **k: "rms"),
+        ("analyze", lambda *args, **kw: audio_result),
+        ("segment_summary", lambda *a, **k: {
+            "duration": 3.0, "silenceRatio": 0.0, "voicedRatio": 1.0}),
+        ("to_jsonable", lambda *a, **k: {"hop": 0.01, "refHz": 100.0}),
+        ("detect_sound_events", lambda *a, **k: []),
+        ("filter_sound_events", lambda *a, **k: ([], 0, False)),
+        ("find_sensevoice_model", lambda *a, **k: None),
+        ("transcribe", fake_transcribe),
+        ("finalize_transcript_output",
+         lambda text, segs, enabled, lang: (text, segs, segs,
+                                            {"status": "disabled", "raw": text})),
+        ("transcript_postprocess_enabled", lambda *a, **k: False),
+        ("attach_segments", lambda segs, *a, **k: segs),
+        ("label_speakers_by_f0", lambda segs: {"separable": False, "note": "x"}),
+        ("segment_speech_background", lambda *a, **k: []),
+        ("build_anchor_table", lambda *a, **k: []),
+        ("speaking_rate", lambda *a, **k: None),
+        ("detect_non_speech", lambda *a, **k: (False, [])),
+        ("_music_diagnose", lambda *a, **k: {"score": 0}),
+        ("_classify_content", lambda *a, **k: {"kind": "speech"}),
+        ("_local_pitch_summary", lambda *a, **k: ""),
+        ("pick_highlights", lambda *a, **k: []),
+        ("detect_changes", lambda *a, **k: []),
+        ("summarize_changes", lambda *a, **k: {"count": 0, "note": ""}),
+    ]
+    old = {}
+    old_argv = sys.argv
+    old_env = {k: os.environ.get(k) for k in (
+        "XIYOUNG_AUDIO_TRANSCRIBE_BACKEND", "XIYOUNG_SKIP_TRANSCRIBE_ON_SILENCE")}
+    try:
+        for name, val in patches:
+            old[name] = getattr(C, name)
+            setattr(C, name, val)
+        os.environ["XIYOUNG_AUDIO_TRANSCRIBE_BACKEND"] = "auto"
+        os.environ["XIYOUNG_SKIP_TRANSCRIBE_ON_SILENCE"] = "0"
+        sys.argv = ["prosody.py", "in.wav", "--outdir", tmp,
+                    "--no-speaker", "--no-mfcc", "--json-only"]
+        buf = io.StringIO()
+        old_stdout = sys.stdout
+        try:
+            sys.stdout = buf
+            C.main()
+        finally:
+            sys.stdout = old_stdout
+        if "args" not in called:
+            return "auto 且无 SenseVoice 模型时没有调用 transcribe()（Whisper-only 场景被门禁跳过）"
+        if "转写实际后端=whisper" not in buf.getvalue():
+            return "日志没写出实际后端 whisper：%r" % buf.getvalue()[-300:]
+        data = json.load(open(os.path.join(tmp, "prosody.json"), encoding="utf-8"))
+        if data.get("transcript") != "hello world":
+            return "transcribe() 返回的转写没进 prosody.json：%r" % data.get("transcript")
+        if (data.get("summary") or {}).get("transcriptStatus") != "ok":
+            return "transcriptStatus 应为 ok，实际 %r" % (
+                (data.get("summary") or {}).get("transcriptStatus"))
+
+        # 调度器返回 no_model 时：状态写回，日志给出可操作提示
+        T._BACKEND_USED = None
+        C.transcribe = lambda *a, **k: (None, [], "no_model")
+        buf = io.StringIO()
+        old_stdout = sys.stdout
+        try:
+            sys.stdout = buf
+            C.main()
+        finally:
+            sys.stdout = old_stdout
+        data = json.load(open(os.path.join(tmp, "prosody.json"), encoding="utf-8"))
+        if (data.get("summary") or {}).get("transcriptStatus") != "no_model":
+            return "调度器 no_model 没写回 transcriptStatus"
+        if "转写模型不可用" not in buf.getvalue():
+            return "no_model 没有给出可操作的提示日志"
+    finally:
+        sys.argv = old_argv
+        for k, v in old_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        for name, val in old.items():
+            setattr(C, name, val)
+        shutil.rmtree(tmp, ignore_errors=True)
+    return True
+
+
+def t_loudness_gate_note_direction():
+    """M1：near_silent_after 的文案方向（由静到响 vs 由响到静）不能写反。"""
+    def run(db):
+        n = len(db)
+        a = {
+            "times": np.arange(n) * 0.01,
+            "f0": np.full(n, np.nan),
+            "db": np.asarray(db, dtype=float),
+            "state": np.array(["voiced"] * n),
+            "hop_s": 0.01,
+        }
+        return P.detect_changes(a, {})
+
+    up = [c for c in run([-60.0] * 100 + [-10.0] * 100) if c["kind"] == "loudness"]
+    down = [c for c in run([-10.0] * 100 + [-60.0] * 100) if c["kind"] == "loudness"]
+    if not up or "突然出现" not in up[0]["note"] or "升" not in up[0]["note"]:
+        return "由静到响文案不对：%r" % up
+    if up[0]["delta"] <= 0:
+        return "由静到响 delta 应为正：%r" % up[0]
+    if not down or "突然消失" not in down[0]["note"] or "降" not in down[0]["note"]:
+        return "由响到静文案不对：%r" % down
+    if down[0]["delta"] >= 0:
+        return "由响到静 delta 应为负：%r" % down[0]
+    return True
+
+
+def t_auto_without_sensevoice_uses_whisper():
+    """H3 调度器侧：auto 无 SenseVoice 模型、Whisper 可用时必须走 Whisper。"""
+    import auris.transcription as T
+    old = (T.whisper_available, T.transcribe_whisper)
+    old_env = os.environ.get("XIYOUNG_AUDIO_TRANSCRIBE_BACKEND")
+    calls = []
+    try:
+        T.whisper_available = lambda: (True, None)
+
+        def fake_whisper(wav, model_name="medium", language="zh", device=None):
+            calls.append((wav, model_name, language))
+            return "hi", [{"start": 0.0, "end": 1.0, "text": "hi"}], "ok"
+
+        T.transcribe_whisper = fake_whisper
+        os.environ["XIYOUNG_AUDIO_TRANSCRIBE_BACKEND"] = "auto"
+        text, segs, status = T.transcribe("x.wav", None, None, "zh")
+        if status != "ok" or not calls:
+            return "auto 无 SenseVoice 模型时没走 Whisper（status=%r calls=%r）" % (status, calls)
+        if T.transcribe_backend_used() != "whisper":
+            return "实际后端没记成 whisper：%r" % T.transcribe_backend_used()
+    finally:
+        T.whisper_available, T.transcribe_whisper = old
+        if old_env is None:
+            os.environ.pop("XIYOUNG_AUDIO_TRANSCRIBE_BACKEND", None)
+        else:
+            os.environ["XIYOUNG_AUDIO_TRANSCRIBE_BACKEND"] = old_env
+    return True
+
+
+def t_report_trend_with_speech():
+    """L1：走向行不能缩进在「没语速」的 else 里（有转写时消失）。"""
+    tmp = tempfile.mkdtemp(prefix="trend-")
+    try:
+        p = os.path.join(tmp, "prosody.md")
+        summary = {
+            "duration": 10.0, "ref_hz": 150.0,
+            "voicedRatio": 0.8, "unvoicedRatio": 0.1, "silenceRatio": 0.1,
+            "charsPerSec": 4.2, "trendSemitone": 2.5,
+        }
+        P.write_markdown(p, summary, {"hop": 0.01}, {"source": "x"})
+        txt = io.open(p, encoding="utf-8").read()
+        if "走向" not in txt:
+            return "有语速（有转写）时走向行消失（trend 缩进在 else 里）"
+        if "高 2.5 个半音" not in txt:
+            return "走向数值不对：%r" % txt[txt.find("走向"):txt.find("走向") + 60]
+        # 没有语速时也要保留
+        p2 = os.path.join(tmp, "prosody2.md")
+        P.write_markdown(p2, {"duration": 10.0, "ref_hz": 150.0,
+                              "trendSemitone": -1.5},
+                         {"hop": 0.01}, {"source": "x"})
+        txt2 = io.open(p2, encoding="utf-8").read()
+        if "走向" not in txt2 or "低 1.5 个半音" not in txt2:
+            return "没有语速时走向行不对"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return True
+
+
+def t_find_ytdlp_aligned():
+    """L3：audio_io.find_ytdlp 与 video_watch/JS 查找顺序对齐。"""
+    import auris.audio_io as A
+    tmp = tempfile.mkdtemp(prefix="ytdlp-")
+    old_env = {k: os.environ.get(k) for k in ("XIYOUNG_YTDLP", "YTDLP", "DSH_HOME")}
+    old_which = A.shutil.which
+    old_glob = A.glob.glob
+    try:
+        exe = os.path.join(tmp, "yt-dlp.exe")
+        with open(exe, "wb") as f:
+            f.write(b"x")
+        A.shutil.which = lambda name: None
+        A.glob.glob = lambda pattern: []
+        os.environ.pop("YTDLP", None)
+        # 1) XIYOUNG_YTDLP 带引号也能命中
+        os.environ["XIYOUNG_YTDLP"] = '"%s"' % exe
+        if A.find_ytdlp() != exe:
+            return "XIYOUNG_YTDLP 带引号/路径时没优先命中：%r" % A.find_ytdlp()
+        # 2) DSH 自带 runtime Scripts
+        os.environ.pop("XIYOUNG_YTDLP", None)
+        home = os.path.join(tmp, "home")
+        rt = os.path.join(home, "dsh-runtimes", "dsh-primary-runtime",
+                          "dependencies", "python", "Scripts")
+        os.makedirs(rt)
+        rt_exe = os.path.join(rt, "yt-dlp.exe")
+        with open(rt_exe, "wb") as f:
+            f.write(b"x")
+        os.environ["DSH_HOME"] = home
+        if A.find_ytdlp() != rt_exe:
+            return "没查 DSH runtime Scripts：%r" % A.find_ytdlp()
+        # 3) 旧 YTDLP 兜底
+        os.environ["DSH_HOME"] = os.path.join(tmp, "empty-home")
+        os.environ["YTDLP"] = exe
+        if A.find_ytdlp() != exe:
+            return "旧 YTDLP 环境变量没兜底：%r" % A.find_ytdlp()
+    finally:
+        A.shutil.which = old_which
+        A.glob.glob = old_glob
+        for k, v in old_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(tmp, ignore_errors=True)
+    return True
+
+
+def t_speaker_compare_backend_auto():
+    """L6：--backend choices 要接受 auto（与默认配置一致）。"""
+    import subprocess as _sp
+    r = _sp.run([sys.executable, os.path.join(ROOT, "lib", "speaker_compare.py"),
+                 "--help"], capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=120)
+    if "auto" not in (r.stdout or ""):
+        return "--backend choices 里没有 auto：%s" % (r.stdout or "")[-200:]
+    return True
+
+
+def t_campplus_and_diar_use_dsh_home():
+    """L8：CAM++ / diar 模型也要查 DSH_HOME（不能只认 ~/.dsh）。"""
+    import auris.speakers as S
+    import speaker_diarize as D
+    tmp = tempfile.mkdtemp(prefix="dshhome-")
+    old_env = {k: os.environ.get(k) for k in ("DSH_HOME", "XIYOUNG_SPEAKER_MODEL")}
+    try:
+        os.environ["DSH_HOME"] = tmp
+        os.environ.pop("XIYOUNG_SPEAKER_MODEL", None)
+        d = os.path.join(tmp, "xiyoungtools", "speaker-models")
+        os.makedirs(d)
+        cam = os.path.join(d, "campplus-test.onnx")
+        seg = os.path.join(d, "pyannote-segmentation-3-0.onnx")
+        emb = os.path.join(d, "3dspeaker-eres2net-en.onnx")
+        for p in (cam, seg, emb):
+            with open(p, "wb") as f:
+                f.write(b"x")
+        if S._campplus_model_path() != cam:
+            return "CAM++ 没查 DSH_HOME：%r" % S._campplus_model_path()
+        got_seg, got_emb = D.find_diar_models()
+        if got_seg != seg or got_emb != emb:
+            return "diar 模型没查 DSH_HOME：%r %r" % (got_seg, got_emb)
+    finally:
+        for k, v in old_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(tmp, ignore_errors=True)
+    return True
+
+
+check("H3 Whisper-only auto 会进入 transcribe()", t_whisper_only_auto_calls_transcribe)
+check("H3 auto 无 SenseVoice 模型时调度到 Whisper", t_auto_without_sensevoice_uses_whisper)
+check("M1 响度变化文案方向正确", t_loudness_gate_note_direction)
+check("L1 report 走向行不依赖语速", t_report_trend_with_speech)
+check("L3 find_ytdlp 查找顺序对齐", t_find_ytdlp_aligned)
+check("L6 speaker_compare --backend 接受 auto", t_speaker_compare_backend_auto)
+check("L8 CAM++/diar 模型查 DSH_HOME", t_campplus_and_diar_use_dsh_home)
+
+# ══════════════════════════════════════════════════════
+print()
 print("=" * 74)
 if failures:
     print("%d 项失败：" % len(failures))

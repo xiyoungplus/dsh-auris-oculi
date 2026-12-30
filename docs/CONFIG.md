@@ -1,6 +1,6 @@
 # 配置参考
 
-三层优先级：`工具参数 > 环境变量 > config.json > 预设 > 内置默认`（共五层，左侧更高）
+优先级（共五层）：`工具参数 > 环境变量 > config.json > 预设 > 内置默认`（左侧更高）
 
 所有默认值都能改，界面里能用选的就不用手输。
 
@@ -20,8 +20,8 @@ OpenAI 兼容会离开本机；**DSH 模型只支持文字**，语义语言特�
 完整口径见 [网络去向.md](网络去向.md)。
 
 **DSH 模型只用于文字**：语义分析走 `dshTextModel`（留空则走 `dshModel`）。当前没有 DSH
-视频/图片桥接，`dshVisionModel` 没有调用方；**视频逐帧观看请把 `model.provider` 设为
-`ollama` 或 `openai`**（`provider=dsh` 时视频会明确报错）。用贵模型做纯文字活不划算。
+视频/图片桥接，`dshVisionModel` 没有调用方，**配置页已将该下拉停用（仅保留旧配置兼容）**；
+**视频逐帧观看请把 `model.provider` 设为 `ollama` 或 `openai`**（`provider=dsh` 时视频会明确报错）。用贵模型做纯文字活不划算。
 
 **模型列表自动扫描**：界面里点「重新扫描」会去后端拉列表，只显示支持视觉的模型（带大小标记）。
 
@@ -188,8 +188,8 @@ POST /xiyoungtools/config { reset: true }
 | `audio.overlapSec` | 配置页 · 音频 | 转写切块重叠 |
 | `audio.hop` | 配置页 · 音频 | 韵律帧长 |
 
-服务端专用（有意不暴露）：`model.provider` / `model.apiKey` / `model.host` /
-`limits.*` / `ui.language`——这些只影响服务端行为，不该由 agent 改。
+服务端专用（有意不暴露）：`limits.*` / `ui.language`——这些只影响服务端行为，不该由 agent 改。
+`model.provider` / `model.host` / `model.apiKey` 在配置页「模型服务」中可直接设置（API Key 不回显明文）。
 
 ---
 

@@ -14,12 +14,15 @@ module.exports = function createEnvCard(ctx) {
    *   manual —— 必须人来（要包管理器或管理员权限）
    *   ok     —— 已就绪
    */
-  function EnvCard({ health, onRecheck }) {
+  function EnvCard({ health, healthError, provider, onRecheck }) {
     const [busy, setBusy] = useState('')
     const [log, setLog] = useState([])
     const [err, setErr] = useState('')
 
     const items = []
+    // 当前后端不是 Ollama 时，Ollama / 本地视觉模型属于「可选」：
+    // 用 DSH 时视频/画面可以改走 OpenAI 兼容端点；用 OpenAI 兼容端点时画面由它处理。
+    const optionalBackend = provider === 'dsh' || provider === 'openai'
     if (health) {
       items.push({
         key: 'ffmpeg', name: 'ffmpeg',
@@ -39,6 +42,50 @@ module.exports = function createEnvCard(ctx) {
         packages: ['librosa', 'soundfile', 'scipy', 'numpy'],
         how: '点按钮安装，约 400 MB，1-2 分钟。',
         detail: pyMissing.length ? '缺：' + pyMissing.join(', ') : ''
+      })
+      // 转写 / 后处理 / 声纹：health 早就探测了，环境卡以前漏查。
+      // install_deps 支持任意 pip 包名，缺哪个就只装哪个。
+      items.push({
+        key: 'sherpa', name: '语音转写组件（sherpa-onnx）',
+        ok: Boolean(py.sherpa_onnx && py.sherpa_onnx.ok),
+        affects: '语音转写（SenseVoice）、pyannote 说话人分离、CAM++ 声纹',
+        mode: 'auto',
+        packages: ['sherpa-onnx'],
+        how: '点按钮安装 sherpa-onnx（约 30 MB）。'
+      })
+      items.push({
+        key: 'zhconv', name: '简繁转换（zhconv）',
+        ok: Boolean(py.zhconv && py.zhconv.ok),
+        affects: '转写后处理的简体归一（缺它后处理会降级为原文）',
+        mode: 'auto',
+        packages: ['zhconv'],
+        how: '点按钮安装 zhconv（约 100 KB）。'
+      })
+      const campplusModel = Boolean(health.modelFiles && health.modelFiles.campplus)
+      const sherpaOK = Boolean(py.sherpa_onnx && py.sherpa_onnx.ok)
+      const campplusReady = campplusModel && sherpaOK
+      items.push({
+        key: 'speaker', name: '声纹嵌入（Resemblyzer / CAM++）',
+        ok: Boolean(health.speakerModelAvailable) || campplusReady,
+        affects: '声纹比对、说话人分离（auto 后端有 CAM++ 就用 CAM++，否则 Resemblyzer）',
+        mode: 'auto',
+        packages: ['resemblyzer'],
+        how: '两者都没有时点按钮安装 resemblyzer（会一并装 torch，体积较大）；也可以下载下面的 CAM++ 模型（更准）。'
+      })
+      items.push({
+        key: 'campplus', name: 'CAM++ 声纹模型',
+        ok: campplusReady,
+        affects: '声纹比对 / 说话人分离的 CAM++ 后端（更准）',
+        // 模型在、只缺 sherpa-onnx 时按钮去装包；模型不在时按钮去下模型。
+        mode: campplusModel ? 'auto' : 'download',
+        packages: campplusModel ? ['sherpa-onnx'] : undefined,
+        model: campplusModel ? undefined : 'campplus',
+        how: campplusModel
+          ? '模型已就位，还缺 sherpa-onnx：点按钮安装。'
+          : (sherpaOK
+              ? '点下载（约 27 MB，官方源），装到插件 models/ 目录。'
+              : '点下载模型（约 27 MB）；还需要在上面装好 sherpa-onnx 才能用。'),
+        detail: campplusModel && !sherpaOK ? '缺：sherpa-onnx' : ''
       })
       // VAD（2026-12-30）：silero_vad / webrtcvad 都没有时会回退 RMS 能量阈值，
       // 唱歌/旁白容易误判。webrtcvad-wheels 轻量、无需 torch。
@@ -67,7 +114,8 @@ module.exports = function createEnvCard(ctx) {
         affects: '转写后处理（简体 + 标点；缺它原转写仍可用，回执会标明降级）',
         mode: 'download',
         model: 'punct',
-        how: '点下载（约 280 MB，ModelScope 源：model.onnx + tokens.json），装到 ~/.dsh/xiyoungtools/models/punct-ct-transformer'
+        how: '点下载（约 280 MB，ModelScope 源：model.onnx + tokens.json），装到 DSH_HOME/xiyoungtools/models/punct-ct-transformer'
+          + (health.dshHome ? '（当前 DSH_HOME = ' + health.dshHome + '）' : '')
       })
       items.push({
         key: 'pyannote', name: '说话人分离模型（pyannote 后端）',
@@ -88,27 +136,30 @@ module.exports = function createEnvCard(ctx) {
       items.push({
         key: 'ollama', name: 'Ollama',
         ok: Boolean(health.ollamaOK),
-        affects: '画面分析（toolbox_analyze 的 OCR / 视觉描述）',
+        optional: optionalBackend,
+        affects: '画面分析（toolbox_analyze 的 OCR / 视觉描述）；用 DSH 或 OpenAI 兼容端点时可不装',
         mode: 'manual',
-        how: '对 DSH 说「帮我装 Ollama」，装完重启一次 DSH。'
+        how: '对 DSH 说「帮我装 Ollama」，装完重启一次 DSH；或在配置页把后端切到 OpenAI 兼容端点。'
       })
       items.push({
         key: 'vision', name: '视觉模型',
         ok: Boolean(health.models && health.models.length),
-        affects: '画面分析、画面 OCR（toolbox_analyze）',
+        optional: optionalBackend,
+        affects: '画面分析、画面 OCR（toolbox_analyze）；用 DSH/OpenAI 端点时可不装本地视觉模型',
         mode: 'manual',
-        how: '对 DSH 说「帮我拉 qwen3.5:4b 模型」，约 3 GB。'
+        how: '对 DSH 说「帮我拉 qwen3.5:4b 模型」，约 3 GB；或在配置页配置 OpenAI 兼容端点。'
       })
     }
 
-    const missing = items.filter((it) => !it.ok)
+    const missing = items.filter((it) => !it.ok && !it.optional)
+    const optionalMissing = items.filter((it) => !it.ok && it.optional)
 
     // health 还没读到时先给个占位 + 重查按钮（放在最前面，别让长列表把它挤没）。
     if (!health) {
       return h('div', { style: S.card },
         h('div', { style: S.cardTitle }, '环境检查'),
         h('div', { style: { fontSize: 12.5, color: C.muted, marginTop: 8 } },
-          '还没读到环境状态。'),
+          healthError ? ('环境检查失败：' + healthError) : '正在读取环境状态…'),
         h('button', {
           style: Object.assign({}, S.button, { marginTop: 10 }),
           onClick: onRecheck
@@ -135,7 +186,8 @@ module.exports = function createEnvCard(ctx) {
           setLog(['装好了：' + item.name])
           if (onRecheck) await onRecheck()
         } else {
-          setErr((res && res.message) || '安装失败，原因不明')
+          // Host 可能返回 {message}，也可能返回 {error}；两个都显示，别吞掉真实原因。
+          setErr((res && (res.message || res.error)) || '安装失败，原因不明')
           setLog([])
         }
       } catch (e) {
@@ -161,7 +213,7 @@ module.exports = function createEnvCard(ctx) {
           setLog(['下载完成（' + Math.round((res.bytes || 0) / 1e6) + ' MB）'])
           if (onRecheck) await onRecheck()
         } else {
-          setErr((res && res.error) || '下载失败，原因不明')
+          setErr((res && (res.error || res.message)) || '下载失败，原因不明')
           setLog([])
         }
       } catch (e) {
@@ -177,10 +229,21 @@ module.exports = function createEnvCard(ctx) {
         '环境检查',
         h('span', {
           style: { marginLeft: 8, fontSize: 12, color: missing.length ? C.accent : C.muted }
-        }, missing.length ? (missing.length + ' 项待处理') : '全部就绪')
+        }, missing.length
+          ? (missing.length + ' 项待处理')
+          : (optionalMissing.length ? ('核心就绪 · ' + optionalMissing.length + ' 项可选') : '全部就绪'))
       ),
       h('div', { style: { fontSize: 12, color: C.faint, marginTop: 6, lineHeight: 1.7 } },
         '缺了不影响插件本身，只影响对应功能。'),
+      optionalBackend ? h('div', {
+        style: {
+          marginTop: 8, padding: '8px 10px', borderRadius: 8,
+          background: C.layer1, border: '1px solid ' + C.border,
+          fontSize: 11.5, color: C.muted, lineHeight: 1.65
+        }
+      }, provider === 'dsh'
+        ? '当前模型后端是 DSH（只做文字语义分析）。Ollama / 本地视觉模型为可选：要分析视频/画面，请装 Ollama，或在配置页把后端切到 OpenAI 兼容端点。'
+        : '当前模型后端是 OpenAI 兼容端点。Ollama / 本地视觉模型为可选；画面分析走你配置的端点。') : null,
 
       h('div', { style: { marginTop: 12 } },
         items.map((it) => h('div', {
@@ -193,7 +256,9 @@ module.exports = function createEnvCard(ctx) {
           h('div', {
             style: {
               flex: '0 0 auto', width: 7, height: 7, borderRadius: 4, marginTop: 6,
-              background: it.ok ? '#3fb950' : (it.mode === 'auto' ? C.accent : '#d29922')
+              background: it.ok
+                ? '#3fb950'
+                : (it.optional ? C.faint : (it.mode === 'auto' ? C.accent : '#d29922'))
             }
           }),
           h('div', { style: { flex: '1 1 auto', minWidth: 0 } },
@@ -202,12 +267,18 @@ module.exports = function createEnvCard(ctx) {
               h('span', {
                 style: {
                   marginLeft: 8, fontSize: 11.5, fontWeight: 400,
-                  color: it.ok ? C.faint : C.accent
+                  color: it.ok ? C.faint : (it.optional ? C.faint : C.accent)
                 }
-              }, it.ok ? '已就绪' : (it.mode === 'auto' ? '可自动安装' : (it.mode === 'download' ? '可下载' : '需要手动')))
+              }, it.ok
+                ? '已就绪'
+                : (it.optional
+                    ? '可选'
+                    : (it.mode === 'auto' ? '可自动安装' : (it.mode === 'download' ? '可下载' : '需要手动'))))
             ),
             h('div', { style: { fontSize: 11.5, color: C.muted, marginTop: 3 } },
-              it.ok ? ('用于 ' + it.affects) : ('缺它：' + it.affects)),
+              it.ok
+                ? ('用于 ' + it.affects)
+                : (it.optional ? ('可选：' + it.affects) : ('缺它：' + it.affects))),
             !it.ok && it.detail ? h('div', {
               style: { fontSize: 11, color: C.faint, marginTop: 2, fontFamily: C.mono }
             }, it.detail) : null,

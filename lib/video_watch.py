@@ -103,15 +103,30 @@ FFMPEG = detect_ffmpeg()
 
 
 def detect_ffprobe():
-    """找 ffprobe（2026-12-02 加，量码率要用）。"""
+    """找 ffprobe（2026-12-02 加，量码率要用）。
+
+    查找顺序与 JS findFfprobe() 对齐：XIYOUNG_FFPROBE → PATH →
+    ffmpeg 所在目录（用户只设了 XIYOUNG_FFMPEG 时 ffprobe 通常就在旁边）
+    → 固定目录。
+    """
+    env = (os.environ.get("XIYOUNG_FFPROBE") or "").strip().strip('"')
+    if env and os.path.exists(env):
+        return env
     exe = shutil.which("ffprobe")
     if exe:
         return exe
-    for candidate in (
+    candidates = []
+    ff = detect_ffmpeg()
+    if ff and ff != "ffmpeg":
+        d = os.path.dirname(ff)
+        if d:
+            candidates.append(os.path.join(d, "ffprobe.exe" if os.name == "nt" else "ffprobe"))
+    candidates += [
         r"C:\ProgramData\chocolatey\bin\ffprobe.exe",
         r"C:\ffmpeg\bin\ffprobe.exe",
         os.path.expanduser("~/scoop/apps/ffmpeg/current/bin/ffprobe.exe"),
-    ):
+    ]
+    for candidate in candidates:
         if os.path.exists(candidate):
             return candidate
     return "ffprobe"
@@ -268,7 +283,7 @@ def _download_cache_key(vid, height, seg_start, seg_duration):
 
 
 def download_video(url, outdir, ytdlp, height=1080, extra=(), vid=None, cache_dir=None,
-                   seg_start=None, seg_duration=None, section=True):
+                   seg_start=None, seg_duration=None, section=True, force=False):
     """下载视频（或只下载某一段）。
 
     2026-11-27 补丁（社区贡献）：
@@ -277,6 +292,13 @@ def download_video(url, outdir, ytdlp, height=1080, extra=(), vid=None, cache_di
         段下载失败自动退回整条，不影响原行为。
     """
     video = os.path.join(outdir, "video.mp4")
+    if force:
+        # --force：先删掉已有产物，否则下面「已存在就跳过」/「缓存命中」会直接返回旧文件。
+        try:
+            if os.path.exists(video):
+                os.remove(video)
+        except OSError as e:
+            log("[download] 删除旧 video.mp4 失败（继续尝试下载）：%s" % e)
     if os.path.exists(video) and os.path.getsize(video) > 10000:
         log("[download] 已存在 video.mp4，跳过下载")
         return video
@@ -291,6 +313,12 @@ def download_video(url, outdir, ytdlp, height=1080, extra=(), vid=None, cache_di
         except Exception as e:
             log("[download] 缓存目录不可用（%s），这次不缓存" % e)
             cached = None
+        if force and cached:
+            try:
+                if os.path.exists(cached):
+                    os.remove(cached)
+            except OSError as e:
+                log("[download] 删除旧缓存失败（继续下载）：%s" % e)
         if cached and os.path.exists(cached) and os.path.getsize(cached) > 10000:
             log("[download] 缓存命中：%s（跳过下载）" % os.path.basename(cached))
             _link_or_copy(cached, video)
@@ -376,8 +404,26 @@ def download_video(url, outdir, ytdlp, height=1080, extra=(), vid=None, cache_di
     return video
 
 
+def _read_scene_pts(path):
+    """解析 ffmpeg metadata=print 写出的 pts_time（秒），按输出顺序。"""
+    times = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = re.search(r"pts_time:([0-9eE+\-.]+)", line)
+                if not m:
+                    continue
+                try:
+                    times.append(float(m.group(1)))
+                except ValueError:
+                    pass
+    except OSError:
+        return []
+    return times
+
+
 def extract_frames_scene(video, frames_dir, interval, width, start=None,
-                         seg_duration=None, threshold=None):
+                         seg_duration=None, threshold=None, force=False):
     """按画面变化抽帧（density="smart" 的实现）。
 
     和 extract_frames 的区别：
@@ -390,6 +436,14 @@ def extract_frames_scene(video, frames_dir, interval, width, start=None,
     阈值越高越挑（默认 0.30，越高帧越少）。
     """
     os.makedirs(frames_dir, exist_ok=True)
+    if force:
+        for f in glob.glob(os.path.join(frames_dir, "frame_*.jpg")) + [
+                os.path.join(frames_dir, "frame_times.json")]:
+            try:
+                if os.path.exists(f):
+                    os.remove(f)
+            except OSError:
+                pass
     existing = sorted(glob.glob(os.path.join(frames_dir, "frame_*.jpg")))
     if existing:
         log("[frames] 已存在 %d 帧，跳过抽帧" % len(existing))
@@ -406,8 +460,20 @@ def extract_frames_scene(video, frames_dir, interval, width, start=None,
             (" 的 %s" % fmt_time(seg_duration)) if seg_duration else " 到结尾")
     log("[frames] 按画面变化抽帧（阈值 %.2f），宽度 %d%s..." % (threshold, width, span))
 
-    # 第一遍：只抽画面变化点
-    vf = "select='gt(scene,%.3f)',scale=%d:-2" % (threshold, width)
+    # 第一遍：只抽画面变化点。
+    # 2026-12-30（M5）：画面变化帧不是等间隔的，以前 build_sheets 按
+    # 「第几个文件 × interval」算时间，smart 模式的时间戳全是错的。
+    # 这里让 ffmpeg 把被选中帧的 pts_time 写到 scene_pts.txt（相对片段起点），
+    # 下面按输出顺序对到 frame_*.jpg 上，真实时间交给 build_sheets。
+    pts_name = "scene_pts.txt"
+    pts_path = os.path.join(frames_dir, pts_name)
+    try:
+        if os.path.exists(pts_path):
+            os.remove(pts_path)
+    except OSError:
+        pass
+    vf = "select='gt(scene,%.3f)',metadata=print:file=%s,scale=%d:-2" % (
+        threshold, pts_name, width)
     cmd = [FFMPEG, "-y"]
     if start is not None and start > 0:
         cmd += ["-ss", "%.3f" % start]
@@ -417,19 +483,42 @@ def extract_frames_scene(video, frames_dir, interval, width, start=None,
     cmd += ["-vf", vf, "-fps_mode", "vfr", "-q:v", "2",
             os.path.join(frames_dir, "frame_%05d.jpg")]
     try:
-        run(cmd, timeout=1800)
+        run(cmd, cwd=frames_dir, timeout=1800)
     except RuntimeError as e:
-        # 老版本 ffmpeg 没有 -fps_mode
-        log("[frames] scene 抽帧失败（%s），退回固定间隔" % str(e).splitlines()[-1][:80])
-        for f in glob.glob(os.path.join(frames_dir, "frame_*.jpg")):
+        # 老版本 ffmpeg 没有 -fps_mode（2026-12-30：先退到等价的 -vsync vfr
+        # 重试，只有两种都不支持才退回固定间隔——否则 smart 在老 ffmpeg 上
+        # 永远走不到真实 pts，M5 的帧时间也白算）。
+        log("[frames] -fps_mode 不可用（%s），改用 -vsync vfr 重试"
+            % str(e).splitlines()[-1][:80])
+        for f in glob.glob(os.path.join(frames_dir, "frame_*.jpg")) + [pts_path]:
             try:
-                os.remove(f)
-            except Exception:
+                if os.path.exists(f):
+                    os.remove(f)
+            except OSError:
                 pass
-        return extract_frames(video, frames_dir, interval, width, start, seg_duration)
+        retry_cmd = [("-vsync" if x == "-fps_mode" else x) for x in cmd]
+        try:
+            run(retry_cmd, cwd=frames_dir, timeout=1800)
+        except RuntimeError as e2:
+            log("[frames] scene 抽帧失败（%s），退回固定间隔"
+                % str(e2).splitlines()[-1][:80])
+            for f in glob.glob(os.path.join(frames_dir, "frame_*.jpg")):
+                try:
+                    os.remove(f)
+                except Exception:
+                    pass
+            return extract_frames(video, frames_dir, interval, width, start, seg_duration)
 
     scene_frames = sorted(glob.glob(os.path.join(frames_dir, "frame_*.jpg")))
     log("[frames] 画面变化点：%d 帧" % len(scene_frames))
+    frame_times = {}
+    pts_times = _read_scene_pts(pts_path)
+    for i, fp in enumerate(scene_frames):
+        if i < len(pts_times):
+            frame_times[os.path.basename(fp)] = max(0.0, pts_times[i])
+    if scene_frames and len(pts_times) < len(scene_frames):
+        log("[frames] 场景帧时间戳只拿到 %d/%d 个，缺的按固定间隔估算"
+            % (len(pts_times), len(scene_frames)))
 
     # 第二遍：算按固定间隔应该有多少帧，不够就补
     total = seg_duration
@@ -457,10 +546,19 @@ def extract_frames_scene(video, frames_dir, interval, width, start=None,
                     run(c, timeout=120)
                     if os.path.exists(p):
                         added += 1
+                        # 补帧是固定间隔取的，相对片段起点的时间是已知的。
+                        frame_times[os.path.basename(p)] = max(0.0, k * step)
                 except Exception:
                     pass
             log("[frames] 补了 %d 帧" % added)
 
+    if frame_times:
+        try:
+            with open(os.path.join(frames_dir, "frame_times.json"), "w",
+                      encoding="utf-8") as f:
+                json.dump(frame_times, f, ensure_ascii=False, indent=1)
+        except Exception as e:
+            log("[frames] 写帧时间戳失败（不影响分析）：%s" % e)
     frames = sorted(glob.glob(os.path.join(frames_dir, "frame_*.jpg")))
     log("[frames] 共 %d 帧" % len(frames))
     return frames
@@ -468,11 +566,12 @@ def extract_frames_scene(video, frames_dir, interval, width, start=None,
 
 def meta_duration(video):
     """读视频时长（秒）。失败返回 None。"""
-    # 没有 FFPROBE 常量（其他地方是 FFMPEG.replace 现算的），这里同样处理
-    ffprobe = FFMPEG.replace("ffmpeg", "ffprobe") if FFMPEG else "ffprobe"
+    # 2026-12-30（M2）：以前用 FFMPEG.replace("ffmpeg", "ffprobe") 现算，
+    # 路径里只要有别的 "ffmpeg" 字样或目录叫 ffmpeg（C:\ffmpeg\bin\ffmpeg.exe
+    # 就会变成 C:\ffprobe\bin\ffprobe.exe）就坏了。改用统一的 FFPROBE。
     try:
         out = subprocess.run(
-            [ffprobe, "-v", "error", "-show_entries", "format=duration",
+            [FFPROBE, "-v", "error", "-show_entries", "format=duration",
              "-of", "default=nw=1:nk=1", video],
             capture_output=True, text=True, timeout=30)
         return float((out.stdout or "").strip())
@@ -480,13 +579,35 @@ def meta_duration(video):
         return None
 
 
-def extract_frames(video, frames_dir, interval, width, start=None, seg_duration=None):
+def load_frame_times(frames_dir):
+    """读 extract_frames_scene 落下的真实帧时间（相对片段起点秒）。
+
+    没有这个文件（固定间隔抽帧 / 旧版本产物）返回 {}，调用方按原逻辑估算。
+    """
+    try:
+        with open(os.path.join(frames_dir, "frame_times.json"), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def extract_frames(video, frames_dir, interval, width, start=None, seg_duration=None,
+                   force=False):
     """抽帧。start/seg_duration 用来只处理视频的一段。
 
     用 -ss 放在 -i 前面（快速定位，不解码前面的内容）+ -t 限制长度。
     注意 -ss 在 -i 前是"关键帧定位"，可能偏几十毫秒；对抽帧用途足够。
     """
     os.makedirs(frames_dir, exist_ok=True)
+    if force:
+        for f in glob.glob(os.path.join(frames_dir, "frame_*.jpg")) + [
+                os.path.join(frames_dir, "frame_times.json")]:
+            try:
+                if os.path.exists(f):
+                    os.remove(f)
+            except OSError:
+                pass
     existing = sorted(glob.glob(os.path.join(frames_dir, "frame_*.jpg")))
     if existing:
         log("[frames] 已存在 %d 帧，跳过抽帧" % len(existing))
@@ -531,7 +652,6 @@ def extract_frames(video, frames_dir, interval, width, start=None, seg_duration=
             except Exception:
                 pass   # 补帧失败不影响主流程
     frames = sorted(glob.glob(os.path.join(frames_dir, "frame_*.jpg")))
-    frames = sorted(glob.glob(os.path.join(frames_dir, "frame_*.jpg")))
     log("[frames] 共 %d 帧" % len(frames))
     return frames
 
@@ -574,7 +694,8 @@ def parse_time(value):
     return total
 
 
-def build_sheets(frames, sheets_dir, frames_per_sheet, sheet_width, interval, time_offset=0.0, per_row_arg=2):
+def build_sheets(frames, sheets_dir, frames_per_sheet, sheet_width, interval, time_offset=0.0,
+                 per_row_arg=2, frame_times=None, force=False):
     """把帧拼成带时间戳的图。
 
     time_offset：只处理某一段时，帧序号从 0 开始，但真实视频时间是
@@ -582,6 +703,18 @@ def build_sheets(frames, sheets_dir, frames_per_sheet, sheet_width, interval, ti
     """
     os.makedirs(sheets_dir, exist_ok=True)
     manifest_path = os.path.join(os.path.dirname(sheets_dir), "sheets_manifest.json")
+    if force:
+        # --force：清掉旧拼图和清单，避免「复用」或残留旧张数。
+        try:
+            if os.path.exists(manifest_path):
+                os.remove(manifest_path)
+        except OSError:
+            pass
+        for old in glob.glob(os.path.join(sheets_dir, "*.jpg")):
+            try:
+                os.remove(old)
+            except OSError:
+                pass
     if os.path.exists(manifest_path):
         try:
             old = json.load(open(manifest_path, encoding="utf-8"))
@@ -649,7 +782,15 @@ def build_sheets(frames, sheets_dir, frames_per_sheet, sheet_width, interval, ti
         times = []
         for k, fp in enumerate(chunk):
             idx = int(re.search(r"(\d+)", os.path.basename(fp)).group(1))
-            seconds = time_offset + (idx - 1) * interval
+            rel = None
+            if frame_times:
+                try:
+                    rel = float(frame_times.get(os.path.basename(fp)))
+                except (TypeError, ValueError):
+                    rel = None
+            # smart 模式给的是每帧真实 pts（相对片段起点）；固定间隔模式没有
+            # frame_times，仍按第几个文件 × interval 估算。
+            seconds = time_offset + (rel if rel is not None else (idx - 1) * interval)
             label = fmt_time(seconds)
             # 超过 1 小时的时间戳要带小时，否则 3700s 会显示成 61:40
             if seconds >= 3600:
@@ -1218,7 +1359,15 @@ def analyze_one_sheet(path, fn, m, host, model):
              "ok": False, "partial": False}
     b64_cur = b64
     plan = attempts_plan()
+    # 2026-12-30（M6）：重试可能「越试越差」——第 1 次拿到 2/4 格（partial），
+    # 第 2 次返回 0/1 格或直接异常。以前每次都直接覆盖 entry 的 items/raw/ok，
+    # 后一次失败会把先前的部分结果抹掉。现在保留「最好的一次」：
+    # ok 优先，其次 items 数量；异常只记录错误，不覆盖已保留的结果。
+    best = None
+    last_err = None
+    attempts_made = 0
     for attempt, (npred, scale) in enumerate(plan, 1):
+        attempts_made = attempt
         try:
             b64_cur = b64
             if scale and scale < 1.0:
@@ -1236,24 +1385,30 @@ def analyze_one_sheet(path, fn, m, host, model):
             t0 = time.time()
             txt = ollama_generate(host, model, prompt, b64_cur, num_predict=npred)
             items = parse_items(txt)
-            entry["raw"] = txt
-            entry["items"] = items
-            entry["expected"] = n
-            entry["ok"] = bool(items) and len(items) >= n
-            entry["partial"] = bool(items) and len(items) < n
-            entry["elapsed"] = round(time.time() - t0, 1)
-            entry["attempts"] = attempt
+            ok = bool(items) and len(items) >= n
+            partial = bool(items) and len(items) < n
+            elapsed = round(time.time() - t0, 1)
             log("[vision] %s 第%d次 ok=%s items=%d/%d %.1fs" % (
-                fn, attempt, entry["ok"], len(items), n, entry["elapsed"]))
-            if entry["ok"]:
+                fn, attempt, ok, len(items), n, elapsed))
+            if best is None or (ok, len(items)) > (best["ok"], len(best["items"])):
+                best = {"raw": txt, "items": items, "expected": n,
+                        "ok": ok, "partial": partial, "elapsed": elapsed}
+                entry.update(best)
+                last_err = None
+            if ok:
                 break
         except Exception as e:
-            entry["err"] = repr(e)
+            last_err = repr(e)
             if "repeat limit" in str(e):
                 log("[vision] %s 第%d次撞重复上限（图太大），继续缩小重试" % (fn, attempt))
             else:
                 log("[vision] %s 第%d次失败：%s" % (fn, attempt, e))
             time.sleep(2)
+    entry["attempts"] = attempts_made
+    if last_err is not None and not entry.get("ok"):
+        entry["err"] = last_err
+    elif entry.get("ok"):
+        entry.pop("err", None)
     if not entry.get("ok") and entry.get("partial"):
         log("[vision] %s 只返回 %d/%d 格（partial，保留部分结果但不计成功）" % (
             fn, len(entry.get("items") or []), n))
@@ -2027,11 +2182,10 @@ def probe_local_media(path):
     if not os.path.exists(src):
         raise SystemExit("找不到文件：%s" % src)
 
-    ffprobe = FFMPEG.replace("ffmpeg", "ffprobe") if FFMPEG else "ffprobe"
     duration = 0.0
     meta = {}
     try:
-        out = run([ffprobe, "-v", "error", "-select_streams", "v:0",
+        out = run([FFPROBE, "-v", "error", "-select_streams", "v:0",
                    "-show_entries", "stream=width,height,duration",
                    "-show_entries", "format=duration",
                    "-of", "json", src], timeout=120)
@@ -2092,8 +2246,8 @@ def main():
     ap.add_argument("--width", type=int, default=None, help="单帧宽度（默认取配置）")
     ap.add_argument("--height", type=int, default=None, help="下载最大短边（默认取配置）")
     ap.add_argument("--model", default=DEFAULT_MODEL, help="Ollama 视觉模型（默认 %s）" % DEFAULT_MODEL)
-    ap.add_argument("--concurrency", type=int, default=1,
-                    help="同时分析几张拼图，默认 1（串行）。"
+    ap.add_argument("--concurrency", type=int, default=None,
+                    help="同时分析几张拼图，默认取配置 XIYOUNG_VIDEO_CONCURRENCY（回落 1，串行）。"
                          "显卡够大、模型全进显存时调到 2-3 能明显加速；"
                          "模型只能部分进显存时并发反而会变慢。")
     ap.add_argument("--host", default=None,
@@ -2101,7 +2255,8 @@ def main():
                          "OLLAMA_HOST / %s）。openai 后端只用配置的 XIYOUNG_MODEL_HOST，忽略此项。"
                          % DEFAULT_HOST)
     ap.add_argument("--summary", action="store_true", help="额外生成一段模型摘要")
-    ap.add_argument("--force", action="store_true", help="强制重新下载/抽帧/分析")
+    ap.add_argument("--force", action="store_true",
+                    help="强制重新下载/抽帧/拼图/分析（忽略已有文件与已完成结果）")
     ap.add_argument("--cookies-from-browser", default=None, help="传给 yt-dlp，如 edge / chrome")
     ap.add_argument("--cache-dir", default=None,
                     help="下载缓存目录。给了就按「视频id + 短边 + 时间段」复用已下载的文件。")
@@ -2265,7 +2420,8 @@ def main():
         video = download_video(url, outdir, ytdlp, args.height, extra,
                                vid=vid, cache_dir=args.cache_dir,
                                seg_start=seg_start, seg_duration=seg_duration,
-                               section=not args.no_section_download)
+                               section=not args.no_section_download,
+                               force=args.force)
     if getattr(args, "download_only", False):
         log("[download] 已下载到 %s（--download-only，到此为止）" % video)
         # 2026-12-02：把 meta 落盘，上层（startAnalyze）要拿标题/UP 主
@@ -2290,12 +2446,15 @@ def main():
         # 动态视频（切镜/动作）抓真正变了的时刻，同样帧数看更多内容。
         frames = extract_frames_scene(video, frames_dir, interval, args.width,
                                       start=seg_start, seg_duration=seg_duration,
-                                      threshold=getattr(args, "scene_threshold", None))
+                                      threshold=getattr(args, "scene_threshold", None),
+                                      force=args.force)
     else:
         frames = extract_frames(video, frames_dir, interval, args.width,
-                               start=seg_start, seg_duration=seg_duration)
+                               start=seg_start, seg_duration=seg_duration,
+                               force=args.force)
     meta_sheets = build_sheets(frames, sheets_dir, per_sheet, args.sheet_width, interval,
-                               time_offset=(seg_start or 0.0), per_row_arg=args.per_row)
+                               time_offset=(seg_start or 0.0), per_row_arg=args.per_row,
+                               frame_times=load_frame_times(frames_dir), force=args.force)
 
     out_json = os.path.join(outdir, "analysis.json")
     results = analyze_sheets(sheets_dir, meta_sheets, out_json, args.host, args.model,

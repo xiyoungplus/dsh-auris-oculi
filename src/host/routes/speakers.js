@@ -6,7 +6,7 @@
 import { ROUTES } from '../../contracts/routes.js'
 import { PYTHON, runProcess } from '../../core/runtime.js'
 import { BadRequestError, contentTypeOK, originOK, readBody, sendJson } from '../../core/http.js'
-import { normalizeSource } from '../../core/sources.js'
+import { normalizeSource, assertDownloadHostAllowed } from '../../core/sources.js'
 import { COMPARE_SCRIPT } from '../../core/paths.js'
 import { activeDiarize, diarizeJobs, publicDiarize, readDiarizePayload, startDiarize } from '../../modules/speakers/jobs.js'
 import { publicDiarizeResult } from '../../modules/speakers/render.js'
@@ -26,8 +26,16 @@ export function registerSpeakersRoutes(register) {
     if (!contentTypeOK(req)) return sendJson(res, 415, { error: 'content-type must be application/json' })
     try {
       const body = await readBody(req)
+      const allowDirect = body && body.allowDirectUrl === true
       const resolveOne = (raw) => {
-        const parsed = normalizeSource(String(raw || '').trim())
+        const text = String(raw || '').trim()
+        // 下载白名单：a/b/extra 都可能走 yt-dlp，非 B 站直链默认拒绝。
+        try {
+          assertDownloadHostAllowed(text, allowDirect)
+        } catch (error) {
+          throw new BadRequestError(String(error && error.message ? error.message : error))
+        }
+        const parsed = normalizeSource(text)
         if (!parsed) throw new BadRequestError('无法识别的来源：' + raw)
         if (parsed.kind === 'local' && !existsSync(parsed.path)) {
           throw new BadRequestError('找不到文件 ' + parsed.path)
@@ -77,6 +85,12 @@ export function registerSpeakersRoutes(register) {
         const body = await readBody(req)
         const raw = String(body.source || '').trim().replace(/^"(.*)"$/, '$1').trim()
         if (!raw) return sendJson(res, 400, { error: '请填写音频路径或链接' })
+        // 下载白名单：非 B 站直链默认拒绝。
+        try {
+          assertDownloadHostAllowed(raw, body && body.allowDirectUrl === true)
+        } catch (error) {
+          throw new BadRequestError(String(error && error.message ? error.message : error))
+        }
         const parsed = normalizeSource(raw)
         if (!parsed) return sendJson(res, 400, { error: '无法识别的来源：' + raw })
         if (parsed.kind === 'local' && !existsSync(parsed.path)) {

@@ -283,13 +283,15 @@ def write_markdown(path, summary, curves, meta):
             L.append("- 语速：需要转写，本次未生成（转写没跑成：%s）" % _ts)
         else:
             L.append("- 语速：需要转写，本次未生成")
-        trend = summary.get("trendSemitone", 0)
-        if trend > 0.5:
-            L.append("- 走向：后半段比前半段高 %.1f 个半音（往上走）" % trend)
-        elif trend < -0.5:
-            L.append("- 走向：后半段比前半段低 %.1f 个半音（沉下去）" % abs(trend))
-        else:
-            L.append("- 走向：前后基本持平（%.1f 个半音）" % trend)
+    # 走向只依赖音高（summary.trendSemitone），和有没有语速无关。
+    # 以前它缩进在上面「没语速」的 else 里，有转写/有语速时这一行就消失了。
+    trend = summary.get("trendSemitone", 0)
+    if trend > 0.5:
+        L.append("- 走向：后半段比前半段高 %.1f 个半音（往上走）" % trend)
+    elif trend < -0.5:
+        L.append("- 走向：后半段比前半段低 %.1f 个半音（沉下去）" % abs(trend))
+    else:
+        L.append("- 走向：前后基本持平（%.1f 个半音）" % trend)
     # 2026-11-27：jitterPeaks 已删除。它取 top-3 最大值，而最大值必然落在
     # 「语调滑动最快」处，不可能是真正微颤处——用户实际被它误导过
     # （看到 3.99 以为是「抖得最明显」，去看帧才发现是断口）。

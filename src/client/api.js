@@ -4,8 +4,10 @@ module.exports = function createApi() {
     const response = await fetch(pathname, options)
     const data = await response.json().catch(() => ({}))
     if (!response.ok) {
-      const error = new Error(data.error || ('HTTP ' + response.status))
-      error.jobId = data.jobId
+      // Host 路由有的返回 {error}，有的返回 {message}（如 install-deps）。
+      // 两个都看，别把真实原因吞成一句 HTTP 500。
+      const error = new Error((data && (data.error || data.message)) || ('HTTP ' + response.status))
+      error.jobId = data && data.jobId
       error.status = response.status
       throw error
     }

@@ -91,8 +91,8 @@ def main():
     ap.add_argument("--start", type=float, default=None, help="只取这一段：起点秒")
     ap.add_argument("--duration", type=float, default=None, help="只取这一段：长度秒")
     ap.add_argument("--backend", default=None,
-                    choices=["resemblyzer", "campplus"],
-                    help="说话人嵌入用哪个模型。不给就按配置"
+                    choices=["auto", "resemblyzer", "campplus"],
+                    help="说话人嵌入用哪个模型。auto/不给就按配置"
                          "（XIYOUNG_SPEAKER_BACKEND，默认 auto）")
     ap.add_argument("--json-only", action="store_true")
     args = ap.parse_args()
@@ -114,6 +114,8 @@ def main():
         # 也可以命令行 --backend 强制。所有音频必须用同一个后端——
         # 不同后端的维度不同（256 vs 192），混着算余弦没有意义。
         backend_want = getattr(args, "backend", None)
+        if backend_want == "auto":
+            backend_want = None       # 交给配置/自动探测决定，与不给 --backend 一致
         backend_used = None
         for i, (src, wav) in enumerate(zip(sources, wavs)):
             y, sr = P.read_wav(wav)

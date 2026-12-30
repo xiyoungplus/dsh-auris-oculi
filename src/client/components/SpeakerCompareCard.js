@@ -64,9 +64,10 @@ module.exports = function createSpeakerCompareCard(ctx) {
           fontSize: 11.5, color: C.faint, lineHeight: 1.65
         }
       },
-        'resemblyzer 的嵌入有各向异性：所有声音都挤在同一个锥角里，原始相似度天然偏高。',
+        'auto 后端有 CAM++ 模型时优先用 CAM++，否则用 Resemblyzer；两者 raw 基准不同，别拿同一套阈值硬套。',
+        'resemblyzer 的嵌入有各向异性：所有声音都挤在同一个锥角里，原始相似度天然偏高，',
         '实测拿毫不相干的两段声音也常拿到 0.6 以上。所以这里同时给「原始」和「去中心化」两个值，',
-        '并强调看**相对排序**——凑够 3 条以上一起比，排在最前面的才值得深究。'),
+        '并强调看相对排序——凑够 3 条以上一起比，排在最前面的才值得深究。'),
 
       error ? h('div', { style: S.error }, error) : null,
 

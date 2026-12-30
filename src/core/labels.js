@@ -44,6 +44,9 @@ function readLabels() {
     if (error && error.code === 'ENOENT') return []
     throw labelsUnreadable('读不出 labels.json：' + (error && error.message ? error.message : error))
   }
+  // M13（2026-12-30 审查）：Windows 记事本/PowerShell 写出的 UTF-8 常带 BOM
+  // （\uFEFF），JSON.parse 不认它；只去掉行首 BOM，坏 JSON 仍然照旧拒绝。
+  raw = raw.replace(/^\uFEFF/, '')
   try {
     data = JSON.parse(raw)
   } catch (error) {

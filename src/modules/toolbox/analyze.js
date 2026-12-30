@@ -241,8 +241,20 @@ async function startAnalyze(source, options = {}) {
     } else {
       appendAnalyzeLog(job, '[analyze] 下载失败，两条流水线都无法继续')
       job.status = 'error'
+      job.stage = '失败'
       job.error = 'B 站视频下载失败（可能是链接失效、需要登录、或网络问题）'
       job.endedAt = Date.now()
+      // M14（2026-12-30 审查）：预下载失败直接 return 之前要统一收尾，
+      // 否则 logStream 一直开着、finalized 还是 false，后续回调还能改状态。
+      job.finalized = true
+      if (job.logStream) {
+        try {
+          job.logStream.end()
+        } catch {
+          /* closed */
+        }
+        job.logStream = null
+      }
       writeAnalyzeMeta(job)
       return job
     }
@@ -900,6 +912,11 @@ function loadAnalyzes() {
       }
       const ok = existsSync(path.join(outDir, 'audio', 'prosody.json'))
         || existsSync(path.join(outDir, 'video', 'report.md'))
+        // M3（2026-12-30 审查）：图片任务的产物是 image/image.json，
+        // 和 checkAnalyzeDone 的判定保持一致，否则重启后图片任务全被标成失败。
+        || existsSync(path.join(outDir, 'image', 'image.json'))
+      // M2（2026-12-30 审查）：取消是终态，取消前已经有产物也不能标 done。
+      const cancelled = meta.status === 'cancelled'
       let log = []
       try {
         log = readFileSync(path.join(outDir, 'job.log'), 'utf8')
@@ -912,11 +929,11 @@ function loadAnalyzes() {
         kind: 'analyze',
         source: meta.source || '',
         outDir,
-        status: ok ? 'done' : 'error',
-        stage: ok ? '已完成' : '失败',
+        status: cancelled ? 'cancelled' : (ok ? 'done' : 'error'),
+        stage: cancelled ? '已取消' : (ok ? '已完成' : '失败'),
         createdAt: meta.createdAt || entry.mtime,
         endedAt: meta.endedAt || null,
-        error: ok ? null : (meta.error || '上次运行被中断'),
+        error: cancelled ? (meta.error || '用户取消') : (ok ? null : (meta.error || '上次运行被中断')),
         audioState: null,
         videoState: null,
         audioReused: meta.audioReused === true,
@@ -927,6 +944,7 @@ function loadAnalyzes() {
         child: null,
         logStream: null,
         finalized: true,
+        cancelled,
       })
     }
   } catch {

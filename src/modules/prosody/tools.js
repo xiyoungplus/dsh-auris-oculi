@@ -4,7 +4,7 @@
  * 由 index.js 拆分而来；声明保持原样，仅移动位置。
  */
 import { analyzeSemantics } from '../../core/models.js'
-import { normalizeSource } from '../../core/sources.js'
+import { normalizeSource, assertDownloadHostAllowed } from '../../core/sources.js'
 import { startProsodyWithReuse } from './reuse.js'
 import { activeProsody, waitForProsody } from './jobs.js'
 import { prosodyToolResult, singingSegmentLines, soundEventLines, soundMapLines } from './render.js'
@@ -12,6 +12,24 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { metricWarningLines } from '../../../lib/metric-guidance.mjs'
 import { perceptionSummaryLines, transcriptStatusLabel, localPitchLine } from '../../../lib/perception-summary.mjs'
+
+
+/**
+ * compare 参数也可能指向另一段音频（本地或 B 站链接）。
+ * 走和主 source 同一套下载白名单：非 B 站直链默认拒绝，本地路径直接放行。
+ */
+function resolveCompareSource(raw, allowDirect) {
+  const text = String(raw || '').trim()
+  if (!text) return null
+  const parsed = normalizeSource(text)
+  if (!parsed) throw new Error('prosody_analyze: 无法识别的 compare 来源：' + text)
+  assertDownloadHostAllowed(parsed.kind === 'local' ? parsed.path : parsed.url, allowDirect === true)
+  if (parsed.kind === 'local') {
+    if (!existsSync(parsed.path)) throw new Error('prosody_analyze: 找不到 compare 本地文件 ' + parsed.path)
+    return parsed.path
+  }
+  return parsed.url
+}
 
 
 const prosodyAnalyzeTool = {
@@ -549,13 +567,11 @@ const prosodyAnalyzeTool = {
     }
     const running = activeProsody()
     if (running) throw new Error('prosody_analyze: 已有分析在运行（' + running.id + '），请用 toolbox_job({ id }) 查询')
-    // compare 也要归一化：裸 BV 号 / 相对路径都可能传进来
-    let comparePath = null
-    if (args && args.compare) {
-      const parsedCompare = normalizeSource(String(args.compare))
-      if (parsedCompare && parsedCompare.kind === 'local') comparePath = parsedCompare.path
-      else if (parsedCompare && parsedCompare.kind === 'url') comparePath = parsedCompare.url
-    }
+    // compare 也要归一化：裸 BV 号 / 相对路径都可能传进来。
+    // 同时走下载白名单：compare 的直链也会进 yt-dlp，不能漏检。
+    const comparePath = args && args.compare
+      ? resolveCompareSource(args.compare, args.allowDirectUrl === true)
+      : null
     const job = await startProsodyWithReuse(parsed.kind === 'local' ? parsed.path : parsed.url, {
       start: args && args.start,
       duration: args && args.duration,
@@ -633,4 +649,4 @@ const prosodyAnalyzeTool = {
   }
 }
 
-export { prosodyAnalyzeTool }
+export { prosodyAnalyzeTool, resolveCompareSource }

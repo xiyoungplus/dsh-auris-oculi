@@ -206,6 +206,216 @@ def main():
             return "未给 aligned 时不应改 payload: %r" % untouched
         return True
 
+    def t_resemblyzer_speakers_skips_precheck():
+        """M7：resemblyzer 默认后端显式给 --speakers 时应跳过前置判断。"""
+        import wave
+        import numpy as _np
+        import speaker_diarize as D
+
+        d = tempfile.mkdtemp(prefix="m7-")
+        wav = os.path.join(d, "in.wav")
+        sr = 16000
+        t = _np.arange(sr * 6) / float(sr)
+        y = (0.1 * _np.sin(2 * _np.pi * 220 * t)).astype(_np.float32)
+        with wave.open(wav, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(sr)
+            w.writeframes((y * 32767).astype("<i2").tobytes())
+
+        class FakeEnc:
+            def embed_utterance(self, chunk):
+                return _np.array([1.0, 0.0, 0.0], dtype=_np.float32)
+
+        calls = {"precheck": 0}
+
+        def fake_precheck(*a, **kw):
+            calls["precheck"] += 1
+            return {"decision": "skip", "basis": "fake skip", "stats": None}
+
+        old = (D.P.load_speaker_encoder, D.to_wav16k, D.P.read_wav,
+               D.precheck_separability)
+        old_argv = sys.argv
+        old_env = os.environ.get("XIYOUNG_SPEAKER_DIARIZE_BACKEND")
+        try:
+            D.P.load_speaker_encoder = lambda: FakeEnc()
+            D.to_wav16k = lambda src, outdir: wav
+            D.P.read_wav = lambda path: (y, sr)
+            D.precheck_separability = fake_precheck
+            os.environ["XIYOUNG_SPEAKER_DIARIZE_BACKEND"] = "resemblyzer"
+
+            out1 = os.path.join(d, "out1")
+            sys.argv = ["speaker_diarize.py", wav, "--outdir", out1, "--speakers", "2"]
+            D.main()
+            if calls["precheck"] != 0:
+                return "给了 --speakers 仍跑了前置判断（%d 次）" % calls["precheck"]
+            p1 = json.load(open(os.path.join(out1, "diarization.json"), encoding="utf-8"))
+            if p1.get("skippedByPrecheck"):
+                return "给了 --speakers 仍被前置判断跳过"
+            if p1.get("backend") != "resemblyzer":
+                return "后端不是 resemblyzer：%r" % p1.get("backend")
+
+            out2 = os.path.join(d, "out2")
+            sys.argv = ["speaker_diarize.py", wav, "--outdir", out2]
+            D.main()
+            if calls["precheck"] != 1:
+                return "没给 --speakers 时前置判断应跑一次，实际 %d" % calls["precheck"]
+            p2 = json.load(open(os.path.join(out2, "diarization.json"), encoding="utf-8"))
+            if not p2.get("skippedByPrecheck"):
+                return "前置判断 skip 时没标 skippedByPrecheck"
+            txt = " ".join(p2.get("caveats") or [])
+            if "speakers" not in txt or "前置判断" not in txt:
+                return "skip 提示没说明 speakers 可跳过前置判断：%r" % txt
+            return True
+        finally:
+            sys.argv = old_argv
+            (D.P.load_speaker_encoder, D.to_wav16k, D.P.read_wav,
+             D.precheck_separability) = old
+            if old_env is None:
+                os.environ.pop("XIYOUNG_SPEAKER_DIARIZE_BACKEND", None)
+            else:
+                os.environ["XIYOUNG_SPEAKER_DIARIZE_BACKEND"] = old_env
+
+    def t_publishability_count_source():
+        """M8：只有调用方显式给的人数（countSource=call）才可能成为可核验候选。"""
+        import speaker_diarize as D
+        segs = [{"speaker": 0, "start": 0.0, "end": 1.0},
+                {"speaker": 1, "start": 1.0, "end": 2.0}]
+
+        def review(source, kind="exact", value=2):
+            constraint = {"backend": "pyannote", "kind": kind, "value": value, "countSource": source}
+            return D.publishability("pyannote", "ok", trustworthy=True,
+                                    constraint=constraint, segments=segs, duration=2.0)
+
+        for source in ("config", "config_hint", "auto", "unverified"):
+            r = review(source)
+            if r.get("status") != "unverified" or r.get("trustworthy") is not False:
+                return "countSource=%s 应为 unverified/trustworthy=false: %r" % (source, r)
+            if r.get("reason") != "diarization_unverified":
+                return "countSource=%s 的 reason 不对: %r" % (source, r)
+        ok = review("call")
+        if ok.get("status") != "needs_review" or ok.get("trustworthy") is not True:
+            return "countSource=call + 合法 segments 应为 needs_review: %r" % ok
+        if ok.get("reason") != "raw_candidate":
+            return "countSource=call 的 reason 应为 raw_candidate: %r" % ok
+        bad = D.publishability(
+            "pyannote", "ok", trustworthy=True,
+            constraint={"backend": "pyannote", "kind": "exact", "value": 2, "countSource": "call"},
+            segments=[{"speaker": 2, "start": 0.0, "end": 1.0}], duration=2.0)
+        if bad.get("status") != "unverified":
+            return "call 但 segments 越界时不应给候选: %r" % bad
+        return True
+
+    def t_resolve_count_source():
+        """M8：显式 --count-source 优先；直接 CLI --speakers 仍按旧推断视为 call。"""
+        import types
+        import speaker_diarize as D
+        ns = types.SimpleNamespace
+        old_env = os.environ.get("XIYOUNG_RESULT_VERIFICATION")
+        try:
+            os.environ["XIYOUNG_RESULT_VERIFICATION"] = "diarize-v1"
+            cases = [
+                (ns(speakers=2, count_source="call"), 2, "call"),
+                (ns(speakers=2, count_source="config"), 2, "config"),
+                (ns(speakers=None, count_source="config_hint"), None, "config_hint"),
+                (ns(speakers=None, count_source="auto"), None, "auto"),
+                (ns(speakers=2), 2, "call"),
+                (ns(speakers=None), 2, "config"),
+                (ns(speakers=None), None, "unverified"),
+            ]
+            for args, num, want in cases:
+                got = D.resolve_count_source(args, num)
+                if got != want:
+                    return "speakers=%r count_source=%r -> %r，应为 %r" % (
+                        getattr(args, "speakers", None), getattr(args, "count_source", None), got, want)
+            os.environ.pop("XIYOUNG_RESULT_VERIFICATION", None)
+            if D.resolve_count_source(ns(speakers=None), 2) != "unverified":
+                return "未启用验证协议时配置人数不应标成可核验来源"
+            return True
+        finally:
+            if old_env is None:
+                os.environ.pop("XIYOUNG_RESULT_VERIFICATION", None)
+            else:
+                os.environ["XIYOUNG_RESULT_VERIFICATION"] = old_env
+
+    def t_pyannote_count_source_runs():
+        """M8：run_pyannote_backend 使用显式来源；配置人数不能被标成 call。不跑真实模型。"""
+        import types
+        import numpy as _np
+        import speaker_diarize as D
+
+        d = tempfile.mkdtemp(prefix="m8-")
+        sr = 16000
+        y = _np.zeros(sr * 3, dtype=_np.float32)
+        segs = [{"speaker": 0, "start": 0.0, "end": 1.0},
+                {"speaker": 1, "start": 1.0, "end": 2.0}]
+
+        def fake_diarize(*a, **kw):
+            return ([dict(s) for s in segs], "fake-note")
+
+        env_keys = ["XIYOUNG_RESULT_VERIFICATION", "XIYOUNG_SPEAKER_DIARIZE_SPEAKERS",
+                    "XIYOUNG_SPEAKER_DIARIZE_MIN_SPEAKERS", "XIYOUNG_SPEAKER_DIARIZE_MAX_SPEAKERS",
+                    "XIYOUNG_SPEAKER_DIARIZE_THRESHOLD", "XIYOUNG_SPEAKER_DIARIZE_THREADS"]
+        old_env = {k: os.environ.get(k) for k in env_keys}
+        old = (D.to_wav16k, D.P.read_wav, D.diarize_pyannote, D.P.load_speaker_encoder)
+        try:
+            for k in env_keys:
+                os.environ.pop(k, None)
+            os.environ["XIYOUNG_RESULT_VERIFICATION"] = "diarize-v1"
+            D.to_wav16k = lambda src, outdir: src
+            D.P.read_wav = lambda path: (y, sr)
+            D.diarize_pyannote = fake_diarize
+            D.P.load_speaker_encoder = lambda: None
+
+            def run(tag, **kw):
+                out = os.path.join(d, tag)
+                os.makedirs(out, exist_ok=True)
+                opts = dict(source="fake.wav", outdir=out, speakers=None, count_source=None,
+                            min_speakers=None, max_speakers=None, threshold=0.5, aligned=None)
+                opts.update(kw)
+                D.run_pyannote_backend(types.SimpleNamespace(**opts))
+                with open(os.path.join(out, "diarization.json"), encoding="utf-8") as f:
+                    return json.load(f)
+
+            p = run("config", speakers=2, count_source="config")
+            if p.get("speakerConstraint", {}).get("countSource") != "config":
+                return "config 人数被误标为 %r" % p.get("speakerConstraint")
+            if p.get("resultStatus", {}).get("status") != "unverified" or p.get("trustworthy") is not False:
+                return "config 人数不应给 needs_review: %r" % p.get("resultStatus")
+            if p.get("resultStatus", {}).get("reason") == "raw_candidate":
+                return "config 人数不应是 raw_candidate"
+            if p.get("segments"):
+                return "unverified 的 config 人数输出不应保留归属分段"
+
+            p = run("hint", min_speakers=1, max_speakers=3, count_source="config_hint")
+            if p.get("speakerConstraint", {}).get("countSource") != "config_hint":
+                return "config_hint 来源丢失: %r" % p.get("speakerConstraint")
+            if p.get("resultStatus", {}).get("status") != "unverified":
+                return "config_hint 应为 unverified: %r" % p.get("resultStatus")
+
+            p = run("auto", count_source="auto")
+            if p.get("speakerConstraint", {}).get("countSource") != "auto":
+                return "auto 来源丢失: %r" % p.get("speakerConstraint")
+            if p.get("resultStatus", {}).get("status") != "unverified":
+                return "auto 应为 unverified: %r" % p.get("resultStatus")
+
+            p = run("call", speakers=2, count_source="call")
+            if p.get("speakerConstraint", {}).get("countSource") != "call":
+                return "call 来源丢失: %r" % p.get("speakerConstraint")
+            r = p.get("resultStatus", {})
+            if r.get("status") != "needs_review" or r.get("reason") != "raw_candidate" or r.get("trustworthy") is not True:
+                return "call + 合法 segments 应保持 needs_review/raw_candidate: %r" % r
+            if len(p.get("segments") or []) != 2:
+                return "call 候选应保留 segments: %r" % p.get("segments")
+            return True
+        finally:
+            D.to_wav16k, D.P.read_wav, D.diarize_pyannote, D.P.load_speaker_encoder = old
+            for k, v in old_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
     check("默认后端仍是 resemblyzer（老行为不变）", t_default_is_old)
     check("未知后端被拒绝", t_bad_backend_rejected)
     check("pyannote 后端在真实语音上跑通并标 backend", t_pyannote_runs)
@@ -213,6 +423,10 @@ def main():
     check("匿名候选组摘要按组聚合且不丢跨度", t_anonymous_tracks)
     check("同簇问答结构冲突只标候选且不改 unverified", t_qa_hints_same_cluster)
     check("非法 aligned JSON 写 qaError 而不抛", t_qa_hints_bad_json)
+    check("M7 resemblyzer 显式 speakers 跳过前置判断", t_resemblyzer_speakers_skips_precheck)
+    check("M8 publishability：仅 call 人数来源给 needs_review", t_publishability_count_source)
+    check("M8 resolve_count_source：显式来源优先且兼容旧推断", t_resolve_count_source)
+    check("M8 pyannote：config/config_hint/auto 保持 unverified，call 保持候选", t_pyannote_count_source_runs)
 
     print()
     if fails:

@@ -271,6 +271,8 @@ function loadClips() {
       }
       const outputPath = meta.outputPath || null
       const ok = outputPath && existsSync(outputPath)
+      // M2（2026-12-30 审查）：取消优先于「有没有产物」。
+      const cancelled = meta.status === 'cancelled'
       clips.set(entry.name, {
         id: entry.name,
         kind: 'clip',
@@ -280,11 +282,11 @@ function loadClips() {
         duration: meta.duration || 0,
         mode: meta.mode || 'precise',
         outDir,
-        status: ok ? 'done' : 'error',
-        stage: ok ? '已完成' : '失败',
+        status: cancelled ? 'cancelled' : (ok ? 'done' : 'error'),
+        stage: cancelled ? '已取消' : (ok ? '已完成' : '失败'),
         createdAt: meta.createdAt || entry.mtime,
         endedAt: meta.endedAt || null,
-        error: ok ? null : (meta.error || '上次运行被中断'),
+        error: cancelled ? (meta.error || '用户取消') : (ok ? null : (meta.error || '上次运行被中断')),
         outputPath: ok ? outputPath : null,
         outputName: meta.outputName || (outputPath ? path.basename(outputPath) : null),
         outputBytes: meta.outputBytes || 0,
@@ -292,7 +294,8 @@ function loadClips() {
         log: [],
         child: null,
         logStream: null,
-        finalized: true
+        finalized: true,
+        cancelled
       })
     }
   } catch {

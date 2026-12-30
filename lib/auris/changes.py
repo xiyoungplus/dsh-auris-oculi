@@ -150,9 +150,9 @@ def detect_changes(a, summary, min_gap=None):
             if abs(d) >= loud_thr and (times[i] - last_loud_at) >= 5.0 and is_gate:
                 last_loud_at = times[i]
                 if near_silent_after:
-                    note = "声音突然出现，音量升了 %.1f dB（之前接近静音）" % abs(d)
-                else:
                     note = "声音突然消失，音量降了 %.1f dB（降到接近静音）" % abs(d)
+                else:
+                    note = "声音突然出现，音量升了 %.1f dB（之前接近静音）" % abs(d)
                 changes.append({
                     "at": round(float(times[i]), 2),
                     "kind": "loudness",

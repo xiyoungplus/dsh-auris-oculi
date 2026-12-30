@@ -77,6 +77,16 @@ def has_meaningful_text(t):
 _BACKEND_USED = None
 
 
+def transcribe_backend_used():
+    """最近一次 transcribe() 调度实际选中的后端名（sensevoice / whisper / None）。
+
+    给 CLI 日志用：以前 CLI 按「有没有 SenseVoice 模型 + 配置」自己猜实际后端，
+    和调度器的决定可能不一致（auto 无模型时其实会走 Whisper）。现在以调度器
+    写入的值为准。
+    """
+    return _BACKEND_USED
+
+
 def transcript_caveat():
     """转写的免责说明。带真实后端名。"""
     used = _BACKEND_USED
@@ -376,7 +386,6 @@ def transcribe_whisper(wav_path, model_name="medium", language="zh", device=None
     if language and str(language) != "auto":
         try:
             import torch  # noqa: F401
-            import numpy as _np
             _audio = whisper.load_audio(wav_path)
             # 只用前 30 秒判语言，够用且快
             _seg = _audio[:int(30 * whisper.audio.SAMPLE_RATE)]
@@ -674,7 +683,6 @@ def postprocess_transcript(text, segments, enabled, language="zh"):
             # One cell per Unicode real character; attach only the immediately
             # trailing punctuation and a single Latin word space. Full text vs
             # segmented ASCII punctuation is only compared at this granularity.
-            import unicodedata as u
             cells = []
             def left_ascii():
                 tail = cells[-1][0] + cells[-1][1].rstrip()
@@ -814,13 +822,11 @@ def postprocess_transcript(text, segments, enabled, language="zh"):
             output.append(item)
         if cursor != len(original):
             raise ValueError("分段未覆盖全文")
-        result = "".join(s["text"] for s in output if "text" in s)
-        # 如分段正文的英文点没有进槽，保留其规范化形式；不丢词不猜时间。
-        result = result.replace("x", ",").translate(str.maketrans({",": "，", "!": "！", "?": "？", ";": "；", ":": "："}))
-        restore_marks = []
-        def restore_match(m):
-            return m.group(1)
-        result = ascii_marks.sub(restore_match, "".join(s["text"] for s in output if "text" in s))
+        # 2026-12-30（L11）：这里原先先拼了一次 result 又立刻用下面的结果覆盖
+        # （中间那行 replace/translate 是死代码），删掉只保留真正生效的还原步骤。
+        # 分段正文里的英文标点先以转义占位符保存，这里还原成原字符。
+        result = ascii_marks.sub(lambda m: m.group(1),
+                                 "".join(s["text"] for s in output if "text" in s))
         result = result.translate(str.maketrans({"\ue000":"!", "\ue001":"?", "\ue002":";", "\ue003":":"}))
         # 若同一位置由相邻两个段都生成了句读，去重而不改前一个字。
         result = re.sub(r"([。！？；：、])[，；：、]+", r"\1", result)
@@ -845,6 +851,7 @@ def _transcribe_dispatch(wav_path, model=None, tokens=None, language="zh"):
     backend = str(cfg_str("XIYOUNG_AUDIO_TRANSCRIBE_BACKEND", "auto") or "auto").lower()
 
     global _BACKEND_USED
+    _BACKEND_USED = None
 
     if backend == "whisper":
         name = cfg_str("XIYOUNG_WHISPER_MODEL", "medium") or "medium"
@@ -1002,9 +1009,6 @@ def transcribe_sensevoice(wav_path, model, tokens, language="zh"):
         segments.append({"start": round(offset, 2),
                           "end": round(offset + len(chunk) / sr, 2),
                           "text": piece})
-        if ci == 0:
-            # 单块情况下沿用原来的 token 级时间戳细分
-            pass
 
     # 全局去重：切块拼接后，末尾常有整段重复（尾块和上一块高度重叠）。
     # 实测："来台乌蒙地插钱刚好送到六七中学欢迎回"在全文里出现了两次。
@@ -1246,7 +1250,6 @@ def label_speakers_by_f0(segments, min_speakers=2, max_speakers=4):
 
     f0s = sorted(fm for _, fm, _ in usable)
     lo_all, hi_all = f0s[0], f0s[-1]
-    span = hi_all - lo_all
 
     # 可分性判据：f0 跨度够大（>= 4 个半音才算明显不同）
     # 4 半音 ≈ 1.26 倍。实测男女差 1.7~4 倍（9~24 半音）。

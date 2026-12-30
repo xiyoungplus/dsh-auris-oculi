@@ -480,18 +480,22 @@ cache/     下载缓存（cache/video）与复用索引（cache/prosody/reuse-in
 重启后：
 
 1. 在 **设置 → 感知工具箱** 出现 **Auris Oculi 感知工具箱** 入口（不再占左侧栏快捷位）
-2. 页面底部显示 `Python: 已检测 · ffmpeg: OK · yt-dlp: OK · Ollama: 在线`
+2. 页面底部显示 `ffmpeg: OK · yt-dlp: OK · 会话工具可用`（缺 ffmpeg/yt-dlp 时对应显示「缺失」）
 3. 新建会话，工具表里能看到 `toolbox_analyze`、`prosody_analyze` 等 8 个
 4. 页面里的**环境检查卡片**逐项列依赖与模型；缺什么直接点对应按钮：
 
 | 卡片条目 | 按钮做什么 |
 |---|---|
 | 音频分析组件 | 装 `librosa`/`soundfile`/`scipy`/`numpy`（走 pip 多源回退） |
+| 语音转写组件（sherpa-onnx） | 装 `sherpa-onnx`（约 30 MB）；SenseVoice、pyannote 与 CAM++ 依赖 |
+| 简繁转换（zhconv） | 装 `zhconv`（约 100 KB）；转写后处理繁简归一 |
+| 声纹嵌入（Resemblyzer / CAM++） | 显示声纹后端是否可用；CAM++ 更准，resemblyzer 为兜底 |
+| CAM++ 声纹模型 | 下载 `campplus`（约 27 MB）；还需 sherpa-onnx，模型缺失时按钮走下载 |
 | 语音活动检测（VAD） | 装 `webrtcvad-wheels`（约 1 MB，无需 torch）；缺 `silero_vad`/`webrtcvad` 时才会提示，不要装 `webrtcvad` |
 | 语音转写模型（SenseVoice） | 下载 `sensevoice`（优先 ModelScope 两个文件，失败回退官方 tar） |
-| 标点模型（CT-Transformer） | 下载 `punct`（约 280 MB，`model.onnx` + `tokens.json`，落 `~/.dsh/xiyoungtools/models/punct-ct-transformer`） |
+| 标点模型（CT-Transformer） | 下载 `punct`（约 280 MB，`model.onnx` + `tokens.json`，落 `DSH_HOME/xiyoungtools/models/punct-ct-transformer`，默认 `~/.dsh`） |
 | 说话人分离模型（pyannote 后端） | 下载 `pyannote` bundle = `pyannoteSeg` + `eres2net`（约 32 MB；分段走 ModelScope，ERes2Net 走官方 GitHub） |
-| yt-dlp / Ollama / ffmpeg | 见下方「外部程序」；ffmpeg 没有一键下载，也没有内置镜像 |
+| yt-dlp / Ollama / 视觉模型 / ffmpeg | 见下方「外部程序」；Ollama 与本地视觉模型按当前后端标为「可选」（用 DSH 时只做文字、用 OpenAI 兼容端点时不需本机模型）；ffmpeg 没有一键下载，也没有内置镜像 |
 
 ## 1.6 只想要「耳朵」（不用视觉、不用声纹）
 

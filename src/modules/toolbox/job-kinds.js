@@ -12,6 +12,7 @@ import { prosodies, publicProsody, writeProsodyMeta } from '../prosody/jobs.js'
 import { prosodyToolResult } from '../prosody/render.js'
 import { diarizeJobs, publicDiarize, writeDiarizeMeta } from '../speakers/jobs.js'
 import { diarizeToolResult } from '../speakers/render.js'
+import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 
@@ -39,9 +40,16 @@ const JOB_KINDS = [
   { kind: 'analyze', map: () => analyzeJobs, root: () => ANALYZE_ROOT, public: publicAnalyze, result: analyzeToolResult },
 ]
 
+// M12（2026-12-30 审查）：id 会被直接拼进任务目录路径（path.join(rootDir, id)），
+// 不校验就能用 ../ 或绝对路径读到任务根目录之外。只认自己生成过的形状
+// （时间戳-8 位十六进制，或测试里的 [0-9A-Za-z_-] 名字），参考 anchors.js。
+const JOB_ID_RE = /^[0-9A-Za-z][0-9A-Za-z_-]{0,63}$/
+
 /** 按 id 找任务。返回 {kind, job, source} 或 null。 */
 function findJobAnyKind(id) {
   if (!id) return null
+  const key = String(id)
+  if (!JOB_ID_RE.test(key)) return null
   // 1) 内存优先——正在跑的任务只在内存里
   for (const item of JOB_KINDS) {
     let map
@@ -51,7 +59,7 @@ function findJobAnyKind(id) {
       continue
     }
     if (map && typeof map.get === 'function') {
-      const job = map.get(id)
+      const job = map.get(key)
       if (job) return { kind: item.kind, job, source: 'memory', spec: item }
     }
   }
@@ -64,7 +72,7 @@ function findJobAnyKind(id) {
       continue
     }
     if (!rootDir) continue
-    const dir = path.join(rootDir, id)
+    const dir = path.join(rootDir, key)
     if (!existsSync(dir)) continue
     const metaPath = path.join(dir, 'job.json')
     let meta = null
@@ -77,6 +85,36 @@ function findJobAnyKind(id) {
     return { kind: item.kind, job: meta, source: 'disk', spec: item }
   }
   return null
+}
+
+/**
+ * 杀一个任务子进程（M11，2026-12-30 审查）。
+ *
+ * 任务实际跑的是 Python，它还会再拉 ffmpeg / yt-dlp 子进程。只杀直接子进程
+ * 会留下孤儿继续写产物（截取的 ffmpeg、抽帧的 ffmpeg 都可能跑很久）。
+ * Windows 上用 taskkill /T 先杀整棵进程树；其它平台没有不依赖外部命令的
+ * 进程组方案（spawn 没开 detached），保持原来的 child.kill()。
+ * 全部 best-effort：杀不掉也不能影响「状态已钉成 cancelled」。
+ */
+function killChildProcess(child) {
+  if (!child || typeof child.kill !== 'function') return false
+  if (process.platform === 'win32' && Number.isInteger(child.pid) && child.pid > 0) {
+    try {
+      spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+        timeout: 3000,
+      })
+    } catch {
+      /* best effort */
+    }
+  }
+  try {
+    child.kill()
+    return true
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -126,13 +164,7 @@ function cancelJob(found) {
   if (job.child) targets.push(job.child)
   let killed = 0
   for (const child of targets) {
-    if (!child || typeof child.kill !== 'function') continue
-    try {
-      child.kill()
-      killed += 1
-    } catch {
-      /* best effort：杀不掉也保持 cancelled，调用方看 killed 数量 */
-    }
+    if (killChildProcess(child)) killed += 1
   }
 
   // 3) 结束日志流（尽力而为）。

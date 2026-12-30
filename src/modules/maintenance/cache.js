@@ -185,12 +185,18 @@ function cleanKind(kind, options = {}) {
         touched += 1
       }
       if (old) {
-        freed += after
-        try {
-          rmSync(dir, { recursive: true, force: true })
-          removedJobs += 1
-        } catch {
-          /* locked */
+        // M10（2026-12-30 审查）：clips 的成品（mp4/mp3）默认保留，
+        // 和 all:true 分支一致；以前 maxAgeDays 会把整个目录删掉，成品跟着没了。
+        if (kind === 'clips' && !options.includeOutputs) {
+          // 中间产物已在上面 pruneDir 清掉；成品目录留着
+        } else {
+          freed += after
+          try {
+            rmSync(dir, { recursive: true, force: true })
+            removedJobs += 1
+          } catch {
+            /* locked */
+          }
         }
       }
     }

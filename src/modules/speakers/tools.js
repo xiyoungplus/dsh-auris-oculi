@@ -4,7 +4,7 @@
  * 由 index.js 拆分而来；声明保持原样，仅移动位置。
  */
 import { PYTHON, runProcess } from '../../core/runtime.js'
-import { normalizeSource } from '../../core/sources.js'
+import { normalizeSource, assertDownloadHostAllowed } from '../../core/sources.js'
 import { COMPARE_SCRIPT } from '../../core/paths.js'
 import { activeDiarize, startDiarize, waitForDiarize } from './jobs.js'
 import { diarizeToolResult } from './render.js'
@@ -41,6 +41,7 @@ const speakerCompareTool = {
         items: { type: 'string' },
         description: '额外加入比较的音频（可选）。给了就用这批数据做去中心化基准，判据更稳；建议至少凑够 3 条。'
       },
+      allowDirectUrl: { type: 'boolean', description: '下载白名单开关：默认只允许 B 站链接；其它 http/https 直链需显式传 true 才下载。' },
       start: { type: 'number', description: '只取 a/b 的这一段：起点秒（可选）。' },
       duration: { type: 'number', description: '只取 a/b 的这一段：长度秒（可选）。' },
       backend: {
@@ -98,7 +99,10 @@ const speakerCompareTool = {
     if (!a || !b) throw new Error('speaker_compare: 需要 a 和 b 两段音频')
     if (!existsSync(COMPARE_SCRIPT)) throw new Error('speaker_compare: 找不到 speaker_compare.py')
 
+    const allowDirect = args && args.allowDirectUrl === true
     const resolveOne = (raw) => {
+      // 下载白名单：a/b/extra 都可能走 yt-dlp，非 B 站直链默认拒绝。
+      assertDownloadHostAllowed(raw, allowDirect)
       const parsed = normalizeSource(raw)
       if (!parsed) throw new Error('speaker_compare: 无法识别的来源：' + raw)
       if (parsed.kind === 'local' && !existsSync(parsed.path)) {
@@ -190,6 +194,7 @@ const speakerDiarizeTool = {
         description: '试验的说话人数上限假设；pyannote 按上限切分、占比筛选，不保证结果在该范围内。'
       },
       waitSeconds: { type: 'integer', minimum: 10, maximum: 1800, description: '最多等多少秒，默认 300。' },
+      allowDirectUrl: { type: 'boolean', description: '下载白名单开关：默认只允许 B 站链接；其它 http/https 直链需显式传 true 才下载。' },
       aligned: { type: 'string', description: '可选：实验性逐行对齐 JSON（lines:[{t,text,speaker}]）。只加同簇问答结构冲突候选，不给名字，不改变 unverified/needs_review。' }
     },
     required: ['source']
@@ -300,6 +305,8 @@ const speakerDiarizeTool = {
   async execute(args) {
     const raw = String((args && args.source) || '').trim().replace(/^"(.*)"$/, '$1').trim()
     if (!raw) throw new Error('speaker_diarize: 需要一个音频路径、直链或 B 站链接')
+    // 下载白名单：非 B 站直链默认拒绝（避免把内网/任意地址交给 yt-dlp）。
+    assertDownloadHostAllowed(raw, args && args.allowDirectUrl === true)
     const parsed = normalizeSource(raw)
     if (!parsed) throw new Error('speaker_diarize: 无法识别的来源：' + raw)
     if (parsed.kind === 'local' && !existsSync(parsed.path)) {

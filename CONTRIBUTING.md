@@ -83,13 +83,14 @@ New-Item -ItemType Junction -Path "$prof\node_modules\dsh-auris-oculi" `
 
 ### 跑测试
 
-**默认回归先跑 `npm test`**（当前包含 smoke、Host、配置审计、P1 分人契约、P5 指标边界、P2 复用、perceptionSummary 测试，以及 **client 构建检查**）。完整测试矩阵、已知环境限制和诊断入口见 [docs/TESTING.md](docs/TESTING.md)。涉及 Python、真实模型或发布时再补：
+**默认回归先跑 `npm test`**（当前包含 smoke、Host、配置审计、P1 分人契约、P5 指标边界、P2 复用、perceptionSummary 测试、P1 声音事件（`test_sound_events`），以及 **client 构建检查**）。完整测试矩阵、已知环境限制和诊断入口见 [docs/TESTING.md](docs/TESTING.md)。涉及 Python、真实模型或发布时再补：
 
 ```powershell
 npm test
 node scripts/build-client.mjs                   # 改 src/client 后生成 client.js（npm run build:client）
 node scripts/build-client.mjs --check           # 只校验 client.js 与源码一致
 node scripts/test-client-build.mjs              # 构建产物/loader/关键 UI 文案（已含于 npm test）
+node scripts/test_sound_events.mjs              # P1 声音事件契约（已含于 npm test）
 npm run audit:market                            # 实际 npm dry-run 清单与发布声明
 python scripts/test_requirements.py             # 需求回归（语义/非言语/探测等）
 python scripts/test_oscillation.py              # 音高振荡 / 滑移

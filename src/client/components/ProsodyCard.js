@@ -215,7 +215,7 @@ module.exports = function createProsodyCard(ctx) {
           h('input', {
             style: S.input,
             value: source,
-            placeholder: 'D:\media\voice.wav 或 https://... 或 BV 号',
+            placeholder: 'D:\\media\\voice.wav 或 https://... 或 BV 号',
             onChange: (event) => { setSource(event.target.value) },
             onKeyDown: (event) => { if (event.key === 'Enter' && !busy) start() }
           }),

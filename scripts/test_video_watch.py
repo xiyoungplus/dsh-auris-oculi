@@ -584,6 +584,249 @@ def test_b16_gate_concurrent_threads_serialized():
                 assert [x[1] for x in order] == ["in", "out", "in", "out"], order
 
 
+# ---------------------------------------------------------------------------
+# 2026-12-30 审查修复：M2 ffprobe 路径 / M3 并发配置 / M4 --force /
+# M5 smart 时间戳 / M6 partial 不被后续失败覆盖
+# ---------------------------------------------------------------------------
+
+def test_m2_ffprobe_uses_dedicated_path():
+    # C:\ffmpeg\bin\ffmpeg.exe 以前会被 replace 成 C:\ffprobe\bin\ffprobe.exe
+    ff = r"C:\ffmpeg\bin\ffmpeg.exe"
+    fp = r"C:\ffmpeg\bin\ffprobe.exe"
+    calls = []
+
+    class R:
+        stdout = "12.5\n"
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        return R()
+
+    with attr(V, "FFMPEG", ff), attr(V, "FFPROBE", fp), \
+            attr(V.subprocess, "run", fake_run):
+        assert V.meta_duration("x.mp4") == 12.5
+    assert calls[-1][0] == fp, calls[-1]
+    assert "ffprobe" in os.path.basename(calls[-1][0])
+
+    # probe_local_media 也必须走 FFPROBE（不是从 FFMPEG 字符串替换）
+    with tempfile.TemporaryDirectory() as td:
+        p = os.path.join(td, "clip.mp4")
+        with open(p, "wb") as f:
+            f.write(b"x" * 16)
+        seen = []
+
+        def fake_run2(cmd, cwd=None, timeout=None):
+            seen.append(cmd)
+            return json.dumps({
+                "format": {"duration": "12.5"},
+                "streams": [{"width": 640, "height": 360}],
+            })
+
+        with attr(V, "FFMPEG", ff), attr(V, "FFPROBE", fp), attr(V, "run", fake_run2):
+            meta = V.probe_local_media(p)
+        assert meta["duration"] == 12.5 and meta["width"] == 640, meta
+        assert seen[0][0] == fp, seen[0]
+
+    # detect_ffprobe 认 C:\ffmpeg\bin（which 找不到时）
+    with attr(V.shutil, "which", lambda name: None), \
+            attr(V.os.path, "exists", lambda p: p == r"C:\ffmpeg\bin\ffprobe.exe"):
+        assert V.detect_ffprobe() == r"C:\ffmpeg\bin\ffprobe.exe"
+
+
+def test_m3_concurrency_from_config():
+    seen = {}
+
+    def fake_meta(path):
+        return {"id": "clip", "title": "clip", "uploader": "",
+                "duration": 4.0, "localPath": path, "isLocal": True}
+
+    def fake_analyze(sheets_dir, meta, out_json, host, model, force=False, concurrency=1):
+        seen["concurrency"] = concurrency
+        seen["force"] = force
+        return []
+
+    old_argv = sys.argv
+    with tempfile.TemporaryDirectory() as td:
+        src = os.path.join(td, "clip.mp4")
+        with open(src, "wb") as f:
+            f.write(b"x" * 32)
+
+        def run_main(extra, conc_env):
+            with env(XIYOUNG_VIDEO_CONCURRENCY=conc_env, **_base_env()):
+                with attr(V, "probe_local_media", fake_meta), \
+                        attr(V, "extract_frames", lambda *a, **kw: []), \
+                        attr(V, "build_sheets", lambda *a, **kw: []), \
+                        attr(V, "analyze_sheets", fake_analyze), \
+                        attr(V, "probe_liveness", lambda *a, **kw: {}), \
+                        attr(V, "write_entries", lambda *a, **kw: []), \
+                        attr(V, "write_report", lambda *a, **kw: os.path.join(td, "r.md")):
+                    sys.argv = [old_argv[0], src, "--outdir", td] + list(extra)
+                    V.main()
+
+        try:
+            run_main([], "3")
+            assert seen["concurrency"] == 3, seen
+            run_main([], None)
+            assert seen["concurrency"] == 1, seen
+            run_main(["--concurrency", "2"], "3")
+            assert seen["concurrency"] == 2, seen
+            run_main(["--force"], None)
+            assert seen["force"] is True, seen
+        finally:
+            sys.argv = old_argv
+
+
+def test_m4_force_cleans_cached_artifacts():
+    with tempfile.TemporaryDirectory() as td:
+        # 1) extract_frames(force=True) 先清掉旧帧，不因「已存在」直接复用
+        fdir = os.path.join(td, "frames")
+        os.makedirs(fdir)
+        old = os.path.join(fdir, "frame_00001.jpg")
+        with open(old, "wb") as f:
+            f.write(b"old")
+        with attr(V, "run", lambda *a, **kw: ""):
+            frames = V.extract_frames("v.mp4", fdir, 1.0, 100, force=True)
+        assert frames == [] and not os.path.exists(old), frames
+
+        # 2) build_sheets(force=True) 清掉旧拼图和 manifest，不「复用」
+        sdir = os.path.join(td, "sheets")
+        os.makedirs(sdir)
+        old_sheet = os.path.join(sdir, "sheet_001.jpg")
+        with open(old_sheet, "wb") as f:
+            f.write(b"old")
+        with open(os.path.join(td, "sheets_manifest.json"), "w", encoding="utf-8") as f:
+            json.dump([{"file": "sheet_001.jpg"}], f)
+        V.build_sheets([], sdir, 2, 200, 1.0, force=True)
+        assert not os.path.exists(old_sheet)
+
+        # 3) download_video(force=True) 不因已有 video.mp4 直接跳过
+        vpath = os.path.join(td, "video.mp4")
+        with open(vpath, "wb") as f:
+            f.write(b"x" * 20000)
+
+        def stop_run(*a, **kw):
+            raise RuntimeError("stop")
+
+        with attr(V, "run", stop_run):
+            try:
+                V.download_video("https://example.test/v", td, ["yt-dlp"],
+                                 force=True)
+                raise AssertionError("应该继续尝试下载（run 被调用）")
+            except RuntimeError as e:
+                assert "stop" in str(e), e
+        assert not os.path.exists(vpath)
+
+
+def test_m5_smart_frame_times_used_by_sheets():
+    if V.Image is None:
+        return      # 没有 Pillow 的环境跳过（拼图本身需要它）
+    # pts 解析
+    with tempfile.TemporaryDirectory() as td:
+        pts = os.path.join(td, "scene_pts.txt")
+        with open(pts, "w", encoding="utf-8") as f:
+            f.write("frame:0    pts:0       pts_time:0\n")
+            f.write("lavfi.scene_score=0.5\n")
+            f.write("frame:1    pts:25600   pts_time:0.8\n")
+        assert V._read_scene_pts(pts) == [0.0, 0.8]
+
+        # build_sheets 用真实帧时间而不是 序号×interval
+        frames_dir = os.path.join(td, "frames")
+        os.makedirs(frames_dir)
+        frames = []
+        for i in (1, 2):
+            p = os.path.join(frames_dir, "frame_%05d.jpg" % i)
+            V.Image.new("RGB", (64, 36), (i * 40, 0, 0)).save(p)
+            frames.append(p)
+        sheets_dir = os.path.join(td, "sheets")
+        times = {"frame_00001.jpg": 0.4, "frame_00002.jpg": 7.5}
+        V.build_sheets(frames, sheets_dir, 2, 200, 5.0,
+                       frame_times=times, force=True)
+        manifest = json.load(open(os.path.join(td, "sheets_manifest.json"),
+                                  encoding="utf-8"))
+        got = [t["seconds"] for t in manifest[0]["frames"]]
+        assert got == [0.4, 7.5], got
+
+
+def test_m5_scene_vsync_retry_keeps_pts():
+    with tempfile.TemporaryDirectory() as td:
+        fdir = os.path.join(td, "frames")
+        os.makedirs(fdir)
+        calls = []
+
+        def fake_run(cmd, cwd=None, timeout=None):
+            calls.append(list(cmd))
+            if "-fps_mode" in cmd:
+                raise RuntimeError("Unrecognized option 'fps_mode'.")
+            with open(os.path.join(cwd, "frame_00001.jpg"), "wb") as f:
+                f.write(b"jpg")
+            with open(os.path.join(cwd, "scene_pts.txt"), "w", encoding="utf-8") as f:
+                f.write("frame:0    pts:8000    pts_time:0.5\n")
+            return ""
+
+        with attr(V, "run", fake_run):
+            frames = V.extract_frames_scene("v.mp4", fdir, 1.0, 100,
+                                            seg_duration=1.0, threshold=0.1)
+        assert len(frames) == 1, frames
+        assert any("-vsync" in c for c in calls), calls
+        assert V.load_frame_times(fdir) == {"frame_00001.jpg": 0.5}
+
+
+def test_m6_partial_survives_worse_retries():
+    with tempfile.TemporaryDirectory() as td:
+        p = os.path.join(td, "sheet.jpg")
+        with open(p, "wb") as f:
+            f.write(b"not-a-real-jpeg")
+        m = {"frames": [{"time": "00:00"}, {"time": "00:01"},
+                        {"time": "00:02"}, {"time": "00:03"}],
+             "sheet": 1, "range": "00:00-00:03"}
+        two = [{"time": "00:00", "scene": "a"}, {"time": "00:01", "scene": "b"}]
+        one = [{"time": "00:00", "scene": "only"}]
+        replies = [json.dumps({"items": two}), json.dumps({"items": one}),
+                   json.dumps({"items": []})]
+
+        def fake_generate(*a, **kw):
+            return replies.pop(0)
+
+        with env(XIYOUNG_VIDEO_ATTEMPTS="100:0,200:0,300:0"):
+            with attr(V, "ollama_generate", fake_generate), \
+                    attr(V.time, "sleep", lambda *_: None):
+                e = V.analyze_one_sheet(p, "sheet.jpg", m, None, "m")
+        assert len(e["items"]) == 2, e
+        assert e["raw"] == json.dumps({"items": two}), e.get("raw")
+        assert e["partial"] is True and e["ok"] is False
+        assert e["attempts"] == 3
+
+        # 后续异常也不能抹掉前面的 partial
+        replies[:] = [json.dumps({"items": two})]
+        calls = {"n": 0}
+
+        def flaky_generate(*a, **kw):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return replies[0]
+            raise RuntimeError("boom")
+
+        with env(XIYOUNG_VIDEO_ATTEMPTS="100:0,200:0"):
+            with attr(V, "ollama_generate", flaky_generate), \
+                    attr(V.time, "sleep", lambda *_: None):
+                e2 = V.analyze_one_sheet(p, "sheet.jpg", m, None, "m")
+        assert len(e2["items"]) == 2 and e2["partial"] is True, e2
+        assert "boom" in (e2.get("err") or ""), e2
+
+        # 后面的成功可以覆盖前面的 partial
+        full = [{"time": "00:0%d" % i, "scene": "s%d" % i} for i in range(4)]
+        seq = [json.dumps({"items": two}), json.dumps({"items": full})]
+
+        def better_generate(*a, **kw):
+            return seq.pop(0)
+
+        with env(XIYOUNG_VIDEO_ATTEMPTS="100:0,200:0"):
+            with attr(V, "ollama_generate", better_generate), \
+                    attr(V.time, "sleep", lambda *_: None):
+                e3 = V.analyze_one_sheet(p, "sheet.jpg", m, None, "m")
+        assert e3["ok"] is True and len(e3["items"]) == 4 and e3["attempts"] == 2, e3
+
+
 def main():
     tests = [
         test_which_ytdlp_env_priority,
@@ -603,6 +846,12 @@ def main():
         test_b16_clear_stale_lock_race_restores_new_lock,
         test_b16_gate_corrupt_falls_back_to_ttl,
         test_b16_gate_concurrent_threads_serialized,
+        test_m2_ffprobe_uses_dedicated_path,
+        test_m3_concurrency_from_config,
+        test_m4_force_cleans_cached_artifacts,
+        test_m5_smart_frame_times_used_by_sheets,
+        test_m5_scene_vsync_retry_keeps_pts,
+        test_m6_partial_survives_worse_retries,
     ]
     failed = 0
     for t in tests:

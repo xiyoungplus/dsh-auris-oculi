@@ -21,7 +21,7 @@ from auris.features.voice_activity import resolve_vad_backend
 from auris.report import _local_pitch_summary, pick_highlights, to_jsonable, write_markdown
 from auris.sound_map import build_sound_map, detect_sound_events, filter_sound_events, write_sound_map_csv
 from auris.speakers import cosine_similarity, speaker_embedding, speaker_verdict
-from auris.transcription import attach_segments, finalize_transcript_output, find_sensevoice_model, has_meaningful_text, label_speakers_by_f0, transcribe, transcript_caveat
+from auris.transcription import attach_segments, finalize_transcript_output, find_sensevoice_model, has_meaningful_text, label_speakers_by_f0, transcribe, transcribe_backend_used, transcript_caveat
 
 
 def _should_skip_transcription(vad_backend, duration, speech_sec, silence_ratio, voiced_ratio):
@@ -273,15 +273,20 @@ def main():
             except Exception as exc:
                 print("[prosody] 预判人声失败，照常转写：%s" % str(exc)[:80], flush=True)
 
-        if transcript_status != "no_speech_detected" and (model_info or backend_cfg.lower() == "whisper"):
-            print("[prosody] 语音转文字（后端=%s，实际=%s）"
-                  % (backend_cfg, "sensevoice" if (model_info and backend_cfg.lower() != "whisper") else "whisper"),
-                  flush=True)
+        # 门禁只看声学预检：没被判「没人声」就交给 transcribe() 调度器。
+        # 以前这里还要求 model_info 非空或配置显式等于 whisper，结果
+        # backend=auto 且没装 SenseVoice 模型时直接跳过调度器——即使本机
+        # 装了 Whisper 也永远不会被尝试，还会误报成「Whisper 未安装」。
+        # auto 的回退、sensevoice/whisper 的缺模型诊断都由 _transcribe_dispatch 负责。
+        if transcript_status != "no_speech_detected":
+            print("[prosody] 语音转文字（配置后端=%s）" % backend_cfg, flush=True)
             transcript, segments, transcript_status = transcribe(
                 wav,
                 model_info[0] if model_info else None,
                 model_info[1] if model_info else None,
                 args.lang)
+            print("[prosody] 转写实际后端=%s，状态=%s"
+                  % (transcribe_backend_used() or "无", transcript_status), flush=True)
             if transcript_status == "ok" and transcript:
                 transcript, segments, raw_segments, _pp = finalize_transcript_output(
                     transcript, segments,
@@ -335,23 +340,24 @@ def main():
                 print("[prosody] 转写只出了标点/语气词（这段可能没人说话）：%r"
                       % (transcript or "")[:20], flush=True)
                 summary["transcript"] = transcript
+                summary["transcriptPostprocess"] = {"status": "not_applicable", "note": "转写仅标点或语气词，未做后处理。"}
             elif transcript_status == "empty":
                 print("[prosody] 模型跑完了但没出字（这段可能没人说话）", flush=True)
-            elif transcript_status == "punct":
-                summary["transcriptPostprocess"] = {"status": "not_applicable", "note": "转写仅标点或语气词，未做后处理。"}
-                summary["transcript"] = transcript
             elif transcript_status == "no_model":
-                print("[prosody] 转写模型不可用（环境问题，不是音频问题）。"
-                      "装 SenseVoice 模型或 pip install openai-whisper 都能解决。", flush=True)
+                if backend_cfg.lower() == "sensevoice":
+                    print("[prosody] 转写模型不可用（环境问题，不是音频问题）："
+                          "配置要求 SenseVoice，但找不到 SenseVoice 模型。"
+                          "下载 SenseVoice 模型，或把转写后端改成 auto / whisper。", flush=True)
+                elif backend_cfg.lower() == "whisper":
+                    print("[prosody] 转写模型不可用（环境问题，不是音频问题）："
+                          "配置要求 Whisper，但 Whisper 未安装或无法加载。"
+                          "执行 pip install openai-whisper（依赖 torch）后再试。", flush=True)
+                else:
+                    print("[prosody] 转写模型不可用（环境问题，不是音频问题）："
+                          "找不到 SenseVoice 模型，Whisper 也不可用。"
+                          "装 SenseVoice 模型或 pip install openai-whisper 都能解决。", flush=True)
             elif transcript_status == "decode_fail":
                 print("[prosody] 音频解码失败", flush=True)
-        elif transcript_status != "no_speech_detected":
-            # 2026-12-06：跳过转写时不要走到这里——
-            # 那种情况的原因是「没人声」，不是「没装模型」。
-            # 之前无条件改成 no_model，回执会给出错误的诊断方向。
-            transcript_status = "no_model"
-            print("[prosody] 没有可用的转写后端（找不到 SenseVoice 模型，"
-                  "且 Whisper 未安装）。跳过转写。", flush=True)
     summary["transcriptStatus"] = transcript_status
 
     # 锚点表（2026-12-05，《坚耳方案》3.2）。

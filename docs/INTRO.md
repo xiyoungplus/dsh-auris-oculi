@@ -78,10 +78,9 @@ prosody_analyze({ source: "会议录音.mp3" })
 speaker_diarize({ source: "会议.mp4" })
 ```
 
-按 2 秒窗算嵌入、聚类、合并成段，返回「谁在第几秒说话」。
+默认 `resemblyzer` 只是不可靠的实验性分组；可选 `pyannote` 后端（需 torch + 模型）在已知人数时返回未确认候选。先看 `resultStatus` / `resultGuidance` 和 `caveats`，不要把 `speakerCount: 1` 直接当成「只有一个人」。
 
-**这个功能不可靠，必须看 `caveats`。** 实测真实 2 人对话会被判成 1 人，
-单人录音会被判成 2 人。返回里会明确说「这可能是分不出来，而不是真的只有一个人」。
+**这个功能不可靠，必须看 `caveats`。** 实测真实 2 人对话会被判成 1 人，单人录音会被判成 2 人；返回里会明确说「这可能是分不出来，而不是真的只有一个人」。0.40 的候选输出可带 `overlaps[]`、`tracks[]` 和可选 `aligned` 的同簇问答冲突提示，但这些都只是候选：不确认真实身份，也不改变 `unverified` / `needs_review` 边界。
 
 ### 五、给每句话标出带依据的语言特征
 

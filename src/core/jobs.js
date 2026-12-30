@@ -584,6 +584,9 @@ function loadHistory() {
       }
       if (status === 'done' && !reportExists) status = 'error'
       if (status === 'error' && !meta.error) meta.error = '上次运行未生成报告'
+      // M2（2026-12-30 审查）：取消是用户意图，重启后不能因为「有/没有报告」
+      // 被改写成 done/error；stage 也要和内存里的「已取消」一致。
+      if (status === 'cancelled' && !meta.error) meta.error = '用户取消'
 
       const logPath = path.join(outDir, 'job.log')
       let log = []
@@ -600,7 +603,7 @@ function loadHistory() {
         summary: meta.summary !== false,
         outDir,
         status,
-        stage: status === 'done' ? '已完成' : '失败',
+        stage: status === 'done' ? '已完成' : (status === 'cancelled' ? '已取消' : '失败'),
         createdAt: meta.createdAt || entry.mtime,
         startedAt: meta.startedAt || null,
         endedAt: meta.endedAt || null,

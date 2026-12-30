@@ -39,7 +39,8 @@ module.exports = function createCacheCard(ctx) {
             key: row[0],
             style: { background: C.layer1, border: '1px solid ' + C.border, borderRadius: 9, padding: '10px 12px' }
           },
-            h('div', { style: { fontSize: 10.5, color: C.faint } }, row[0] + ' · ' + row[1].count + ' 个'),
+            h('div', { style: { fontSize: 10.5, color: C.faint } },
+              row[0] + ' · ' + (row[1].count == null ? '数量未知' : row[1].count + ' 个')),
             h('div', { style: { fontSize: 15, marginTop: 3, fontFamily: C.mono } }, formatBytes(row[1].bytes)),
             h('div', { style: { fontSize: 10.5, color: C.faint, marginTop: 4, lineHeight: 1.5 } }, row[2])
           ))

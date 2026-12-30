@@ -67,9 +67,9 @@
 
 **测试与验证**
 
-- 新增 `scripts/test_install_deps.py`（权限错误识别 + `--user` 回退，假 `Popen`，不触网/不改环境）与 `scripts/test_video_watch.py`（16 项：`XIYOUNG_YTDLP` 优先级、openai host、UA、JSON 解析、attempts 计划、少格不算成功、partial 落盘、thinking 过滤、锁 PID 存活/溢出/竞态/并发/损坏回退）。
+- 新增 `scripts/test_install_deps.py`（权限错误识别 + `--user` 回退，假 `Popen`，不触网/不改环境）与 `scripts/test_video_watch.py`（当时 16 项；当前 23 项：`XIYOUNG_YTDLP` 优先级、openai host、UA、JSON 解析、attempts 计划、少格不算成功、partial 落盘、thinking 过滤、锁 PID 存活/溢出/竞态/并发/损坏回退）。
 - `test-host.mjs`、`test_sound_events.mjs`、`test_sound_map.py`、`test_perception_summary.mjs` 补回归（BOM、doctor lossless JSON/VAD 项、SenseVoice 候选、`forceTranscribe`、`vadBackend`/`singingUnavailable`、`no_speech_detected` 标签等）。
-- JS 10 项（`smoke`、`test-host`、`audit-config`、`test_diar_contract`、`test_metric_guidance`、`test_prosody_reuse`、`test_perception_summary`、`test_sound_events`、`test_client-build`、`test-envcard`）全部 exit 0；Python `test_sound_map` / `test_oscillation` / `test_requirements` / `test_diar_backend` / `test_install_deps` / `test_video_watch`（16/16）/ `regression_content_class` 通过；`test_postprocess` 因缺标点模型失败（已知环境），`check_after_restart` 5/6（缺 CAM++ 模型）+ 1 WARN。
+- JS 10 项（`smoke`、`test-host`、`audit-config`、`test_diar_contract`、`test_metric_guidance`、`test_prosody_reuse`、`test_perception_summary`、`test_sound_events`、`test_client-build`、`test-envcard`）全部 exit 0；Python `test_sound_map` / `test_oscillation` / `test_requirements` / `test_diar_backend` / `test_install_deps` / `test_video_watch`（当时 16/16；当前 23 项）/ `regression_content_class` 通过；`test_postprocess` 因缺标点模型失败（已知环境），`check_after_restart` 5/6（缺 CAM++ 模型）+ 1 WARN。
 - 真实 RMS 复测：旁白 28–52 秒普通模式 `transcriptStatus=ok`（130 字 / 7 段、`vadBackend=rms`、`singingUnavailable=true`、`singingLike=null`），同片段 soundMap `vadBackend=rms`、`singingUnavailable=true`、`singingRuns=0`、`singingLike` 全 `false`；唱歌 188 秒 soundMap 95 格、`vadBackend=rms`、`singingUnavailable=true`、`singingRuns=0`、`singingLike` 全 `false`。
 - 2026-12-30 Bilibili E2E 复跑：24 步 **23 pass / 0 fail / 1 skip**，`findings=[]`；唯一 skip 仍是缺真实 CAM++ 模型。`toolbox_doctor` 的 `vad` 项显示「可用（实际后端：silero；配置：auto）」。
 
@@ -102,8 +102,60 @@
 **文档与测试**
 
 - `docs/INSTALL.md` 新增「pip 镜像与自动回退」「模型下载：内置 ModelScope 源」两节（镜像顺序、ModelScope 仓库/文件/大小/SHA-256 清单、CDN 域提醒、`XIYOUNG_MODEL_URL_<KEY>`/`XIYOUNG_MODEL_MIRROR` 语义、CAM++/ERes2Net/ffmpeg 手动说明）与 ffmpeg 环境变量说明；`docs/CONFIG.md` 补标点模型下载与模型下载镜像小节；`docs/网络去向.md` 补 pip 镜像与 ModelScope/GitHub 模型拉取去向；`docs/INSTALL.md` 的「验证装好了」补环境卡条目表（VAD / 标点 / pyannote bundle / ffmpeg 无镜像）。
-- `scripts/test_install_deps.py` 扩到 **17 项**（pip 镜像顺序、`--timeout 20 --retries 1`、网络失败换源、官方兜底、权限同源 `--user`、权限后转网络再换源、编译失败不换源、全部失败保留首次+最后摘要、`XIYOUNG_PIP_INDEX_URL`/`PIP_INDEX_URL` 优先级、超时 kill 子进程、stdout 不 EOF 时超时仍生效），2026-12-30 实跑 17 项全部通过（另有一条依赖 numpy 的环境检查按设计 SKIP，不计入 17 项）。
+- `scripts/test_install_deps.py` 扩到 **17 项**（当时；当前 20 项，含 B4 SenseVoice 候选目录、`--install-deps` guard 与快速路径）（pip 镜像顺序、`--timeout 20 --retries 1`、网络失败换源、官方兜底、权限同源 `--user`、权限后转网络再换源、编译失败不换源、全部失败保留首次+最后摘要、`XIYOUNG_PIP_INDEX_URL`/`PIP_INDEX_URL` 优先级、超时 kill 子进程、stdout 不 EOF 时超时仍生效），2026-12-30 实跑 17 项全部通过（另有一条依赖 numpy 的环境检查按设计 SKIP，不计入 17 项）。
 - `scripts/test-host.mjs` 新增 B3（模型清单多文件 / ModelScope 地址 / 单模型 URL 覆盖 / 下载路由校验与换源 / tar 兜底改名 / 断流与超时）与 B14（`XIYOUNG_FFMPEG`/`XIYOUNG_FFPROBE` 覆盖、指向不存在文件时忽略、只设 ffmpeg 时同目录 ffprobe 仍可找到、`pythonEnv` 透传与子进程 `PATH` 含 ffmpeg 目录）等回归，2026-12-30 实跑全部通过；`docs/TESTING.md` 同步。
+
+### 0.40 · 审查修复（未发布）
+
+**Host 安全与下载**
+
+- H1：下载白名单 `assertDownloadHostAllowed` 覆盖 `speaker_compare` 的 `a`/`b`/`extra`、`speaker_diarize` 的 `source`、`prosody_analyze` 的 `compare`；非 B 站直链仍默认拒绝，并补回归。
+- H2：SenseVoice 官方 tar 兜底按真实包布局递归查找 `model.int8.onnx`/`tokens.txt` 并搬平到目标目录，临时目录用后清理；`test-host.mjs` 用带顶层目录的 tar fixture 覆盖。
+- tar 解包安全：拒绝 `../` 等越界成员、限制解包总大小与整包下载大小，超限不落盘并清理 `.part`；恶意成员不会写到目标目录外。
+- H6：`/install-deps` 失败响应同时带 `error` 与 `message`；Client `api()` 非 2xx 优先 `data.error`、回退 `data.message`，不再只显示 HTTP 500。
+- M1：`/clip-cancel`、`/prosody-cancel`、`/cancel` 等 HTTP 取消路由统一走 `cancelJob`，状态钉成 `cancelled`；再次取消返回 400，取消后 `finish`/`finalize` 不改回 done/error。
+- `toolbox_job` 的 `cancel`/`kill` 按任务取消（五类任务、已完成/错误/取消态与磁盘任务拒绝），`install-deps` 失败不再只显示 HTTP 500、页面不再出现重复「重新检查」按钮。
+- M2：prosody / clip / analyze / video / diarize 重启后按 `meta.status='cancelled'` 保留取消态，即使已有产物也不再重算成 done/error。
+- M3：图片分析重启后按 `image/image.json` 判 done。
+- M4：diarize 历史新增 `loadDiarizes`，重启后 `GET /diarizes` 能列出历史。
+- M5：`toolbox_doctor` 功能可用性修正——本地视频不要求 yt-dlp；韵律看 ffmpeg+python+numpy/scipy/librosa/soundfile；声纹接受 CAM++ 或 resemblyzer；`dshModel.ok` 只在当前后端是 DSH 且能列出模型时为 true。
+- M6：`/selfcheck` 校验 Origin / Content-Type，并把 `maxTokens` 夹到上限（8000）。
+- M7：`/clip` 增加并发守卫，已有截取在跑时返回 409 + `clipId`，不再启动新任务。
+- M8：`toolbox_analyze.prompt` 透传到 `startAnalyze`。
+- M9：`cache-clean` 的 `maxAgeDays` 默认保留 clips 成品 `mp4/mp3`，只有 `includeOutputs=true` 才删整个 clips 目录。
+- M11：取消任务时 Windows 用 `taskkill /T` 清理整棵进程树（best-effort）。
+- M12：`labels.json` 兼容 UTF-8 BOM（损坏仍拒绝写入）；`toolbox_job` 等 job id 做形状校验，拒绝 `../`、绝对路径与含斜杠的 id。
+- M13：analyze 预下载失败分支结束 `logStream` 并置 `finalized`，不再泄漏。
+- M14：doctor 的 `dshModel` 判定按 provider；其余小项（同名模型并发下载无锁、`MEDIA_EXT` 局部遮蔽等）仍列为后续。
+
+**Python**
+
+- H3：只装 Whisper、配置保持 `auto` 时会进入 `transcribe()` 并由调度器回退到 Whisper，不再跳过转写或误报「Whisper 未安装」；`no_model` 提示按 `sensevoice`/`whisper`/`auto` 分开。
+- M1：响度变化文案方向修正（接近静音后出现=升，降到接近静音=降）。
+- M2：`ffprobe` 使用专用路径，不再对 `FFMPEG` 做字符串替换。
+- M3：`XIYOUNG_VIDEO_CONCURRENCY` 真正生效（`--concurrency` 默认不再写死 1）。
+- M4：`--force` 会清理缓存的帧/拼图/清单后重跑，改 `interval` 不会复用旧帧。
+- M5：`density=smart` 使用每帧真实 pts，拼图时间戳与报告不再按帧序号估算；场景切换重试也保留 pts。
+- M6：后续失败尝试不会覆盖先前的 `partial`；更差的解析结果不再抹掉已有部分结果。
+- M7：resemblyzer 默认后端显式给 `--speakers` 时跳过前置判断（仍按声纹自动聚类，不强制组数）。
+- M8：`countSource` 来源贯穿 JS `--count-source` 与 Python `resolve_count_source`：仅 `call` 才可能给 `needs_review`，`config`/`config_hint`/`auto` 保持 `unverified`。
+- L1：报告「走向」行不再缩进在「没语速」分支里；L3：`find_ytdlp` 查找顺序与 `video_watch` 对齐；L6：`speaker_compare --backend` 接受 `auto`；L8：CAM++ / diarize 模型候选读取 `DSH_HOME`。
+- 已知未修（后续）：L4 长音频 `detect_tonal_events` 整段 STFT 内存；L5 `speaker_compare` 固定 `_cmp_i` 临时目录；L7 CLI `None` 处理；L9 默认模型；L10 报告文案；L12 `missing_core_deps` 只捕 `ImportError`；L13 pip 超时只 kill 直接子进程；L14 `--install-deps` guard 跳过范围偏宽；L15 smart 补帧边界；L16 `fmt_time` 仍为 `mm:ss`（拼图格超过 1 小时已带小时）。
+
+**Client / UI**
+
+- H4：配置页 DSH 文案改为「仅用于文字语义分析；视频/画面请切 Ollama 或 OpenAI 兼容端点」；`dshVisionModel` 下拉停用，仅保留旧配置兼容。
+- H5：保存文字模型时同时保存对应 `dshProvider`；「检测当前模型」要求 `dshProvider`，避免跨 provider 选错。
+- H7：滑块与受控输入改用本地草稿，松手/失焦才提交，不再每敲一个字符就 POST 并禁用。
+- ConfigCard 增加 health loading/error/ready 占位；EnvCard 补 `sherpa_onnx`/`zhconv`/声纹（Resemblyzer/CAM++）条目，Ollama/视觉模型按 provider 标为可选，状态区分「全部就绪 / 核心就绪」。
+- 小修：`minGapSec` 默认标签 5.0、UI 支持 `density=smart`、路径占位符转义、声纹说明去掉 Markdown 星号、CacheCard 数量未知文案、可访问性（aria/label）等。
+
+**测试与验证**
+
+- `test_install_deps.py` 扩到 **20 项**（含 B4 SenseVoice 候选目录、`--install-deps` guard 与快速路径）；`test_video_watch.py` 扩到 **23 项**（含 ffprobe/并发/force/smart pts/partial）；`test_diar_backend.py` 补 M7/M8 与 `countSource`；`test_requirements.py` 补 H3/M1/L1/L3/L6/L8。
+- `test-host.mjs` 补 H1/H2/H6 与 M1–M14 回归；`test-client-build.mjs` 新增 8 项、`test-envcard.mjs` 新增 2 项断言；`docs/TESTING.md` 同步数字与已知限制。
+- 2026-12-30 Bilibili E2E 步骤数未变，仍为 24 步（23 pass / 0 fail / 1 skip，唯一 skip 为缺真实 CAM++ 模型）；`test_postprocess` 缺 CT-Transformer 标点模型、`check_after_restart` 缺 CAM++ 模型仍属已知环境限制。
+- `regression_content_class.py` 在缺 `testdata/nonverbal`、`testdata/noise` 时会空跑（两个数据集都 skip，exit 0 不代表内容分类回归通过），已在 `docs/TESTING.md` 如实标注。
 
 ## 未发布
 

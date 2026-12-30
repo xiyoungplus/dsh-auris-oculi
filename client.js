@@ -363,8 +363,10 @@ window.__ModuleLoader__.load({
           const response = await fetch(pathname, options)
           const data = await response.json().catch(() => ({}))
           if (!response.ok) {
-            const error = new Error(data.error || ('HTTP ' + response.status))
-            error.jobId = data.jobId
+            // Host 路由有的返回 {error}，有的返回 {message}（如 install-deps）。
+            // 两个都看，别把真实原因吞成一句 HTTP 500。
+            const error = new Error((data && (data.error || data.message)) || ('HTTP ' + response.status))
+            error.jobId = data && data.jobId
             error.status = response.status
             throw error
           }
@@ -953,7 +955,7 @@ window.__ModuleLoader__.load({
                 h('input', {
                   style: S.input,
                   value: source,
-                  placeholder: 'D:\media\voice.wav 或 https://... 或 BV 号',
+                  placeholder: 'D:\\media\\voice.wav 或 https://... 或 BV 号',
                   onChange: (event) => { setSource(event.target.value) },
                   onKeyDown: (event) => { if (event.key === 'Enter' && !busy) start() }
                 }),
@@ -1128,9 +1130,10 @@ window.__ModuleLoader__.load({
                 fontSize: 11.5, color: C.faint, lineHeight: 1.65
               }
             },
-              'resemblyzer 的嵌入有各向异性：所有声音都挤在同一个锥角里，原始相似度天然偏高。',
+              'auto 后端有 CAM++ 模型时优先用 CAM++，否则用 Resemblyzer；两者 raw 基准不同，别拿同一套阈值硬套。',
+              'resemblyzer 的嵌入有各向异性：所有声音都挤在同一个锥角里，原始相似度天然偏高，',
               '实测拿毫不相干的两段声音也常拿到 0.6 以上。所以这里同时给「原始」和「去中心化」两个值，',
-              '并强调看**相对排序**——凑够 3 条以上一起比，排在最前面的才值得深究。'),
+              '并强调看相对排序——凑够 3 条以上一起比，排在最前面的才值得深究。'),
 
             error ? h('div', { style: S.error }, error) : null,
 
@@ -1257,7 +1260,8 @@ window.__ModuleLoader__.load({
                   key: row[0],
                   style: { background: C.layer1, border: '1px solid ' + C.border, borderRadius: 9, padding: '10px 12px' }
                 },
-                  h('div', { style: { fontSize: 10.5, color: C.faint } }, row[0] + ' · ' + row[1].count + ' 个'),
+                  h('div', { style: { fontSize: 10.5, color: C.faint } },
+                    row[0] + ' · ' + (row[1].count == null ? '数量未知' : row[1].count + ' 个')),
                   h('div', { style: { fontSize: 15, marginTop: 3, fontFamily: C.mono } }, formatBytes(row[1].bytes)),
                   h('div', { style: { fontSize: 10.5, color: C.faint, marginTop: 4, lineHeight: 1.5 } }, row[2])
                 ))
@@ -1596,12 +1600,15 @@ window.__ModuleLoader__.load({
          *   manual —— 必须人来（要包管理器或管理员权限）
          *   ok     —— 已就绪
          */
-        function EnvCard({ health, onRecheck }) {
+        function EnvCard({ health, healthError, provider, onRecheck }) {
           const [busy, setBusy] = useState('')
           const [log, setLog] = useState([])
           const [err, setErr] = useState('')
 
           const items = []
+          // 当前后端不是 Ollama 时，Ollama / 本地视觉模型属于「可选」：
+          // 用 DSH 时视频/画面可以改走 OpenAI 兼容端点；用 OpenAI 兼容端点时画面由它处理。
+          const optionalBackend = provider === 'dsh' || provider === 'openai'
           if (health) {
             items.push({
               key: 'ffmpeg', name: 'ffmpeg',
@@ -1621,6 +1628,50 @@ window.__ModuleLoader__.load({
               packages: ['librosa', 'soundfile', 'scipy', 'numpy'],
               how: '点按钮安装，约 400 MB，1-2 分钟。',
               detail: pyMissing.length ? '缺：' + pyMissing.join(', ') : ''
+            })
+            // 转写 / 后处理 / 声纹：health 早就探测了，环境卡以前漏查。
+            // install_deps 支持任意 pip 包名，缺哪个就只装哪个。
+            items.push({
+              key: 'sherpa', name: '语音转写组件（sherpa-onnx）',
+              ok: Boolean(py.sherpa_onnx && py.sherpa_onnx.ok),
+              affects: '语音转写（SenseVoice）、pyannote 说话人分离、CAM++ 声纹',
+              mode: 'auto',
+              packages: ['sherpa-onnx'],
+              how: '点按钮安装 sherpa-onnx（约 30 MB）。'
+            })
+            items.push({
+              key: 'zhconv', name: '简繁转换（zhconv）',
+              ok: Boolean(py.zhconv && py.zhconv.ok),
+              affects: '转写后处理的简体归一（缺它后处理会降级为原文）',
+              mode: 'auto',
+              packages: ['zhconv'],
+              how: '点按钮安装 zhconv（约 100 KB）。'
+            })
+            const campplusModel = Boolean(health.modelFiles && health.modelFiles.campplus)
+            const sherpaOK = Boolean(py.sherpa_onnx && py.sherpa_onnx.ok)
+            const campplusReady = campplusModel && sherpaOK
+            items.push({
+              key: 'speaker', name: '声纹嵌入（Resemblyzer / CAM++）',
+              ok: Boolean(health.speakerModelAvailable) || campplusReady,
+              affects: '声纹比对、说话人分离（auto 后端有 CAM++ 就用 CAM++，否则 Resemblyzer）',
+              mode: 'auto',
+              packages: ['resemblyzer'],
+              how: '两者都没有时点按钮安装 resemblyzer（会一并装 torch，体积较大）；也可以下载下面的 CAM++ 模型（更准）。'
+            })
+            items.push({
+              key: 'campplus', name: 'CAM++ 声纹模型',
+              ok: campplusReady,
+              affects: '声纹比对 / 说话人分离的 CAM++ 后端（更准）',
+              // 模型在、只缺 sherpa-onnx 时按钮去装包；模型不在时按钮去下模型。
+              mode: campplusModel ? 'auto' : 'download',
+              packages: campplusModel ? ['sherpa-onnx'] : undefined,
+              model: campplusModel ? undefined : 'campplus',
+              how: campplusModel
+                ? '模型已就位，还缺 sherpa-onnx：点按钮安装。'
+                : (sherpaOK
+                    ? '点下载（约 27 MB，官方源），装到插件 models/ 目录。'
+                    : '点下载模型（约 27 MB）；还需要在上面装好 sherpa-onnx 才能用。'),
+              detail: campplusModel && !sherpaOK ? '缺：sherpa-onnx' : ''
             })
             // VAD（2026-12-30）：silero_vad / webrtcvad 都没有时会回退 RMS 能量阈值，
             // 唱歌/旁白容易误判。webrtcvad-wheels 轻量、无需 torch。
@@ -1649,7 +1700,8 @@ window.__ModuleLoader__.load({
               affects: '转写后处理（简体 + 标点；缺它原转写仍可用，回执会标明降级）',
               mode: 'download',
               model: 'punct',
-              how: '点下载（约 280 MB，ModelScope 源：model.onnx + tokens.json），装到 ~/.dsh/xiyoungtools/models/punct-ct-transformer'
+              how: '点下载（约 280 MB，ModelScope 源：model.onnx + tokens.json），装到 DSH_HOME/xiyoungtools/models/punct-ct-transformer'
+                + (health.dshHome ? '（当前 DSH_HOME = ' + health.dshHome + '）' : '')
             })
             items.push({
               key: 'pyannote', name: '说话人分离模型（pyannote 后端）',
@@ -1670,27 +1722,30 @@ window.__ModuleLoader__.load({
             items.push({
               key: 'ollama', name: 'Ollama',
               ok: Boolean(health.ollamaOK),
-              affects: '画面分析（toolbox_analyze 的 OCR / 视觉描述）',
+              optional: optionalBackend,
+              affects: '画面分析（toolbox_analyze 的 OCR / 视觉描述）；用 DSH 或 OpenAI 兼容端点时可不装',
               mode: 'manual',
-              how: '对 DSH 说「帮我装 Ollama」，装完重启一次 DSH。'
+              how: '对 DSH 说「帮我装 Ollama」，装完重启一次 DSH；或在配置页把后端切到 OpenAI 兼容端点。'
             })
             items.push({
               key: 'vision', name: '视觉模型',
               ok: Boolean(health.models && health.models.length),
-              affects: '画面分析、画面 OCR（toolbox_analyze）',
+              optional: optionalBackend,
+              affects: '画面分析、画面 OCR（toolbox_analyze）；用 DSH/OpenAI 端点时可不装本地视觉模型',
               mode: 'manual',
-              how: '对 DSH 说「帮我拉 qwen3.5:4b 模型」，约 3 GB。'
+              how: '对 DSH 说「帮我拉 qwen3.5:4b 模型」，约 3 GB；或在配置页配置 OpenAI 兼容端点。'
             })
           }
 
-          const missing = items.filter((it) => !it.ok)
+          const missing = items.filter((it) => !it.ok && !it.optional)
+          const optionalMissing = items.filter((it) => !it.ok && it.optional)
 
           // health 还没读到时先给个占位 + 重查按钮（放在最前面，别让长列表把它挤没）。
           if (!health) {
             return h('div', { style: S.card },
               h('div', { style: S.cardTitle }, '环境检查'),
               h('div', { style: { fontSize: 12.5, color: C.muted, marginTop: 8 } },
-                '还没读到环境状态。'),
+                healthError ? ('环境检查失败：' + healthError) : '正在读取环境状态…'),
               h('button', {
                 style: Object.assign({}, S.button, { marginTop: 10 }),
                 onClick: onRecheck
@@ -1717,7 +1772,8 @@ window.__ModuleLoader__.load({
                 setLog(['装好了：' + item.name])
                 if (onRecheck) await onRecheck()
               } else {
-                setErr((res && res.message) || '安装失败，原因不明')
+                // Host 可能返回 {message}，也可能返回 {error}；两个都显示，别吞掉真实原因。
+                setErr((res && (res.message || res.error)) || '安装失败，原因不明')
                 setLog([])
               }
             } catch (e) {
@@ -1743,7 +1799,7 @@ window.__ModuleLoader__.load({
                 setLog(['下载完成（' + Math.round((res.bytes || 0) / 1e6) + ' MB）'])
                 if (onRecheck) await onRecheck()
               } else {
-                setErr((res && res.error) || '下载失败，原因不明')
+                setErr((res && (res.error || res.message)) || '下载失败，原因不明')
                 setLog([])
               }
             } catch (e) {
@@ -1759,10 +1815,21 @@ window.__ModuleLoader__.load({
               '环境检查',
               h('span', {
                 style: { marginLeft: 8, fontSize: 12, color: missing.length ? C.accent : C.muted }
-              }, missing.length ? (missing.length + ' 项待处理') : '全部就绪')
+              }, missing.length
+                ? (missing.length + ' 项待处理')
+                : (optionalMissing.length ? ('核心就绪 · ' + optionalMissing.length + ' 项可选') : '全部就绪'))
             ),
             h('div', { style: { fontSize: 12, color: C.faint, marginTop: 6, lineHeight: 1.7 } },
               '缺了不影响插件本身，只影响对应功能。'),
+            optionalBackend ? h('div', {
+              style: {
+                marginTop: 8, padding: '8px 10px', borderRadius: 8,
+                background: C.layer1, border: '1px solid ' + C.border,
+                fontSize: 11.5, color: C.muted, lineHeight: 1.65
+              }
+            }, provider === 'dsh'
+              ? '当前模型后端是 DSH（只做文字语义分析）。Ollama / 本地视觉模型为可选：要分析视频/画面，请装 Ollama，或在配置页把后端切到 OpenAI 兼容端点。'
+              : '当前模型后端是 OpenAI 兼容端点。Ollama / 本地视觉模型为可选；画面分析走你配置的端点。') : null,
 
             h('div', { style: { marginTop: 12 } },
               items.map((it) => h('div', {
@@ -1775,7 +1842,9 @@ window.__ModuleLoader__.load({
                 h('div', {
                   style: {
                     flex: '0 0 auto', width: 7, height: 7, borderRadius: 4, marginTop: 6,
-                    background: it.ok ? '#3fb950' : (it.mode === 'auto' ? C.accent : '#d29922')
+                    background: it.ok
+                      ? '#3fb950'
+                      : (it.optional ? C.faint : (it.mode === 'auto' ? C.accent : '#d29922'))
                   }
                 }),
                 h('div', { style: { flex: '1 1 auto', minWidth: 0 } },
@@ -1784,12 +1853,18 @@ window.__ModuleLoader__.load({
                     h('span', {
                       style: {
                         marginLeft: 8, fontSize: 11.5, fontWeight: 400,
-                        color: it.ok ? C.faint : C.accent
+                        color: it.ok ? C.faint : (it.optional ? C.faint : C.accent)
                       }
-                    }, it.ok ? '已就绪' : (it.mode === 'auto' ? '可自动安装' : (it.mode === 'download' ? '可下载' : '需要手动')))
+                    }, it.ok
+                      ? '已就绪'
+                      : (it.optional
+                          ? '可选'
+                          : (it.mode === 'auto' ? '可自动安装' : (it.mode === 'download' ? '可下载' : '需要手动'))))
                   ),
                   h('div', { style: { fontSize: 11.5, color: C.muted, marginTop: 3 } },
-                    it.ok ? ('用于 ' + it.affects) : ('缺它：' + it.affects)),
+                    it.ok
+                      ? ('用于 ' + it.affects)
+                      : (it.optional ? ('可选：' + it.affects) : ('缺它：' + it.affects))),
                   !it.ok && it.detail ? h('div', {
                     style: { fontSize: 11, color: C.faint, marginTop: 2, fontFamily: C.mono }
                   }, it.detail) : null,
@@ -1859,7 +1934,7 @@ window.__ModuleLoader__.load({
         const { h, React, S, C, api } = ctx
         const { useState, useEffect, useRef } = React
 
-        function ConfigCard({ health, onChanged }) {
+        function ConfigCard({ health, healthError, onChanged, onProvider, onRecheck }) {
           const [data, setData] = useState(null)
           const [models, setModels] = useState(null)
           const [scanning, setScanning] = useState(false)
@@ -1982,6 +2057,11 @@ window.__ModuleLoader__.load({
           const [busy, setBusy] = useState(false)
           const [error, setError] = useState('')
           const [note, setNote] = useState('')
+          // 滑块 / 输入框的本地草稿：拖动或打字只改这里，松手 / 失焦 / 回车才提交。
+          const [drafts, setDrafts] = useState({})
+          // 防重入：提交时输入框会被 disabled，浏览器可能补一个 blur 事件，
+          // 不挡住的话同一个值会 POST 两次。
+          const committing = useRef({})
           const alive = useRef(true)
 
           const load = async () => {
@@ -2011,6 +2091,12 @@ window.__ModuleLoader__.load({
             return () => { alive.current = false }
           }, [])
 
+          // 把当前模型后端告诉父组件（EnvCard 据此判断 Ollama / 视觉模型是否可选）。
+          const providerValue = data && data.config && data.config.model ? data.config.model.provider : ''
+          useEffect(() => {
+            if (onProvider) onProvider(providerValue)
+          }, [providerValue])
+
           const save = async (patch, okNote) => {
             setBusy(true); setError(''); setNote('')
             try {
@@ -2019,7 +2105,7 @@ window.__ModuleLoader__.load({
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({ patch })
               })
-              if (!alive.current) return
+              if (!alive.current) return false
               setData(Object.assign({}, data, { config: res.config }))
               await load()
               // 换后端或地址后要重新扫
@@ -2027,8 +2113,10 @@ window.__ModuleLoader__.load({
               if (changedModel) await scanModels()
               if (okNote) setNote(okNote)
               if (onChanged) onChanged()
+              return true
             } catch (err) {
               if (alive.current) setError(String(err && err.message ? err.message : err))
+              return false
             } finally {
               if (alive.current) setBusy(false)
             }
@@ -2045,6 +2133,8 @@ window.__ModuleLoader__.load({
               if (!alive.current) return
               if (res.note) setNote(res.note)
               await load()
+              setDrafts({})
+              committing.current = {}
               if (onChanged) onChanged()
             } catch (err) {
               if (alive.current) setError(String(err && err.message ? err.message : err))
@@ -2063,6 +2153,8 @@ window.__ModuleLoader__.load({
               })
               await load()
               await scanModels()
+              setDrafts({})
+              committing.current = {}
               if (onChanged) onChanged()
               setNote('已恢复默认')
             } catch (err) {
@@ -2195,19 +2287,102 @@ window.__ModuleLoader__.load({
               onChange: (event) => onChange(event.target.value)
             }, options.map((o) => h('option', { key: String(o.value), value: String(o.value) }, o.label)))
 
-          const slider = (value, min, max, step, onChange, unit) =>
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+          // 本地草稿的读写。拖动 / 输入时只改草稿，提交成功后才清掉；
+          // 保存失败时保留草稿，用户能看到自己刚改的值，同时错误提示照常显示。
+          const hasDraft = (key) => Object.prototype.hasOwnProperty.call(drafts, key)
+          const draftOf = (key, fallback) => (hasDraft(key) ? drafts[key] : fallback)
+          const setDraft = (key, value) => {
+            committing.current[key] = false
+            setDrafts((prev) => Object.assign({}, prev, { [key]: value }))
+          }
+          const clearDraft = (key) => setDrafts((prev) => {
+            if (!Object.prototype.hasOwnProperty.call(prev, key)) return prev
+            const next = Object.assign({}, prev)
+            delete next[key]
+            return next
+          })
+          const commitDraft = async (key, parse, apply) => {
+            if (!hasDraft(key) || committing.current[key]) return
+            const parsed = parse(drafts[key])
+            if (parsed === undefined) { clearDraft(key); return }
+            committing.current[key] = true
+            try {
+              const ok = await apply(parsed)
+              if (ok) clearDraft(key)
+              else committing.current[key] = false
+            } catch (error) {
+              committing.current[key] = false
+              throw error
+            }
+          }
+
+          const slider = (key, value, min, max, step, onCommit, unit) => {
+            const base = value === undefined || value === null ? min : value
+            const shown = draftOf(key, base)
+            const commit = () => commitDraft(key, (raw) => {
+              const n = Number(raw)
+              return Number.isFinite(n) ? n : undefined
+            }, async (n) => (n === base ? true : onCommit(n)))
+            return h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
               h('input', {
                 type: 'range',
                 min, max, step,
-                value: value === undefined || value === null ? min : value,
+                value: shown,
                 style: { width: 170 },
                 disabled: busy,
-                onChange: (event) => onChange(Number(event.target.value))
+                'aria-label': key,
+                onChange: (event) => setDraft(key, Number(event.target.value)),
+                // 拖动结束 / 失焦 / 键盘操作后才提交，拖动过程中不再逐次 POST。
+                onPointerUp: commit,
+                onMouseUp: commit,
+                onTouchEnd: commit,
+                onBlur: commit,
+                onKeyUp: (event) => {
+                  if (['Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) commit()
+                }
               }),
               h('span', { style: { fontSize: 12, color: C.text, width: 60, fontFamily: C.mono } },
-                String(value) + (unit || ''))
+                String(shown) + (unit || ''))
             )
+          }
+
+          // 数字输入：打字只改本地草稿，失焦 / 回车才保存并夹到合法范围。
+          const numberInput = (key, value, min, max, onCommit, style, extra) => {
+            const base = value === undefined || value === null ? 0 : value
+            const shown = draftOf(key, String(base))
+            const commit = () => commitDraft(key, (raw) => {
+              const n = Number(raw)
+              if (!Number.isFinite(n)) return undefined
+              return Math.max(min, Math.min(max, Math.round(n)))
+            }, async (n) => (n === base ? true : onCommit(n)))
+            return h('input', Object.assign({
+              type: 'number', min, max,
+              value: shown,
+              style: Object.assign({}, S.input, style || {}),
+              disabled: busy,
+              'aria-label': key,
+              onChange: (e) => setDraft(key, e.target.value),
+              onBlur: commit,
+              onKeyDown: (e) => { if (e.key === 'Enter') { e.preventDefault(); commit() } }
+            }, extra || {}))
+          }
+
+          // 文本输入（路径这类）：同样失焦 / 回车才保存。
+          const textInput = (key, value, onCommit, style, extra) => {
+            const base = value === undefined || value === null ? '' : String(value)
+            const shown = draftOf(key, base)
+            const commit = () => commitDraft(key, (raw) => String(raw), async (val) => (val === base ? true : onCommit(val)))
+            return h('input', Object.assign({
+              type: 'text',
+              value: shown,
+              style: Object.assign({}, S.input, style || {}),
+              disabled: busy,
+              'aria-label': key,
+              onChange: (e) => setDraft(key, e.target.value),
+              onBlur: commit,
+              onKeyDown: (e) => { if (e.key === 'Enter') { e.preventDefault(); commit() } }
+            }, extra || {}))
+          }
 
           const checkbox = (checked, onChange, label) =>
             h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 12 } },
@@ -2227,6 +2402,9 @@ window.__ModuleLoader__.load({
           // 之前只有第一路，所以「用 DSH 的模型」这一档在界面上根本不存在。
           const dshModels = (health && Array.isArray(health.dshModels)) ? health.dshModels : []
           const dshLlmOK = Boolean(health && health.dshLlmAvailable)
+          // 环境状态三态：loading（还没读到）/ error（请求失败）/ ready。
+          // 之前 health=null 时直接按「没有模型服务」渲染，会误导用户。
+          const healthState = health ? 'ready' : (healthError ? 'error' : 'loading')
           // m 可能为 null（config 还没加载完）——不能直接取 m.provider。
           // 实测：tab=config 一进去就崩在 m.provider 上。
           const providerNow = (m && m.provider) || 'ollama'
@@ -2254,32 +2432,34 @@ window.__ModuleLoader__.load({
           // 平铺在一个 select 里根本没法选。
           //
           // provider 提到 optgroup 当分组标题，模型行里只留差异信息。
+          const dshModelLabel = (x) => {
+            // 上下文大小：1048576 → 1M，131072 → 128K
+            let ctxLabel = ''
+            const cw = x.contextWindow
+            if (cw) {
+              ctxLabel = cw >= 1048576
+                ? (' · ' + Math.round(cw / 1048576) + 'M上下文')
+                : cw >= 1024
+                  ? (' · ' + Math.round(cw / 1024) + 'K上下文')
+                  : (' · ' + cw + '上下文')
+            }
+            // 探测状态（2026-11-29）：每个模型后面标它到底能不能用。
+            // 不能用 canSeeImage——那只是声明，实测 22 个里只有 10 个真的能。
+            const pr = probeOf(x.provider, x.model)
+            const pm = probeMark(pr)
+            // 用 name（DSH 给的显示名）优先，它比 model id 好读
+            return pm.icon + ' '
+              + (x.name && x.name !== x.model ? x.name : x.model)
+              + (pm.text !== '未检测' ? ' · ' + pm.text : ' · 未检测')
+              + ctxLabel
+          }
+
           const modelOptions = providerNow === 'dsh'
-            ? dshModels.map((x) => {
-                // 上下文大小：1048576 → 1M，131072 → 128K
-                let ctxLabel = ''
-                const cw = x.contextWindow
-                if (cw) {
-                  ctxLabel = cw >= 1048576
-                    ? (' · ' + Math.round(cw / 1048576) + 'M上下文')
-                    : cw >= 1024
-                      ? (' · ' + Math.round(cw / 1024) + 'K上下文')
-                      : (' · ' + cw + '上下文')
-                }
-                // 探测状态（2026-11-29）：每个模型后面标它到底能不能用。
-                // 不能用 canSeeImage——那只是声明，实测 22 个里只有 10 个真的能。
-                const pr = probeOf(x.provider, x.model)
-                const pm = probeMark(pr)
-                return {
-                  value: x.model,
-                  // 用 name（DSH 给的显示名）优先，它比 model id 好读
-                  label: pm.icon + ' '
-                    + (x.name && x.name !== x.model ? x.name : x.model)
-                    + (pm.text !== '未检测' ? ' · ' + pm.text : ' · 未检测')
-                    + ctxLabel,
-                  group: x.provider || '其它'
-                }
-              })
+            ? dshModels.map((x) => ({
+                value: x.model,
+                label: dshModelLabel(x),
+                group: x.provider || '其它'
+              }))
             : (visionModels.length
                 ? visionModels.map((x) => ({
                     value: x.name,
@@ -2288,6 +2468,22 @@ window.__ModuleLoader__.load({
                       + (x.vision === true ? ' · 视觉' : '')
                   }))
                 : [])
+
+          // 语义模型的下拉值带上 provider（provider|model）。
+          // models.js 只有一个 model.dshProvider，dshGenerate 用它去调 text 模型；
+          // 只存 dshTextModel 会让模型和 provider 对不上（以前就是这个 bug）。
+          const textModelOptions = dshModels.map((x) => ({
+            value: (x.provider || '') + '|' + x.model,
+            label: dshModelLabel(x),
+            group: x.provider || '其它'
+          }))
+          const currentTextModelValue = (() => {
+            if (!m || !m.dshTextModel) return ''
+            const exact = textModelOptions.find((o) => o.value === ((m.dshProvider || '') + '|' + m.dshTextModel))
+            if (exact) return exact.value
+            const byModel = textModelOptions.find((o) => o.value.slice(o.value.indexOf('|') + 1) === m.dshTextModel)
+            return byModel ? byModel.value : ''
+          })()
 
           return h('section', { style: S.card },
             h('div', { style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 } },
@@ -2319,15 +2515,35 @@ window.__ModuleLoader__.load({
             cfg ? h('div', { style: { marginTop: 14 } },
               sectionHeader('模型服务'),
 
+              // health 还没读到 / 读取失败时先给占位，别把「未知」说成「没有」。
+              healthState !== 'ready' ? h('div', {
+                style: {
+                  marginBottom: 8, padding: '8px 10px', borderRadius: 8,
+                  background: C.layer1, border: '1px solid ' + C.border,
+                  fontSize: 11.5, color: C.muted, lineHeight: 1.7,
+                  display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap'
+                }
+              },
+                h('span', { style: { color: healthState === 'error' ? C.warn : C.muted } },
+                  healthState === 'loading'
+                    ? '正在读取环境状态（DSH 模型服务可用性检查中）…'
+                    : ('环境检查失败：' + (healthError || '未知原因'))),
+                healthState === 'error' && onRecheck
+                  ? h('button', { style: S.secondarySmall, onClick: onRecheck }, '重新检查')
+                  : null
+              ) : null,
+
               row('后端',
                 select(m.provider, [
                   // dsh 放第一个（2026-11-29）。
                   // 列表顺序就是引导：先说「不用装东西」的那档。
                   {
                     value: 'dsh',
-                    label: dshLlmOK
-                      ? 'DSH 自带的模型（快，消耗 token）'
-                      : 'DSH 自带的模型（这台 DSH 没有）'
+                    label: healthState !== 'ready'
+                      ? 'DSH 自带的模型（' + (healthState === 'loading' ? '正在检查…' : '环境检查失败') + '）'
+                      : (dshLlmOK
+                          ? 'DSH 自带的模型（快，消耗 token）'
+                          : 'DSH 自带的模型（这台 DSH 没有）')
                   },
                   { value: 'ollama', label: 'Ollama（省 token，但装起来要 1-2 小时）' },
                   { value: 'openai', label: 'OpenAI 兼容（LM Studio / vLLM / 云端）' }
@@ -2350,9 +2566,13 @@ window.__ModuleLoader__.load({
                 }),
                 m.provider === 'openai' ? '需要填地址和 API Key。⚠️ 画面帧与提示词会发给这个地址，离开本机'
                   : m.provider === 'dsh'
-                    ? (dshLlmOK
-                        ? '用你 DSH 账号的额度，消耗 token。⚠️ 画面帧、以及 semantic 开启时的转写文本，会发给 DSH 模型服务'
-                        : '这台 DSH 没有模型服务，只能选下面两档')
+                    ? (healthState !== 'ready'
+                        ? (healthState === 'loading'
+                            ? '正在读取环境状态，稍后确认 DSH 模型服务是否可用…'
+                            : '环境检查失败，暂时无法确认 DSH 模型服务是否可用' + (healthError ? '：' + healthError : ''))
+                        : (dshLlmOK
+                            ? '用你 DSH 账号的额度，消耗 token。DSH 仅用于文字语义分析；视频/画面请切 Ollama 或 OpenAI 兼容端点'
+                            : '这台 DSH 没有模型服务；可以改用 Ollama，或配置 OpenAI 兼容端点'))
                     : '默认本机 127.0.0.1，画面不离开本机；host 改成别的机器则画面会发过去'
               ),
 
@@ -2398,38 +2618,77 @@ window.__ModuleLoader__.load({
                 ? h('div', {},
                     // 通用模型：两者都没配时用这个（保持向后兼容）
                     row('模型',
-                      modelOptions.length
-                        ? select(m.dshModel, modelOptions, (val) => save({
-                            model: {
-                              dshModel: val,
-                              dshProvider: (dshModels.find((x) => x.model === val) || {}).provider || m.dshProvider,
-                            },
-                          }), 280)
-                        : h('span', { style: { fontSize: 12, color: C.faint, width: 280 } },
-                            dshLlmOK
-                              ? '这台 DSH 里还没有可用的模型。先在 DSH 设置里配一个。'
-                              : '这台 DSH 没有模型服务，改用 Ollama 或 OpenAI 兼容接口。'),
+                      healthState !== 'ready'
+                        ? h('span', { style: { fontSize: 12, color: healthState === 'error' ? C.warn : C.faint, width: 280 } },
+                            healthState === 'loading' ? '正在读取 DSH 模型列表…' : '读取 DSH 模型列表失败，暂时无法选择模型')
+                        : (modelOptions.length
+                            ? select(m.dshModel, modelOptions, (val) => {
+                                const picked = dshModels.find((x) => x.model === val && x.provider === m.dshProvider)
+                                  || dshModels.find((x) => x.model === val)
+                                // 语义模型不在新 provider 下时清掉，回退到通用模型，避免 provider 与模型对不上。
+                                const keepText = !m.dshTextModel || !picked
+                                  || dshModels.some((x) => x.model === m.dshTextModel && x.provider === picked.provider)
+                                save({
+                                  model: {
+                                    dshModel: val,
+                                    dshProvider: (picked && picked.provider) || m.dshProvider,
+                                    dshTextModel: keepText ? m.dshTextModel : '',
+                                  },
+                                }, '模型已更新')
+                              }, 280)
+                            : h('span', { style: { fontSize: 12, color: C.faint, width: 280 } },
+                                dshLlmOK
+                                  ? '这台 DSH 里还没有可用的模型。先在 DSH 设置里配一个。'
+                                  : '这台 DSH 没有模型服务，改用 Ollama 或 OpenAI 兼容接口。')),
                       '两者都没单独指定时用这个'
                     ),
                     // 语义分析用（可选）
                     row('语义分析用',
-                      select(m.dshTextModel || '', [
-                        { value: '', label: '（同上，不单独指定）' },
-                        ...modelOptions,
-                      ], (val) => save({ model: { dshTextModel: val } }), 280),
-                      '只做文字任务，便宜的模型就够'
-                    ),
-                    // 画面理解用（可选，只列能看图的）
-                    row('画面理解用',
-                      visionOnlyOptions.length
-                        ? select(m.dshVisionModel || '', [
+                      healthState !== 'ready'
+                        ? h('span', { style: { fontSize: 12, color: healthState === 'error' ? C.warn : C.faint, width: 280 } },
+                            healthState === 'loading' ? '正在读取 DSH 模型列表…' : '读取 DSH 模型列表失败')
+                        : select(currentTextModelValue, [
                             { value: '', label: '（同上，不单独指定）' },
-                            ...visionOnlyOptions,
-                          ], (val) => save({ model: { dshVisionModel: val } }), 280)
-                        : h('span', { style: { fontSize: 12, color: C.warn, width: 280 } },
-                            '没有能看图的模型'),
-                      '只列支持图片的模型'
-                        + (visionOnlyOptions.length ? '（' + visionOnlyOptions.length + ' 个）' : '')
+                            ...textModelOptions,
+                          ], (val) => {
+                            if (!val) {
+                              save({ model: { dshTextModel: '' } }, '语义分析改为跟随通用模型')
+                              return
+                            }
+                            const sep = String(val).indexOf('|')
+                            const provider = sep >= 0 ? String(val).slice(0, sep) : ''
+                            const model = sep >= 0 ? String(val).slice(sep + 1) : String(val)
+                            const patch = { dshTextModel: model, dshProvider: provider }
+                            // models.js 只有一个 model.dshProvider：通用模型不在这个 provider 下就一起换过去，
+                            // 否则 provider 与模型会对不上（调用时会报 no adapter registered）。
+                            if (!dshModels.some((x) => x.model === m.dshModel && x.provider === provider)) {
+                              patch.dshModel = model
+                            }
+                            save({ model: patch }, '语义分析模型已更新（同时保存了对应 provider）')
+                          }, 280),
+                      '只做文字任务，便宜的模型就够。选模型会同时记住它所属的 DSH 服务（provider）'
+                    ),
+                    // 画面理解用：DSH 没有画面调用方，控件停用但保留字段（兼容旧配置）。
+                    row('画面理解用',
+                      h('select', {
+                        style: Object.assign({}, S.select, { width: 280, opacity: 0.6, cursor: 'not-allowed' }),
+                        value: m.dshVisionModel || '',
+                        disabled: true,
+                        'aria-label': '画面理解用（已停用）',
+                        // 保留这个保存表达式只为兼容旧配置字段；控件已禁用，用户改不了。
+                        onChange: (event) => save({ model: { dshVisionModel: event.target.value } })
+                      }, [
+                        { value: '', label: '（已停用，不启用）' },
+                        ...visionOnlyOptions,
+                        ...(m.dshVisionModel && !visionOnlyOptions.some((o) => o.value === m.dshVisionModel)
+                          ? [{ value: m.dshVisionModel, label: m.dshVisionModel + '（旧配置）' }]
+                          : [])
+                      ].map((o) => h('option', {
+                        key: String(o.value),
+                        value: String(o.value),
+                        selected: String(o.value) === String(m.dshVisionModel || '')
+                      }, o.label))),
+                      'DSH 仅用于文字语义分析，不会接收画面帧；视频/画面请切 Ollama，或配置 OpenAI 兼容端点。此选项已停用，仅为兼容旧配置保留'
                     )
                     ,
                     // 能力探测（2026-11-29）
@@ -2452,8 +2711,15 @@ window.__ModuleLoader__.load({
                           ? h('span', { style: { color: C.accent } }, '进行中…')
                           : h('button', {
                               style: S.secondarySmall,
-                              disabled: !probeState.llmAvailable || !m.dshModel,
-                              onClick: () => probeOne(m.dshProvider, m.dshModel),
+                              // 缺 provider 时探测会拿空 provider 去调，可能触发全量探测/浪费 token。
+                              disabled: !probeState.llmAvailable || !m.dshModel || !m.dshProvider,
+                              onClick: () => {
+                                if (!m.dshProvider || !m.dshModel) {
+                                  setProbeMsg('先在「模型」里选一个模型（会同时记下 provider）')
+                                  return
+                                }
+                                probeOne(m.dshProvider, m.dshModel)
+                              },
                             }, '检测当前模型'),
                         !probing ? h('button', {
                           style: S.secondarySmall,
@@ -2461,6 +2727,10 @@ window.__ModuleLoader__.load({
                           onClick: probeAll,
                         }, '检测全部') : null
                       ),
+                      !m.dshProvider || !m.dshModel
+                        ? h('div', { style: { marginTop: 6, color: C.warn } },
+                            '先在「模型」里选一个模型（会同时记下 provider），再检测当前模型。')
+                        : null,
                       probeMsg ? h('div', { style: { marginTop: 6, color: C.text } }, probeMsg) : null,
                       h('div', { style: { marginTop: 6, color: C.faint } },
                         'canSeeImage 只是模型自己声明的，实测有一半是假的。'
@@ -2559,7 +2829,7 @@ window.__ModuleLoader__.load({
               ),
 
               row('最多拼图张数',
-                slider(v.maxSheets, 1, 200, 1, (val) => save({ video: { maxSheets: val } }), ' 张'),
+                slider('video.maxSheets', v.maxSheets, 1, 200, 1, (val) => save({ video: { maxSheets: val } }), ' 张'),
                 '越多覆盖越细（200 x 4 格 = 800 帧）'
               ),
 
@@ -2567,9 +2837,10 @@ window.__ModuleLoader__.load({
               row('抽帧策略',
                 select(v.density || 'budget', [
                   { value: 'budget', label: '按预算均匀铺满（默认，快）' },
-                  { value: 'max', label: '抽到最密（细，慢很多）' }
+                  { value: 'max', label: '抽到最密（细，慢很多）' },
+                  { value: 'smart', label: '按画面变化抽帧（smart）' }
                 ], (val) => save({ video: { density: val } })),
-                'max 会一直抽到「最小间隔」为止，不看张数预算'
+                'max 会一直抽到「最小间隔」为止，不看张数预算；smart 按场景检测阈值挑画面变化'
               ),
 
               row('最小间隔',
@@ -2612,7 +2883,7 @@ window.__ModuleLoader__.load({
               ),
 
               row('场景检测阈值',
-                slider(v.sceneThreshold ?? 0.3, 0.01, 0.9, 0.01, (val) => save({ video: { sceneThreshold: val } }), ''),
+                slider('video.sceneThreshold', v.sceneThreshold ?? 0.3, 0.01, 0.9, 0.01, (val) => save({ video: { sceneThreshold: val } }), ''),
                 'smart 抽帧的画面变化阈值，越高越挑（0.3 默认）'
               ),
 
@@ -2631,7 +2902,7 @@ window.__ModuleLoader__.load({
               ),
 
               row('拼图安全上限',
-                slider(v.maxSheetsHardCap ?? 200, 12, 500, 1, (val) => save({ video: { maxSheetsHardCap: val } }), ' 张'),
+                slider('video.maxSheetsHardCap', v.maxSheetsHardCap ?? 200, 12, 500, 1, (val) => save({ video: { maxSheetsHardCap: val } }), ' 张'),
                 '超过会被自动夹回，回执里会说明。防止一次抽几百张把机器拖垮'
               )
             ]) : null,
@@ -2655,17 +2926,17 @@ window.__ModuleLoader__.load({
                 '这组参数决定「哪里变了」有多敏感。调小更敏感但误报更多。'),
 
               row('音高突变阈值',
-                slider(ch.pitchJumpSemitone, 2, 24, 1, (val) => save({ changes: { pitchJumpSemitone: val } }), ' 半音'),
+                slider('changes.pitchJumpSemitone', ch.pitchJumpSemitone, 2, 24, 1, (val) => save({ changes: { pitchJumpSemitone: val } }), ' 半音'),
                 '默认 6，小于它的跳变不算'
               ),
 
               row('响度变化下限',
-                slider(ch.loudnessFloorDb, 3, 40, 1, (val) => save({ changes: { loudnessFloorDb: val } }), ' dB'),
+                slider('changes.loudnessFloorDb', ch.loudnessFloorDb, 3, 40, 1, (val) => save({ changes: { loudnessFloorDb: val } }), ' dB'),
                 '低于它的音量变化不算变化点。调小更敏感、误报多'
               ),
 
               row('响度变化上限',
-                slider(ch.loudnessCeilDb, 5, 60, 1, (val) => save({ changes: { loudnessCeilDb: val } }), ' dB'),
+                slider('changes.loudnessCeilDb', ch.loudnessCeilDb, 5, 60, 1, (val) => save({ changes: { loudnessCeilDb: val } }), ' dB'),
                 '高于它的音量变化会被截断。调大能看出大喊大叫'
               ),
 
@@ -2680,17 +2951,18 @@ window.__ModuleLoader__.load({
               ),
 
               row('变化点合并间隔',
-                select(ch.minGapSec != null ? ch.minGapSec : 0.35, [
-                  { value: 0.35, label: '0.35 秒 · 默认' },
+                select(ch.minGapSec != null ? ch.minGapSec : 5.0, [
+                  { value: 0.35, label: '0.35 秒' },
                   { value: 1, label: '1 秒' },
                   { value: 3, label: '3 秒' },
-                  { value: 5, label: '5 秒 · 只留大的' }
+                  { value: 5, label: '5 秒 · 默认' },
+                  { value: 10, label: '10 秒 · 只留大的' }
                 ], (val) => save({ changes: { minGapSec: Number(val) } })),
                 '同类变化挨得比这更近就合成一条'
               ),
 
               row('换腔判定上限',
-                slider(ch.registerMaxSemitone, 4, 30, 1, (val) => save({ changes: { registerMaxSemitone: val } }), ' 半音'),
+                slider('changes.registerMaxSemitone', ch.registerMaxSemitone, 4, 30, 1, (val) => save({ changes: { registerMaxSemitone: val } }), ' 半音'),
                 '换腔判定的偏移上限。超过这个半音数就不算换了个发声位置'
               )
             ]) : null,
@@ -2715,32 +2987,18 @@ window.__ModuleLoader__.load({
               // 人数（2026-12-02）。pyannote 官方：the count is only estimated
               // when you do not provide it —— 给了人数，估计环节直接跳过。
               row('已知人数',
-                h('input', {
-                  type: 'number', min: 0, max: 20,
-                  value: String(sp.diarizeSpeakers || 0),
-                  style: Object.assign({}, S.input, { width: 80 }),
-                  onChange: (e) => save({ speaker: { diarizeSpeakers: Number(e.target.value) || 0 } })
-                }),
+                numberInput('speaker.diarizeSpeakers', sp.diarizeSpeakers || 0, 0, 20,
+                  (val) => save({ speaker: { diarizeSpeakers: val } }), { width: 80 }),
                 '0 = 自动估计。填了会显著更准（业界实测自动估计只有 50-70% 猜对）'
               ),
 
               row('人数范围',
                 h('div', { style: { display: 'flex', gap: 6, alignItems: 'center' } },
-                  h('input', {
-                    type: 'number', min: 0, max: 20,
-                    value: String(sp.diarizeMinSpeakers || 0),
-                    placeholder: 'min',
-                    style: Object.assign({}, S.input, { width: 70 }),
-                    onChange: (e) => save({ speaker: { diarizeMinSpeakers: Number(e.target.value) || 0 } })
-                  }),
+                  numberInput('speaker.diarizeMinSpeakers', sp.diarizeMinSpeakers || 0, 0, 20,
+                    (val) => save({ speaker: { diarizeMinSpeakers: val } }), { width: 70 }, { placeholder: 'min' }),
                   h('span', { style: { color: C.faint } }, '~'),
-                  h('input', {
-                    type: 'number', min: 0, max: 20,
-                    value: String(sp.diarizeMaxSpeakers || 0),
-                    placeholder: 'max',
-                    style: Object.assign({}, S.input, { width: 70 }),
-                    onChange: (e) => save({ speaker: { diarizeMaxSpeakers: Number(e.target.value) || 0 } })
-                  })
+                  numberInput('speaker.diarizeMaxSpeakers', sp.diarizeMaxSpeakers || 0, 0, 20,
+                    (val) => save({ speaker: { diarizeMaxSpeakers: val } }), { width: 70 }, { placeholder: 'max' })
                 ),
                 '只知道大概几个人时用。底层按 max 切分后看占比，不是严格范围'
               ),
@@ -2773,13 +3031,9 @@ window.__ModuleLoader__.load({
               ),
 
               row('CAM++ 模型路径',
-                h('input', {
-                  type: 'text',
-                  value: sp.modelPath || '',
-                  placeholder: '留空自动查找 models/ 或 datasets/speaker-models/',
-                  style: Object.assign({}, S.input, { width: 220 }),
-                  onChange: (e) => save({ speaker: { modelPath: e.target.value } })
-                }),
+                textInput('speaker.modelPath', sp.modelPath || '',
+                  (val) => save({ speaker: { modelPath: val } }), { width: 220 },
+                  { placeholder: '留空自动查找 models/ 或 datasets/speaker-models/' }),
                 '选 campplus 又找不到模型时会退回 resemblyzer'
               )
 
@@ -2888,7 +3142,7 @@ window.__ModuleLoader__.load({
               ),
 
               row('切块重叠',
-                slider(a.overlapSec ?? 0.5, 0, 2, 0.1, (val) => save({ audio: { overlapSec: val } }), ' 秒'),
+                slider('audio.overlapSec', a.overlapSec ?? 0.5, 0, 2, 0.1, (val) => save({ audio: { overlapSec: val } }), ' 秒'),
                 '相邻转写块重叠多少。重叠区会去重，但时间会重叠'
               ),
 
@@ -2914,7 +3168,7 @@ window.__ModuleLoader__.load({
                     ], (val) => save({ model: { numCtx: Number(val) } }))
                   ),
                   row('单次输出上限',
-                    slider(m.numPredict, 200, 2000, 100, (val) => save({ model: { numPredict: val } }), ' token')
+                    slider('model.numPredict', m.numPredict, 200, 2000, 100, (val) => save({ model: { numPredict: val } }), ' token')
                   ),
                   row('请求超时',
                     select(m.timeoutSec, [
@@ -2926,13 +3180,13 @@ window.__ModuleLoader__.load({
                     ], (val) => save({ model: { timeoutSec: Number(val) } }))
                   ),
                   row('日志保留',
-                    slider(l.maxLogLines, 100, 2000, 100, (val) => save({ limits: { maxLogLines: val } }), ' 行')
+                    slider('limits.maxLogLines', l.maxLogLines, 100, 2000, 100, (val) => save({ limits: { maxLogLines: val } }), ' 行')
                   ),
                   row('任务保留',
-                    slider(l.maxJobs, 10, 200, 10, (val) => save({ limits: { maxJobs: val } }), ' 个')
+                    slider('limits.maxJobs', l.maxJobs, 10, 200, 10, (val) => save({ limits: { maxJobs: val } }), ' 个')
                   ),
                   row('模型并发',
-                    slider(m.maxConcurrency, 1, 8, 1, (val) => save({ model: { maxConcurrency: val } }), ' 路'),
+                    slider('model.maxConcurrency', m.maxConcurrency, 1, 8, 1, (val) => save({ model: { maxConcurrency: val } }), ' 路'),
                     '同时分析几张拼图。模型全部进显存时可调高'
                   ),
                   row('慢模型清单',
@@ -3174,6 +3428,9 @@ window.__ModuleLoader__.load({
           const [cleaning, setCleaning] = useState(false)
           const [health, setHealth] = useState(null)
           const [healthError, setHealthError] = useState('')
+          // 当前模型后端（ollama / dsh / openai）。ConfigCard 读配置后回传，
+          // EnvCard 据此把 Ollama / 本地视觉模型标成可选，而不是一律算「待处理」。
+          const [provider, setProvider] = useState('')
 
           const refreshCache = async () => {
             try {
@@ -3245,7 +3502,7 @@ window.__ModuleLoader__.load({
                 props && props.onBack ? h('button', { style: S.back, onClick: props.onBack }, '返回对话') : null
               ),
 
-              h('div', { style: S.tabs },
+              h('div', { style: S.tabs, role: 'tablist', 'aria-label': '感知工具箱页签' },
                 [
                   ['report', '报告'],
                   ['run', '运行'],
@@ -3254,6 +3511,8 @@ window.__ModuleLoader__.load({
                 ].map((pair) => h('button', {
                   key: pair[0],
                   style: Object.assign({}, S.tab, tab === pair[0] ? S.tabActive : null),
+                  role: 'tab',
+                  'aria-selected': tab === pair[0],
                   onClick: () => { setTab(pair[0]) }
                 }, pair[1]))
               ),
@@ -3271,7 +3530,7 @@ window.__ModuleLoader__.load({
               // 音频：截取 / 韵律与转写 / 声纹，纯操作，从配置页独立出来。
               // 子标签一次只看一件事。
               tab === 'audio' ? h('div', {},
-                h('div', { style: Object.assign({}, S.tabs, { marginBottom: 12 }) },
+                h('div', { style: Object.assign({}, S.tabs, { marginBottom: 12 }), role: 'tablist', 'aria-label': '音频子页签' },
                   [
                     ['clip', '截取'],
                     ['prosody', '韵律与转写'],
@@ -3279,6 +3538,8 @@ window.__ModuleLoader__.load({
                   ].map((pair) => h('button', {
                     key: pair[0],
                     style: Object.assign({}, S.tab, audioTab === pair[0] ? S.tabActive : null),
+                    role: 'tab',
+                    'aria-selected': audioTab === pair[0],
                     onClick: () => { setAudioTab(pair[0]) }
                   }, pair[1]))
                 ),
@@ -3293,8 +3554,8 @@ window.__ModuleLoader__.load({
               // 配置：只留纯设置——环境检查在最上面（缺什么一眼看到，能装的直接点），
               // 下面是各配置项。
               tab === 'config' ? h('div', {},
-                h(EnvCard, { health: health, onRecheck: reloadHealth }),
-                h(ConfigCard, { health: health })
+                h(EnvCard, { health: health, healthError: healthError, provider: provider, onRecheck: reloadHealth }),
+                h(ConfigCard, { health: health, healthError: healthError, onProvider: setProvider, onRecheck: reloadHealth })
               ) : null,
               h('section', { style: S.more },
                 h('div', { style: { fontWeight: 600, color: C.muted, marginBottom: 4 } }, '会话工具（8 个）'),

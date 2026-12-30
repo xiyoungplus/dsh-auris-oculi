@@ -2,7 +2,7 @@
 
 > 目的：拿外部资料核对项目里对外宣称的数字，看哪些站得住、哪些表述有问题。
 > 原则：每个数字必须标明它测的是什么、和谁可比。
-> **性质：研究记录（2026-12-02 历史快照）。** 结论仍作为边界依据保留；当前接口/行为以 [TOOLS](TOOLS.md)、[metrics-guide](metrics-guide.md)、[CHANGELOG](../CHANGELOG.md) 为准。源码已拆分，下文链接指向 0.40.0 的实际位置。
+> **性质：研究记录（2026-12-02 历史快照）。** 结论仍作为边界依据保留；当前接口/行为以 [TOOLS](TOOLS.md)、[metrics-guide](metrics-guide.md)、[CHANGELOG](../CHANGELOG.md) 为准。源码已拆分，下文链接指向 0.40.0 的实际位置；行号按 2026-12-30 工作区快照核对（如 `regression_content_class.py:135` 为 `not_speech`），后续改动可能漂移，以函数名和文件为准。
 
 ## 一、结论速览
 
@@ -45,7 +45,7 @@
 
 **我们说的**：「80.6%（145/180）能正确识别非言语声音」。
 
-**实际测的**（看 [regression_content_class.py:135](../scripts/regression_content_class.py#L135)）：
+**实际测的**（看 [regression_content_class.py:135](../scripts/regression_content_class.py#L135)，函数 `not_speech`）：
 ```python
 def not_speech(counter):
     return sum(v for k, v in counter.items() if k != "speech")

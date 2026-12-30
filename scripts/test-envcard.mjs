@@ -158,22 +158,49 @@ function render(props) {
 
 check('health 为 null 时有守护', () => {
   const i = src.indexOf('function EnvCard')
-  const seg = src.slice(i, i + 5000)
+  const j = src.indexOf('function ConfigCard', i)
+  const seg = src.slice(i, j > i ? j : i + 20000)
   return /if\s*\(!health\)\s*\{/.test(seg) ? true : '没有 !health 分支（会崩）'
 })
 
 check('health.pythonDeps 缺失时也能渲染', () => {
   const i = src.indexOf('function EnvCard')
-  const seg = src.slice(i, i + 5000)
+  const j = src.indexOf('function ConfigCard', i)
+  const seg = src.slice(i, j > i ? j : i + 20000)
   return /\(health && health\.pythonDeps\)\s*\|\|/.test(seg)
     ? true : '直接访问 health.pythonDeps（可能崩）'
 })
 
 check('models 为空时判为未就绪', () => {
   const i = src.indexOf('function EnvCard')
-  const seg = src.slice(i, i + 5000)
+  const j = src.indexOf('function ConfigCard', i)
+  const seg = src.slice(i, j > i ? j : i + 20000)
   return /health\.models\s*&&\s*health\.models\.length/.test(seg)
     ? true : 'models 判断不对'
+})
+
+// 漏查依赖（M2）：health 已探测的转写 / 后处理 / 声纹都要在环境卡出现。
+check('环境卡覆盖 sherpa_onnx / zhconv / 声纹依赖', () => {
+  const i = src.indexOf('function EnvCard')
+  const j = src.indexOf('function ConfigCard', i)
+  const seg = src.slice(i, j > i ? j : i + 20000)
+  const bad = []
+  if (!/sherpa_onnx/.test(seg)) bad.push('sherpa_onnx')
+  if (!/zhconv/.test(seg)) bad.push('zhconv')
+  if (!/speakerModelAvailable/.test(seg)) bad.push('speakerModelAvailable')
+  if (!/modelFiles[^\n]*campplus/.test(seg)) bad.push('campplus')
+  return bad.length ? '环境卡漏查：' + bad.join(', ') : true
+})
+
+check('Ollama / 视觉模型可按后端标成可选', () => {
+  const i = src.indexOf('function EnvCard')
+  const j = src.indexOf('function ConfigCard', i)
+  const seg = src.slice(i, j > i ? j : i + 20000)
+  if (!/optionalBackend/.test(seg)) return '没有按后端区分可选'
+  if (!/optional:\s*optionalBackend/.test(seg)) return 'Ollama/视觉模型没有 optional 标记'
+  if (!/全部就绪/.test(seg)) return '缺少就绪文案'
+  if (!/核心就绪/.test(seg)) return '有可选缺项时仍会显示全部就绪'
+  return true
 })
 
 // ---------------------------------------------------------------- 后端契约

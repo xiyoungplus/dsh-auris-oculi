@@ -30,7 +30,7 @@ dsh plugin --profile web add dsh-auris-oculi
 
 然后在 DSH 插件面板启用；配置与诊断在 **设置 → Auris Oculi 感知工具箱**，打开页面先点「检查环境」。依赖按功能装，详见[安装指南](docs/INSTALL.md)。最短依赖是 **ffmpeg**；韵律分析还需要 Python + librosa。
 
-当前版本 **0.40.0**（发布候选，尚未发布到 npm），完整历史见 [CHANGELOG.md](CHANGELOG.md)。开发与测试先跑 `npm test`（含 client 构建检查）；测试矩阵见 [docs/TESTING.md](docs/TESTING.md)，结构约定见 [docs/architecture.md](docs/architecture.md)。
+当前版本 **0.40.0**（发布候选，尚未发布到 npm；npm 公开版本仍为 0.32.5），完整历史见 [CHANGELOG.md](CHANGELOG.md)。开发与测试先跑 `npm test`（含 client 构建检查）；测试矩阵见 [docs/TESTING.md](docs/TESTING.md)，结构约定见 [docs/architecture.md](docs/architecture.md)。
 
 ## 八个工具
 

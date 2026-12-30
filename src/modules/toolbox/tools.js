@@ -295,6 +295,9 @@ const analyzeTool = {
       video: only !== 'audio',
       audio: only !== 'video',
       model: args && args.model,
+      // M9（2026-12-30 审查）：图片识别的 prompt 之前在 execute 里被丢掉了，
+      // startAnalyze 的图片分支读 options.prompt 永远是 undefined。
+      prompt: args && args.prompt,
       summary: !(args && args.summary === false),
       start: args && args.start,
       end: args && args.end,
@@ -694,6 +697,12 @@ const toolboxDoctorTool = {
   },
   async execute() {
     const h = await collectHealth()
+    // M5/M14（2026-12-30 审查）：模型后端要先算出来，dshModel 和 features 都要用。
+    const modelProvider = String(cfg('model', 'provider', 'ollama') || 'ollama').trim().toLowerCase()
+    const modelHost = String(cfg('model', 'host', '') || '').trim()
+    const modelName = String(cfg('model', 'name', '') || '').trim()
+    const pyDeps = h.pythonDeps || {}
+    const pyDepOK = (name) => Boolean(pyDeps[name] && pyDeps[name].ok)
 
     // ---------------------------------------------------------------- 依赖
     const dependencies = {
@@ -760,7 +769,10 @@ const toolboxDoctorTool = {
       // 以前这里写「视频逐帧观看（走 DSH 模型时）」，与 video_watch.py 的实际
       // 能力不符——provider=dsh 时视频会直接报错。这里改成文字用途。
       dshModel: {
-        ok: Boolean(h.dshLlmAvailable && Array.isArray(h.dshModels) && h.dshModels.length > 0),
+        // M14（2026-12-30 审查）：DSH 模型只有 model.provider='dsh' 时才会被
+        // dshGenerate/dshProviderId 使用；后端是 ollama/openai 时报「可用」会误导。
+        ok: Boolean(h.dshLlmAvailable && Array.isArray(h.dshModels) && h.dshModels.length > 0
+          && modelProvider === 'dsh'),
         label: 'DSH 自带的模型（文字用途；花 token 那档）',
         value: (() => {
           if (!Array.isArray(h.dshModels) || !h.dshModels.length) return null
@@ -771,9 +783,13 @@ const toolboxDoctorTool = {
         // 只有语义分析真的走 DSH（转写后处理是本机 sherpa-onnx/zhconv，不依赖 DSH）。
         blocks: ['语义分析（prosody_analyze 的 semantic:true）'],
         fix: h.dshLlmAvailable
-          ? '在配置页把「模型来源」选成 DSH，然后选一个文字模型。'
-            + '不需要装任何东西，立即能用，但会消耗你 DSH 账号的 token。'
-            + '注意：DSH 模型只支持文字，视频逐帧观看请用 Ollama 或 OpenAI 兼容端点。'
+          ? (modelProvider === 'dsh'
+              ? '在配置页选一个文字模型。'
+                + '不需要装任何东西，立即能用，但会消耗你 DSH 账号的 token。'
+                + '注意：DSH 模型只支持文字，视频逐帧观看请用 Ollama 或 OpenAI 兼容端点。'
+              : 'DSH 模型服务本身可用，但当前「模型后端」是 ' + modelProvider
+                + '，语义分析不会走 DSH；把 model.provider 改成 dsh 并选一个文字模型后才会生效。'
+                + '注意：DSH 模型只支持文字，视频逐帧观看请用 Ollama 或 OpenAI 兼容端点。')
           : '这台 DSH 没有模型服务，只能走 Ollama 那一档。',
         autoInstall: false,
         optional: true
@@ -946,21 +962,27 @@ const toolboxDoctorTool = {
     //   openai → 配了 host + model 就算可用；
     //   dsh    → 只支持文字，视频不可用（video_watch.py 不接 DSH）；
     //   其他/未知 → 不可用（video_watch.py 只认 ollama / openai）。
-    const modelProvider = String(cfg('model', 'provider', 'ollama') || 'ollama').trim().toLowerCase()
-    const modelHost = String(cfg('model', 'host', '') || '').trim()
-    const modelName = String(cfg('model', 'name', '') || '').trim()
     const videoModelOK = modelProvider === 'ollama'
       ? Boolean(h.ollamaOK)
       : (modelProvider === 'openai' ? Boolean(modelHost && modelName) : false)
+    // M5（2026-12-30 审查）：功能可用性要按真实依赖算，不能一刀切。
+    //   - 视频逐帧观看：本地文件只要 ffmpeg + 视觉模型，不需要 yt-dlp；
+    //     链接（B 站/直链）才额外需要 yt-dlp，单列成「视频链接观看」。
+    //   - 韵律分析：需要 numpy/scipy/librosa/soundfile（probePythonDeps）。
+    //   - 声纹比对：CAM++ 模型或 resemblyzer 任一可用即可。
+    const prosodyDepsOK = ['numpy', 'scipy', 'librosa', 'soundfile'].every(pyDepOK)
+    const speakerCompareOK = Boolean(h.speakerModelAvailable)
+      || Boolean(h.modelFiles && h.modelFiles.campplus)
     const features = {
-      '视频逐帧观看': Boolean(h.ffmpegExists) && Boolean(h.ytdlpExists) && videoModelOK,
+      '视频逐帧观看': Boolean(h.ffmpegExists) && videoModelOK,
+      '视频链接观看': Boolean(h.ffmpegExists) && Boolean(h.ytdlpExists) && videoModelOK,
       '片段截取': Boolean(h.ffmpegExists),
-      '韵律分析': Boolean(h.ffmpegExists) && Boolean(h.pythonExists),
+      '韵律分析': Boolean(h.ffmpegExists) && Boolean(h.pythonExists) && prosodyDepsOK,
       '转写后处理': Boolean(h.modelFiles && h.modelFiles.punctuation)
         && Boolean(h.pythonDeps && h.pythonDeps.sherpa_onnx && h.pythonDeps.sherpa_onnx.ok
           && h.pythonDeps.zhconv && h.pythonDeps.zhconv.ok),
-      '批量导入': Boolean(h.ffmpegExists) && Boolean(h.pythonExists),
-      '声纹比对': Boolean(h.pythonExists) && Boolean(h.speakerModelAvailable),
+      '批量导入': Boolean(h.ffmpegExists) && Boolean(h.pythonExists) && prosodyDepsOK,
+      '声纹比对': Boolean(h.pythonExists) && speakerCompareOK,
       '说话人聚类/分离': Boolean(h.pythonExists) && Boolean(h.speakerModelAvailable),
       '特征评测': Boolean(h.pythonExists)
     }
@@ -1002,7 +1024,7 @@ const toolboxDoctorTool = {
     } else if (modelProvider === 'ollama' && (missingDeps.includes('ollama') || missingDeps.includes('visionModel'))) {
       suggestion = '视频逐帧观看需要 Ollama + 视觉模型；其他功能不受影响。'
     } else if (modelProvider === 'openai' && !features['视频逐帧观看']) {
-      suggestion = 'OpenAI 兼容端点没配齐（model.host / model.name），或缺少 ffmpeg / yt-dlp，'
+      suggestion = 'OpenAI 兼容端点没配齐（model.host / model.name），或缺少 ffmpeg，'
         + '视频逐帧观看不可用；其他功能不受影响。'
     } else if (modelProvider === 'dsh' && !features['视频逐帧观看']) {
       suggestion = 'DSH 模型只支持文字（语义分析/转写后处理）；'

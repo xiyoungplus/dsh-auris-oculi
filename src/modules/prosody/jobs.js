@@ -245,16 +245,19 @@ function loadProsodies() {
       } catch {
         summary = null
       }
+      // M2（2026-12-30 审查）：取消是终态，重启后即使产物已经写出来，
+      // 也不能把用户取消的任务重新标成 done/error。
+      const cancelled = meta.status === 'cancelled'
       prosodies.set(entry.name, {
         id: entry.name,
         kind: 'prosody',
         source: meta.source || '',
         outDir,
-        status: summary ? 'done' : 'error',
-        stage: summary ? '已完成' : '失败',
+        status: cancelled ? 'cancelled' : (summary ? 'done' : 'error'),
+        stage: cancelled ? '已取消' : (summary ? '已完成' : '失败'),
         createdAt: meta.createdAt || entry.mtime,
         endedAt: meta.endedAt || null,
-        error: summary ? null : (meta.error || '上次运行被中断'),
+        error: cancelled ? (meta.error || '用户取消') : (summary ? null : (meta.error || '上次运行被中断')),
         summary,
         reused: meta.reused === true,
         reuseKey: meta.reused === true ? (meta.reuseKey || null) : null,
@@ -262,7 +265,8 @@ function loadProsodies() {
         log: [],
         child: null,
         logStream: null,
-        finalized: true
+        finalized: true,
+        cancelled
       })
     }
   } catch {

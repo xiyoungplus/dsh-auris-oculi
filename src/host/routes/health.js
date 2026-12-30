@@ -12,7 +12,7 @@ import { contentTypeOK, originOK, readBody, sendJson } from '../../core/http.js'
 import { collectHealth } from '../../core/health.js'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs'
+import { createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import path from 'node:path'
@@ -138,11 +138,15 @@ export function registerHealthRoutes(register) {
       // 装完清缓存，让下次 health 重新探测
       resetPythonDepsCache()
       const ok = result.code === 0
-      sendJson(res, ok ? 200 : 500, {
+      const message = ok ? (result.out.trim() || '装好了').slice(-400) : (result.err || result.out || '').slice(-600)
+      const payload = {
         ok,
         installed: ok,
-        message: ok ? (result.out.trim() || '装好了').slice(-400) : (result.err || result.out || '').slice(-600),
-      })
+        message,
+      }
+      // 失败时同时给 error：前端 api.js 统一读 error 字段展示原因。
+      if (!ok) payload.error = message || '安装依赖失败'
+      sendJson(res, ok ? 200 : 500, payload)
     } catch (error) {
       sendJson(res, 500, { ok: false, error: String(error && error.message ? error.message : error) })
     }
@@ -235,6 +239,10 @@ async function downloadToFile(url, dest, spec, opts = {}) {
             callback(new Error('文件大小超过预期（已收到 ' + bytes + '，预期 ' + spec.size + '）'))
             return
           }
+          if (spec && Number.isFinite(spec.maxBytes) && spec.maxBytes > 0 && bytes > spec.maxBytes) {
+            callback(new Error('文件大小超过上限（已收到 ' + bytes + '，上限 ' + spec.maxBytes + '）'))
+            return
+          }
           bump()
           callback(null, chunk)
         } catch (error) {
@@ -288,11 +296,69 @@ async function downloadFileWithFallback(urls, dest, spec, opts = {}) {
   return { ok: false, url: null, bytes: 0, tried }
 }
 
-/** 用 python tarfile 解包（Windows 上 bz2 也稳），解包失败带 stderr 尾部。 */
-function extractTarArchive(archivePath, dir) {
+/**
+ * 整包 tar 的大小上限：优先用精确 size，否则按 sizeMB 估算，留 2 倍余量。
+ * SenseVoice 官方 tar 标称 163 MB → 上限约 326 MB，避免被替换成超大文件写满盘。
+ */
+function archiveSizeLimit(archive) {
+  if (archive && Number.isFinite(archive.size) && archive.size > 0) {
+    return Math.round(archive.size * 2)
+  }
+  if (archive && Number.isFinite(archive.sizeMB) && archive.sizeMB > 0) {
+    return Math.round(archive.sizeMB * 1024 * 1024 * 2)
+  }
+  return 1024 * 1024 * 1024
+}
+
+/**
+ * 用 python tarfile 解包（Windows 上 bz2 也稳），解包失败带 stderr 尾部。
+ *
+ * 2026-12-30 安全加固：不再无校验 extractall。
+ *   - 成员路径不能是绝对路径、不能含 `..`、不能带盘符，且必须落在目标目录内；
+ *   - 只接受普通文件与目录，符号链接/硬链接/设备文件一律拒绝；
+ *   - 解包总大小有上限（防止压缩包炸弹/无限写盘）。
+ * 逐文件写入（而不是 extractall）同时避开 Python 版本对 filter 参数的差异。
+ */
+function extractTarArchive(archivePath, dir, archive, pythonPath) {
   return new Promise((resolve, reject) => {
-    const pyScript = 'import tarfile,sys\nwith tarfile.open(sys.argv[1],"r:*") as t: t.extractall(sys.argv[2])'
-    const child = spawn(PYTHON, ['-c', pyScript, archivePath, dir], { windowsHide: true, env: pythonEnv() })
+    const pyScript = [
+      'import os, sys, tarfile, shutil',
+      'archive, dest, limit = sys.argv[1], os.path.realpath(sys.argv[2]), int(sys.argv[3])',
+      'os.makedirs(dest, exist_ok=True)',
+      'with tarfile.open(archive, "r:*") as t:',
+      '    members = t.getmembers()',
+      '    total = 0',
+      '    targets = []',
+      '    for m in members:',
+      '        raw = m.name.replace("\\\\", "/")',
+      '        parts = [p for p in raw.split("/") if p not in ("", ".")]',
+      '        if raw.startswith("/") or (parts and ":" in parts[0]) or any(p == ".." for p in parts):',
+      '            raise SystemExit("不安全的 tar 成员路径：" + m.name)',
+      '        target = os.path.realpath(os.path.join(dest, *parts)) if parts else dest',
+      '        if target != dest and os.path.commonpath([dest, target]) != dest:',
+      '            raise SystemExit("tar 成员路径逃逸目标目录：" + m.name)',
+      '        if not (m.isfile() or m.isdir()):',
+      '            raise SystemExit("tar 含不支持的成员类型：" + m.name)',
+      '        if m.isfile():',
+      '            total += m.size',
+      '            if total > limit:',
+      '                raise SystemExit("tar 解包总大小超过上限：" + str(total) + " > " + str(limit))',
+      '        targets.append((m, target))',
+      '    for m, target in targets:',
+      '        if m.isdir():',
+      '            os.makedirs(target, exist_ok=True)',
+      '            continue',
+      '        os.makedirs(os.path.dirname(target), exist_ok=True)',
+      '        src = t.extractfile(m)',
+      '        if src is None:',
+      '            raise SystemExit("无法读取 tar 成员：" + m.name)',
+      '        with open(target, "wb") as out:',
+      '            shutil.copyfileobj(src, out)',
+    ].join('\n')
+    // 解压后的总量允许比压缩包上限再大一些（SenseVoice 239MB 模型 / 163MB 包），
+    // 但仍是有界值，防止压缩包炸弹。
+    const extractLimit = archiveSizeLimit(archive) * 2
+    const child = spawn(pythonPath || PYTHON, ['-c', pyScript, archivePath, dir, String(extractLimit)], { windowsHide: true, env: pythonEnv() })
     let err = ''
     child.stderr.on('data', (d) => { err += String(d) })
     child.on('error', (error) => reject(error))
@@ -301,6 +367,37 @@ function extractTarArchive(archivePath, dir) {
       else reject(new Error('tar 解包失败（exit ' + code + '）' + (err ? '：' + err.slice(-300) : '')))
     })
   })
+}
+
+/**
+ * 在解包目录里递归查找指定文件名（官方 tar 常带顶层目录）。
+ * 广度优先、按名称排序，结果确定；跳过符号链接，限制深度与遍历量。
+ */
+function findExtractedFile(rootDir, wantedName) {
+  const wanted = path.basename(String(wantedName || '').replace(/\\/g, '/'))
+  if (!wanted) return null
+  const queue = [{ dir: rootDir, depth: 0 }]
+  let visited = 0
+  while (queue.length && visited < 5000) {
+    visited += 1
+    const { dir: cur, depth } = queue.shift()
+    let entries = []
+    try {
+      entries = readdirSync(cur, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name))
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue
+      if (entry.isFile() && entry.name === wanted) return path.join(cur, entry.name)
+    }
+    if (depth >= 8) continue
+    for (const entry of entries) {
+      if (entry.isDirectory()) queue.push({ dir: path.join(cur, entry.name), depth: depth + 1 })
+    }
+  }
+  return null
 }
 
 /**
@@ -355,34 +452,50 @@ async function materializeModel(key, model, opts = {}) {
     const archiveDest = path.join(dir, archive.name)
     const tmp = _tempPath(archiveDest)
     const candidates = modelDownloadUrls(key, model, archive)
-    const result = await downloadFileWithFallback(candidates, tmp, archive, { fetchImpl, signal, idleTimeoutMs })
+    // 整包下载同样受大小上限约束（SenseVoice 163MB → 约 326MB）。
+    const archiveSpec = Object.assign({}, archive, { maxBytes: archiveSizeLimit(archive) })
+    const result = await downloadFileWithFallback(candidates, tmp, archiveSpec, { fetchImpl, signal, idleTimeoutMs })
     if (!result.ok) {
       errors.push({ name: archive.name, tried: result.tried })
     } else {
       const extract = typeof opts.extractArchive === 'function' ? opts.extractArchive : extractTarArchive
       const moves = Array.isArray(archive.moves) ? archive.moves : []
-      // 带 moves 的整包（pyannoteSeg）先解到临时目录，只把需要的成员改名搬出来，
-      // 不把包里的 int8 模型和脚本留在插件 models/ 里。
-      let workDir = dir
-      let madeTemp = false
+      const archiveFiles = plan.files.length ? plan.files : (Array.isArray(model.files) ? model.files : [])
+      // 一律先解到临时目录，只把需要的文件搬进目标目录：
+      //   - 带 moves 的整包（pyannoteSeg）：按 moves 改名搬出，不把 int8/脚本留在 models/；
+      //   - 不带 moves 的整包（SenseVoice 官方 tar）：按文件名递归查找并搬平
+      //     （官方 tar 可能带顶层目录，直接按根目录找会缺文件）。
+      const workDir = mkdtempSync(path.join(dir, '.extract-'))
       try {
-        if (moves.length) {
-          workDir = mkdtempSync(path.join(dir, '.extract-'))
-          madeTemp = true
-        }
         await extract(tmp, workDir, archive)
         _removeQuietly(tmp)
-        for (const move of moves) {
-          if (!move || !move.from || !move.to) continue
-          const fromPath = path.join(workDir, move.from)
-          const toPath = path.join(dir, move.to)
-          if (!existsSync(fromPath)) continue
-          mkdirSync(path.dirname(toPath), { recursive: true })
-          renameSync(fromPath, toPath)
+        if (moves.length) {
+          for (const move of moves) {
+            if (!move || !move.from || !move.to) continue
+            let fromPath = path.join(workDir, move.from)
+            if (!existsSync(fromPath)) {
+              const found = findExtractedFile(workDir, move.from)
+              if (found) fromPath = found
+            }
+            if (!existsSync(fromPath)) continue
+            const toPath = path.join(dir, move.to)
+            mkdirSync(path.dirname(toPath), { recursive: true })
+            try { rmSync(toPath, { force: true }) } catch { /* 覆盖前清理失败就交给 rename 报错 */ }
+            renameSync(fromPath, toPath)
+          }
+        } else {
+          for (const spec of archiveFiles) {
+            if (!spec || !spec.name) continue
+            const dest = path.join(dir, spec.name)
+            const found = findExtractedFile(workDir, spec.name)
+            if (!found) continue
+            mkdirSync(path.dirname(dest), { recursive: true })
+            try { rmSync(dest, { force: true }) } catch { /* 覆盖前清理失败就交给 rename 报错 */ }
+            renameSync(found, dest)
+          }
         }
         // 整包解出来的是 plan.files 里的文件；覆盖模式（plan.files 为空）时
         // 用模型定义里的文件清单核对。
-        const archiveFiles = plan.files.length ? plan.files : (Array.isArray(model.files) ? model.files : [])
         outFiles.length = 0
         errors.length = 0
         for (const spec of archiveFiles) {
@@ -403,9 +516,7 @@ async function materializeModel(key, model, opts = {}) {
           error: '解包失败：' + String(error && error.message ? error.message : error),
         })
       } finally {
-        if (madeTemp) {
-          try { rmSync(workDir, { recursive: true, force: true }) } catch { /* 清不掉就算了 */ }
-        }
+        try { rmSync(workDir, { recursive: true, force: true }) } catch { /* 清不掉就算了 */ }
       }
     }
   }
@@ -426,4 +537,4 @@ function summarizeModelErrors(errors) {
   }).join(' | ')
 }
 
-export { materializeModel, downloadToFile, downloadFileWithFallback, verifyModelFile, summarizeModelErrors }
+export { materializeModel, downloadToFile, downloadFileWithFallback, verifyModelFile, summarizeModelErrors, extractTarArchive, archiveSizeLimit }

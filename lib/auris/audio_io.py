@@ -4,6 +4,7 @@
 由 lib/prosody.py 按职责拆出的模块；测量/文案逻辑与原实现逐字一致。
 """
 
+import glob
 import os
 import shutil
 import subprocess
@@ -25,20 +26,32 @@ def find_ffmpeg():
 
 
 def find_ytdlp():
-    env = os.environ.get("XIYOUNG_YTDLP")
+    """找 yt-dlp，查找顺序与 video_watch.which_ytdlp() / JS findYtDlp() 对齐。
+
+    XIYOUNG_YTDLP（去引号）→ PATH → Windows pip 用户安装位置（Roaming/Local）→
+    DSH 自带 runtime 的 Scripts → 旧 YTDLP 环境变量兜底。
+    """
+    env = (os.environ.get("XIYOUNG_YTDLP") or "").strip().strip('"')
     if env and os.path.exists(env):
         return env
     found = shutil.which("yt-dlp")
     if found:
         return found
-    base = os.path.join(os.path.expanduser("~"), "AppData", "Roaming", "Python")
-    try:
-        for version in os.listdir(base):
-            cand = os.path.join(base, version, "Scripts", "yt-dlp.exe")
-            if os.path.exists(cand):
-                return cand
-    except OSError:
-        pass
+    for pat in (
+        os.path.expanduser("~/AppData/Roaming/Python/Python*/Scripts/yt-dlp.exe"),
+        os.path.expanduser("~/AppData/Local/Programs/Python/Python*/Scripts/yt-dlp.exe"),
+    ):
+        hits = sorted(glob.glob(pat))
+        if hits:
+            return hits[0]
+    home = os.environ.get("DSH_HOME") or os.path.expanduser("~/.dsh")
+    cand = os.path.join(home, "dsh-runtimes", "dsh-primary-runtime",
+                        "dependencies", "python", "Scripts", "yt-dlp.exe")
+    if os.path.exists(cand):
+        return cand
+    legacy = (os.environ.get("YTDLP") or "").strip().strip('"')
+    if legacy and os.path.exists(legacy):
+        return legacy
     return None
 
 

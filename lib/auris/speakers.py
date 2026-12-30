@@ -96,6 +96,7 @@ def _campplus_model_path():
     # auto 悄悄退回 Resemblyzer。
     here = os.path.dirname(os.path.abspath(__file__))
     root = os.path.dirname(os.path.dirname(here))
+    home = os.environ.get("DSH_HOME") or os.path.join(os.path.expanduser("~"), ".dsh")
     candidates = [
         # 插件自己的 models/ 目录（推荐：模型跟着插件走）
         os.path.join(root, "models"),
@@ -105,7 +106,7 @@ def _campplus_model_path():
         os.path.join(root, "..", "datasets", "speaker-models"),
         os.path.join(root, "..", "..", "datasets", "speaker-models"),
         # 用户数据目录
-        os.path.join(os.path.expanduser("~"), ".dsh", "xiyoungtools", "speaker-models"),
+        os.path.join(home, "xiyoungtools", "speaker-models"),
     ]
     for d in candidates:
         d = os.path.abspath(d)
