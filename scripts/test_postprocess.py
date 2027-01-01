@@ -13,6 +13,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "lib"))
 import prosody as P
+from auris import transcription as T
 
 checks = 0
 
@@ -89,7 +90,9 @@ with tempfile.TemporaryDirectory(prefix="auris-postprocess-") as temporary:
     deliberate(result == "这个软件很好用吗？" and segments[0] == dict(seg[0], text=result) and status["status"] == "applied" and (segments[0]["start"], segments[0]["end"]) == (0.2, 2.2), "有效草稿成功补问号、保留时间段")
 
     # Missing dependencies include errors on import, not only import success.
-    with patch.object(P, "_postprocess_punct", side_effect=ImportError("sim")):
+    # prosody is now a facade; the function reads _postprocess_punct from its
+    # defining module, so patch the implementation, not the re-export.
+    with patch.object(T, "_postprocess_punct", side_effect=ImportError("sim")):
         result, segments, _, status = P.finalize_transcript_output(source, [{"text": source}], True)
     deliberate(status["status"] == "degraded" and result == source and segments[0]["text"] == source and "ImportError" in status["error"], "缺模型或组件：保留原转写、标注错误类别与降级状态，不声称已处理")
 

@@ -101,7 +101,7 @@ python -c "import ast,glob; [ast.parse(open(f,encoding='utf-8').read()) for f in
 
 - **`scripts/test_requirements.py`**：2026-12-29 诊断已修复 fixture 缺 `state` 与无 testdata 时的误计失败；在带齐依赖的 venv 下当前全部通过（2026-12-30 复跑仍全部通过）。缺 `testdata/` 音频时相关用例按 SKIP，不再算失败。
 - **`testdata/` 不在仓库**（约 44 MB）：`regression_content_class.py` 依赖它；没有数据时相关用例跳过、脚本 exit 0，但 **`testdata/nonverbal` 与 `testdata/noise` 两个数据集都会 skip，实际没有跑内容分类回归**，不能把 exit 0 当作回归通过。`test_requirements.py` 中依赖音频的用例同样会跳过。
-- **缺标点模型 / `zhconv`**：`~/.dsh/auris-oculi/models/punct-ct-transformer/`（`model.onnx` + `tokens.json`）或 `zhconv` 缺失时，转写后处理会降级为 `transcriptPostprocess.status = "degraded"` 并保留原转写，**不会中断分析**。`scripts/test_postprocess.py` 的主用例要求真实标点模型（断言 `status=applied`），缺模型时按设计降级会让主用例失败，属已知环境限制；降级分支由 mock 子用例覆盖。模型位置可用 `XIYOUNG_PUNCTUATION_DIR` 覆盖。另：该脚本的部分 mock 用例 patch 在 `prosody` facade 上而非 `auris.transcription`，模块拆分后 mock 不生效（既有测试缺陷，本轮未改测试）；判断后处理是否正常以真实模型下的主用例为准。
+- **缺标点模型 / `zhconv`**：`~/.dsh/auris-oculi/models/punct-ct-transformer/`（`model.onnx` + `tokens.json`）或 `zhconv` 缺失时，转写后处理会降级为 `transcriptPostprocess.status = "degraded"` 并保留原转写，**不会中断分析**。`scripts/test_postprocess.py` 的主用例要求真实标点模型（断言 `status=applied`），缺模型时按设计降级会让主用例失败，属已知环境限制；降级分支由 mock 子用例覆盖。模型位置可用 `XIYOUNG_PUNCTUATION_DIR` 覆盖。mock 目标已改为 `auris.transcription._postprocess_punct`（2027-01-01）。
 - **CAM++ 模型不在仓库**：`speaker_compare` 的 campplus 后端、E2E 的 `speaker_compare_campplus` 步骤与 `check_after_restart.py` 的 CAM++ 检查都需要真实 `.onnx` 模型（`XIYOUNG_SPEAKER_MODEL` 或插件 `models/`）；缺模型时该 E2E 步骤 SKIP、`check_after_restart` 对应项 FAIL，均为环境限制，不是回归。
 - **Python 可选依赖缺失**：`librosa`/`numpy`/`scipy` 是韵律分析必需；`sherpa-onnx` + SenseVoice 模型是转写后端之一；`openai-whisper` + 模型是另一转写后端；`resemblyzer` + `webrtcvad-wheels` 是声纹后端之一；`sherpa-onnx` + CAM++ `.onnx` 是更准的声纹后端。缺哪个，对应功能不可用或测试跳过，不是静默通过。
 - **外部程序缺失**：`ffmpeg`/`ffprobe` 是音视频工具必需；`yt-dlp` 仅下载 B 站/直链需要；Ollama 或远程模型仅画面理解/语义分析需要。
@@ -133,7 +133,9 @@ python -c "import ast,glob; [ast.parse(open(f,encoding='utf-8').read()) for f in
 
 这些报告是**某次运行的环境快照**，不是长期契约；复跑请用对应脚本，并以当前代码的实际输出为准。
 
-### 4.3 2026-12-30 诊断结果快照
+### 4.3 2027-01-01 全量测试快照
+
+- **2027-01-01 全量复跑（当前 `port/0.40-model-evidence`）**：`npm test`、`npm run audit:market`（170 文件）、`test-envcard.mjs`、`test:reuse-e2e`、`check_after_restart.py`（6/6，1 WARN 活实例未验证）、Python 矩阵（oscillation / sound_map / diar_backend / install_deps / video_watch / requirements / postprocess 38 项 / regression_content_class）全部通过；Bilibili E2E **24/24 pass，0 fail，0 skip**。修复：`test_postprocess.py` 的 mock 目标改到 `auris.transcription._postprocess_punct`；E2E resemblyzer shim 步骤显式 `backend:"resemblyzer"`；E2E P2 素材换到含重叠区间的 90–120 秒片段。报告：`scripts/e2e-diagnostic-report.json`。
 
 - **Bilibili E2E（2026-12-30 复跑）**：`BV1Lc411n7vk`（锵锵三人行，30 秒素材）→ **24 步：23 pass / 0 fail / 1 skip**，`findings=[]`；唯一 skip 是 `speaker_compare_campplus`（仓库没有真实 CAM++ 模型）。报告：`scripts/e2e-diagnostic-report.json`。
   - 0.40 P1/P2 新增 3 步：`p1_prosody_sound_event_query_tone`（ffmpeg 合成 2 秒 880Hz WAV，`soundEvents` 1 条 `tone`、`freqHz≈882.8`，`soundEventQuery` 回显）；`p1_toolbox_analyze_sound_event_query_tone`（`only:"audio"` + `soundEventQuery` 过滤生效，`audio.soundEvents` 非空、`audio.soundEventQuery` 非空、`reused=false`，覆盖 `toolbox_analyze` 未把 `--sound-event-query` 传给 Python 的修复）；`p2_speaker_diarize_aligned_qa`（pyannote `speakers:2` + `aligned`，`resultStatus=needs_review`、`overlaps=4`、`tracks=2`、`qaPairs=2`、`qaConflicts=2`、`clusterHints` 含簇 0/1；渲染含匿名候选组摘要/重叠候选/同簇问答结构冲突/候选组结构提示，且无真实身份确认措辞）。

@@ -735,8 +735,10 @@ await step('speaker_compare_resemblyzer_torch_shim', async () => {
   const prev = process.env.PYTHONPATH
   process.env.PYTHONPATH = shimDir + (prev ? path.delimiter + prev : '')
   try {
-    const same = await T.speaker_compare.execute({ a: SEG_A, b: SEG_A })
-    const diff = await T.speaker_compare.execute({ a: SEG_A, b: SEG_B })
+    // This step verifies the Resemblyzer torch.load shim specifically. With a
+    // real CAM++ model present, auto would pick campplus and never exercise it.
+    const same = await T.speaker_compare.execute({ a: SEG_A, b: SEG_A, backend: 'resemblyzer' })
+    const diff = await T.speaker_compare.execute({ a: SEG_A, b: SEG_B, backend: 'resemblyzer' })
     assert(same.ok === true && diff.ok === true, 'compare not ok with shim')
     assert(same.backend === 'resemblyzer', 'backend: ' + same.backend)
     assert(typeof same.raw === 'number' && same.raw > 0.9, 'same-file raw: ' + same.raw)

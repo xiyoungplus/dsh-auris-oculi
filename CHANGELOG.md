@@ -38,6 +38,7 @@
 - `scripts/test_sound_events.mjs` 接入 `npm test`（`package.json` 的 `test` 链第 8 项）。
 - 2026-12-30 Bilibili E2E（`BV1Lc411n7vk`，30 秒素材）：24 步 **23 pass / 0 fail / 1 skip**，`findings=[]`；唯一 skip 是 `speaker_compare_campplus`（缺真实 CAM++ 模型）。新增 `p1_prosody_sound_event_query_tone`、`p1_toolbox_analyze_sound_event_query_tone`、`p2_speaker_diarize_aligned_qa` 三步。
 - 全量 JS 回归（`npm test` 的 9 项按同顺序用 `node` 逐项运行）全部 exit 0，`test-envcard.mjs` 通过；Python 侧 `test_oscillation`/`test_sound_map`/`test_requirements`/`test_diar_backend`/`regression_content_class` 通过（`testdata/` 相关 SKIP），`test_postprocess` 因缺 CT-Transformer 标点模型失败（已知环境限制），`check_after_restart.py` 5/6（缺 CAM++ 模型）+ 1 WARN（无活 DSH）。
+- 2027-01-01 全量测试修复：`test_postprocess.py` 的 mock 改打 `auris.transcription._postprocess_punct`（38 项通过）；E2E resemblyzer shim 显式 `backend:"resemblyzer"`，P2 素材换含重叠区间片段；`npm test`、`audit:market`、Python 矩阵、E2E **24/24 pass / 0 fail / 0 skip** 全部通过。详见 `docs/TESTING.md` §4.3。
 - 移植时修正了 `minHz`/`maxHz` 只作用于 `tone`（`quiet` 无频率，不再被当成 0 误杀）、无查询默认 `limit` 50、事件时间随 `--start` 偏移、`aligned` 相对路径解析，以及边界措辞统一为 `unverified`/`needs_review`（均为移植时修正，非原 0.40 已有）。
 
 ### 0.40 · 安装门槛、RMS 音频与视频配置修复
