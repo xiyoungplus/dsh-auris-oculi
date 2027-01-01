@@ -3,7 +3,7 @@
  *
  * 由 index.js 拆分而来；声明保持原样，仅移动位置。
  */
-import { ANALYZE_ROOT, CLIP_ROOT, DIARIZE_ROOT, DIARIZE_SCRIPT, DSH_HOME, LABELS_FILE, PROSODY_ROOT, PROSODY_SCRIPT, SCRIPT, TOOLBOX_HOME, WORK_ROOT } from './paths.js'
+import { ANALYZE_ROOT, CLIP_ROOT, DIARIZE_ROOT, DIARIZE_SCRIPT, DSH_HOME, LABELS_FILE, LEGACY_TOOLBOX_HOME, PROSODY_ROOT, PROSODY_SCRIPT, SCRIPT, TOOLBOX_HOME, WORK_ROOT } from './paths.js'
 import { cachedDshModels, dshLlmAvailable } from './models.js'
 import { OLLAMA, SLOW_MODELS, resolveModel } from './config.js'
 import { FFMPEG, FFPROBE, PYTHON, YTDLP, probeResemblyzer, pythonEnv } from './runtime.js'
@@ -64,10 +64,12 @@ function probeSenseVoiceModel() {
     process.env.XIYOUNG_SENSEVOICE_DIR,
     // 2) 插件下载路由 / DSH 语音输入插件共用位置
     path.join(home, 'speech-to-text', 'sensevoice', 'models', 'sensevoice-onnx'),
-    // 3) 2026-12-30（B4）：用户手动放到 ~/.dsh/xiyoungtools/... 的常见位置。
+    // 3) 2026-12-30（B4）：用户手动放到数据目录下的常见位置（0.40.0 起是 auris-oculi）。
     //    之前只查 DSH_HOME，手动解压到插件数据目录的模型永远识别不到，
     //    doctor 说缺模型、用户却明明放了文件。
     path.join(TOOLBOX_HOME, 'speech-to-text', 'sensevoice', 'models', 'sensevoice-onnx'),
+    // 3b) 0.40.0 命名迁移：旧数据目录 xiyoungtools 里的模型仍要能识别（兼容一个版本）。
+    path.join(LEGACY_TOOLBOX_HOME, 'speech-to-text', 'sensevoice', 'models', 'sensevoice-onnx'),
     // 4) 2026-12-30 复核补修：legacy ~/.dsh 位置，与 Python SENSEVOICE_DIRS 对齐。
     //    DSH_HOME 被改到别处时，老位置里已有的模型仍要能识别。
     path.join(homedir(), '.dsh', 'speech-to-text', 'sensevoice', 'models', 'sensevoice-onnx'),
@@ -109,7 +111,12 @@ function probeSenseVoiceModel() {
 function probeModelFiles() {
   const pluginModels = fileURLToPath(new URL('../../models', import.meta.url))
   const sv = probeSenseVoiceModel()
-  const punctDirs = [process.env.XIYOUNG_PUNCTUATION_DIR, path.join(TOOLBOX_HOME, 'models', 'punct-ct-transformer')].filter(Boolean)
+  // 0.40.0 起数据目录是 auris-oculi；旧 xiyoungtools 里的标点模型仍兜底（与 Python 对齐）。
+  const punctDirs = [
+    process.env.XIYOUNG_PUNCTUATION_DIR,
+    path.join(TOOLBOX_HOME, 'models', 'punct-ct-transformer'),
+    path.join(LEGACY_TOOLBOX_HOME, 'models', 'punct-ct-transformer'),
+  ].filter(Boolean)
   const punct = punctDirs.find((d) => ['model.onnx', 'tokens.json'].every((f) => existsSync(path.join(d, f))))
   // pyannote 分离后端要的两个 ONNX（fp32，不要 int8 版）
   const seg = existsSync(path.join(pluginModels, 'pyannote-segmentation-3-0.onnx'))

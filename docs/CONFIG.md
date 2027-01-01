@@ -26,7 +26,7 @@ OpenAI 兼容会离开本机；**DSH 模型只支持文字**，语义语言特�
 **模型列表自动扫描**：界面里点「重新扫描」会去后端拉列表，只显示支持视觉的模型（带大小标记）。
 
 > DSH 的 `canSeeImage` 只是**声明**，不是事实。实测 22 个标 true 的模型里只有 10 个真能识图，
-> 最典型的 `loomy` 三个模型全标 true 却全部拒答。可用能力探测（`/xiyoungtools/model-probe`）实测。
+> 最典型的 `loomy` 三个模型全标 true 却全部拒答。可用能力探测（`/auris-oculi/model-probe`）实测。
 
 #### 注意：`model.provider` 和 `model.dshProvider` 不是一回事
 
@@ -57,7 +57,7 @@ OpenAI 兼容会离开本机；**DSH 模型只支持文字**，语义语言特�
 2. 或者**只在配置页的下拉框里选**模型——选完会同时写 `dshProvider` 和 `dshModel`
    （源码在 [src/client/components/ConfigCard.js](../src/client/components/ConfigCard.js)，构建到 `client.js`），不需要你手工拼 `config.json`；
 3. 如果一定要改 `config.json`：`dshProvider` 只能填配置页下拉框里出现过的值，
-   验证方法是 `/xiyoungtools/health` 返回的 `dshModels[].provider` 里能找到它。
+   验证方法是 `/auris-oculi/health` 返回的 `dshModels[].provider` 里能找到它。
 
 相关故障的修复记录见 [CHANGELOG](../CHANGELOG.md) 的 a4a082b 一条。
 
@@ -97,7 +97,7 @@ bge-m3:latest   1.2GB  （纯嵌入，不显示在可选列表）
 
 ### 模型下载镜像（环境变量）
 
-模型下载路由（环境卡「下载」按钮，`POST /xiyoungtools/download-models`）内置 ModelScope 源，
+模型下载路由（环境卡「下载」按钮，`POST /auris-oculi/download-models`）内置 ModelScope 源，
 按「单模型覆盖 → 内置 ModelScope → `XIYOUNG_MODEL_MIRROR` → 官方 GitHub」换源，
 逐文件校验大小/SHA-256 后原子落盘。相关环境变量：
 
@@ -123,7 +123,7 @@ tar.bz2（自动解包并改名落盘）；ffmpeg 不在模型下载范围内，
 
 ### 配置文件
 
-`<TOOLBOX_HOME>/config.json`，可用 `XIYOUNG_CONFIG` 指到别处。
+`<TOOLBOX_HOME>/config.json`（`TOOLBOX_HOME` 即数据目录 `~/.dsh/auris-oculi/`，可用 `DSH_HOME` 改根目录；0.40.0 起首次启动会把旧的 `~/.dsh/xiyoungtools/` 或更老的 `~/.dsh/xiyoung-toolbox/` 自动迁移过来），可用 `XIYOUNG_CONFIG` 指到别处。
 
 ```json
 {
@@ -134,6 +134,8 @@ tar.bz2（自动解包并改名落盘）；ffmpeg 不在模型下载范围内，
 ```
 
 ### 环境变量
+
+> 0.40.0 的品牌与路径迁移**不改环境变量名**：`XIYOUNG_*`（含 `XIYOUNG_CONFIG`、`XIYOUNG_MODEL_*` 等）继续有效，没有 `AURIS_*` 新名。
 
 ```bash
 XIYOUNG_MODEL_PROVIDER=openai
@@ -163,11 +165,11 @@ UA 值含空格，在 bash 里必须加引号（PowerShell 用 `$env:XIYOUNG_HTT
 ### 接口
 
 ```
-GET  /xiyoungtools/models          → 扫描后端可用模型
-GET  /xiyoungtools/config          → 当前配置 + 预设列表
-POST /xiyoungtools/config { preset: "high" }
-POST /xiyoungtools/config { patch: { video: { maxSheets: 8 } } }
-POST /xiyoungtools/config { reset: true }
+GET  /auris-oculi/models          → 扫描后端可用模型
+GET  /auris-oculi/config          → 当前配置 + 预设列表
+POST /auris-oculi/config { preset: "high" }
+POST /auris-oculi/config { patch: { video: { maxSheets: 8 } } }
+POST /auris-oculi/config { reset: true }
 ```
 
 ### 配置项与界面的断点（2026-12-05 清理）

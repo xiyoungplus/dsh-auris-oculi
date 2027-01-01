@@ -497,7 +497,7 @@ window.__ModuleLoader__.load({
 
           const refreshHistory = async () => {
             try {
-              const data = await api('/xiyoungtools/clips')
+              const data = await api('/auris-oculi/clips')
               if (alive.current) setHistory(data.clips || [])
             } catch {
               /* history is a convenience */
@@ -506,7 +506,7 @@ window.__ModuleLoader__.load({
 
           const poll = async (id) => {
             try {
-              const next = await api('/xiyoungtools/clip?id=' + encodeURIComponent(id))
+              const next = await api('/auris-oculi/clip?id=' + encodeURIComponent(id))
               if (!alive.current || activeId.current !== id) return
               setClip(next)
               if (next.status === 'running' || next.status === 'queued') {
@@ -528,7 +528,7 @@ window.__ModuleLoader__.load({
             alive.current = true
             ;(async () => {
               try {
-                const data = await api('/xiyoungtools/clips')
+                const data = await api('/auris-oculi/clips')
                 if (!alive.current) return
                 const list = data.clips || []
                 setHistory(list)
@@ -565,7 +565,7 @@ window.__ModuleLoader__.load({
             setBusy(true)
             setClip(null)
             try {
-              const result = await api('/xiyoungtools/clip', {
+              const result = await api('/auris-oculi/clip', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({ source: text, start: start, duration: length, mode: mode })
@@ -582,7 +582,7 @@ window.__ModuleLoader__.load({
           const cancel = async () => {
             if (!clip) return
             try {
-              await api('/xiyoungtools/clip-cancel', {
+              await api('/auris-oculi/clip-cancel', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({ id: clip.id })
@@ -688,12 +688,12 @@ window.__ModuleLoader__.load({
                 h('audio', {
                   controls: true,
                   style: { width: '100%' },
-                  src: '/xiyoungtools/clip-preview?id=' + encodeURIComponent(clip.id)
+                  src: '/auris-oculi/clip-preview?id=' + encodeURIComponent(clip.id)
                 }),
                 h('div', { style: Object.assign({}, S.actions, { marginTop: 10 }) },
                   h('a', {
                     style: S.secondaryLink,
-                    href: '/xiyoungtools/clip-file?id=' + encodeURIComponent(clip.id)
+                    href: '/auris-oculi/clip-file?id=' + encodeURIComponent(clip.id)
                   }, '下载 ' + (clip.outputName || '片段')),
                   clip.prosodyId
                     ? h('button', {
@@ -842,7 +842,7 @@ window.__ModuleLoader__.load({
 
           const poll = async (id) => {
             try {
-              const next = await api('/xiyoungtools/prosody?id=' + encodeURIComponent(id))
+              const next = await api('/auris-oculi/prosody?id=' + encodeURIComponent(id))
               if (!alive.current || activeId.current !== id) return
               setJob(next)
               if (next.status === 'running' || next.status === 'queued') {
@@ -852,7 +852,7 @@ window.__ModuleLoader__.load({
               }
               setBusy(false)
               if (next.status === 'done') {
-                const curves = await api('/xiyoungtools/prosody-curves?id=' + encodeURIComponent(id))
+                const curves = await api('/auris-oculi/prosody-curves?id=' + encodeURIComponent(id))
                 if (alive.current && activeId.current === id) setData(curves)
               } else {
                 setError(next.error || '分析失败')
@@ -877,7 +877,7 @@ window.__ModuleLoader__.load({
             }
             ;(async () => {
               try {
-                const res = await api('/xiyoungtools/prosodies')
+                const res = await api('/auris-oculi/prosodies')
                 if (!alive.current) return
                 const list = res.prosodies || []
                 const latest = list.find((entry) => entry.status === 'running' || entry.status === 'queued') || list[0]
@@ -885,7 +885,7 @@ window.__ModuleLoader__.load({
                   activeId.current = latest.id
                   setJob(latest)
                   if (latest.status === 'done') {
-                    const curves = await api('/xiyoungtools/prosody-curves?id=' + encodeURIComponent(latest.id))
+                    const curves = await api('/auris-oculi/prosody-curves?id=' + encodeURIComponent(latest.id))
                     if (alive.current) setData(curves)
                   } else if (latest.status === 'running') {
                     poll(latest.id)
@@ -913,7 +913,7 @@ window.__ModuleLoader__.load({
             setData(null)
             setJob(null)
             try {
-              const res = await api('/xiyoungtools/prosody', {
+              const res = await api('/auris-oculi/prosody', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({ source: text })
@@ -929,7 +929,7 @@ window.__ModuleLoader__.load({
           const cancel = async () => {
             if (!job) return
             try {
-              await api('/xiyoungtools/prosody-cancel', {
+              await api('/auris-oculi/prosody-cancel', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({ id: job.id })
@@ -1045,7 +1045,7 @@ window.__ModuleLoader__.load({
                 job ? h('audio', {
                   controls: true,
                   style: { width: '100%', marginTop: 12 },
-                  src: '/xiyoungtools/prosody-audio?id=' + encodeURIComponent(job.id)
+                  src: '/auris-oculi/prosody-audio?id=' + encodeURIComponent(job.id)
                 }) : null,
                 // 存笔记 / 找相似：分析完最想做的两件事
               ) : null
@@ -1093,7 +1093,7 @@ window.__ModuleLoader__.load({
             if (!sa || !sb) { setError('两条音频都要填'); return }
             setError(''); setBusy(true); setResult(null)
             try {
-              const res = await api('/xiyoungtools/speaker-compare', {
+              const res = await api('/auris-oculi/speaker-compare', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({
@@ -1342,8 +1342,8 @@ window.__ModuleLoader__.load({
           const refreshHistory = async () => {
             try {
               const [a, b] = await Promise.all([
-                api('/xiyoungtools/analyzes').catch(() => ({ analyzes: [] })),
-                api('/xiyoungtools/jobs').catch(() => ({ jobs: [] }))
+                api('/auris-oculi/analyzes').catch(() => ({ analyzes: [] })),
+                api('/auris-oculi/jobs').catch(() => ({ jobs: [] }))
               ])
               // 新建的 analyze 任务都在 /analyzes 里，查询走 analyze 路径；
               // 只有旧 jobs 表里的遗留条目才走 bili 的 /report 路径。
@@ -1370,7 +1370,7 @@ window.__ModuleLoader__.load({
 
           const poll = async (id, jobKind) => {
             try {
-              const endpoint = jobKind === 'local' ? '/xiyoungtools/analyze?id=' : '/xiyoungtools/job?id='
+              const endpoint = jobKind === 'local' ? '/auris-oculi/analyze?id=' : '/auris-oculi/job?id='
               const next = await api(endpoint + encodeURIComponent(id))
               if (!alive.current || activeId.current !== id) return
               const j = next.job || next
@@ -1382,7 +1382,7 @@ window.__ModuleLoader__.load({
               }
               setBusy(false)
               if (j.status === 'done') {
-                const resEndpoint = jobKind === 'local' ? '/xiyoungtools/analyze-result?id=' : '/xiyoungtools/report?id='
+                const resEndpoint = jobKind === 'local' ? '/auris-oculi/analyze-result?id=' : '/auris-oculi/report?id='
                 const res = await api(resEndpoint + encodeURIComponent(id))
                 if (alive.current && activeId.current === id) setResult(Object.assign({ __kind: jobKind }, res))
               } else {
@@ -1499,7 +1499,7 @@ window.__ModuleLoader__.load({
                     }
                   },
                     h('img', {
-                      src: '/xiyoungtools/sheet?id=' + encodeURIComponent(job ? job.id : '') + '&file=' + encodeURIComponent(s.file),
+                      src: '/auris-oculi/sheet?id=' + encodeURIComponent(job ? job.id : '') + '&file=' + encodeURIComponent(s.file),
                       alt: s.range || s.file,
                       style: { width: '100%', display: 'block' },
                       loading: 'lazy'
@@ -1700,7 +1700,7 @@ window.__ModuleLoader__.load({
               affects: '转写后处理（简体 + 标点；缺它原转写仍可用，回执会标明降级）',
               mode: 'download',
               model: 'punct',
-              how: '点下载（约 280 MB，ModelScope 源：model.onnx + tokens.json），装到 DSH_HOME/xiyoungtools/models/punct-ct-transformer'
+              how: '点下载（约 280 MB，ModelScope 源：model.onnx + tokens.json），装到 DSH_HOME/auris-oculi/models/punct-ct-transformer'
                 + (health.dshHome ? '（当前 DSH_HOME = ' + health.dshHome + '）' : '')
             })
             items.push({
@@ -1761,7 +1761,7 @@ window.__ModuleLoader__.load({
             setErr('')
             setLog(['正在安装 ' + item.name + '…'])
             try {
-              const res = await api('/xiyoungtools/install-deps', {
+              const res = await api('/auris-oculi/install-deps', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({ packages: item.packages })
@@ -1790,7 +1790,7 @@ window.__ModuleLoader__.load({
             setErr('')
             setLog(['开始下载 ' + item.name + '…'])
             try {
-              const res = await api('/xiyoungtools/download-models', {
+              const res = await api('/auris-oculi/download-models', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({ model: item.model })
@@ -1948,7 +1948,7 @@ window.__ModuleLoader__.load({
           // 拉探测缓存
           const loadProbe = async () => {
             try {
-              const d = await api('/xiyoungtools/model-probe')
+              const d = await api('/auris-oculi/model-probe')
               setProbeState(d)
               return d
             } catch {
@@ -1961,7 +1961,7 @@ window.__ModuleLoader__.load({
             setProbing('one')
             setProbeMsg('正在检测 ' + model + '…')
             try {
-              const d = await api('/xiyoungtools/model-probe', {
+              const d = await api('/auris-oculi/model-probe', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({ provider, model }),
@@ -1993,7 +1993,7 @@ window.__ModuleLoader__.load({
             setProbing('all')
             setProbeMsg('正在检测全部…')
             try {
-              const d = await api('/xiyoungtools/model-probe', {
+              const d = await api('/auris-oculi/model-probe', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({}),
@@ -2066,7 +2066,7 @@ window.__ModuleLoader__.load({
 
           const load = async () => {
             try {
-              const res = await api('/xiyoungtools/config')
+              const res = await api('/auris-oculi/config')
               if (alive.current) setData(res)
             } catch (err) {
               if (alive.current) setError(String(err && err.message ? err.message : err))
@@ -2076,7 +2076,7 @@ window.__ModuleLoader__.load({
           const scanModels = async () => {
             setScanning(true)
             try {
-              const res = await api('/xiyoungtools/models')
+              const res = await api('/auris-oculi/models')
               if (alive.current) setModels(res)
             } catch (err) {
               if (alive.current) setModels({ ok: false, models: [], error: String(err && err.message ? err.message : err) })
@@ -2100,7 +2100,7 @@ window.__ModuleLoader__.load({
           const save = async (patch, okNote) => {
             setBusy(true); setError(''); setNote('')
             try {
-              const res = await api('/xiyoungtools/config', {
+              const res = await api('/auris-oculi/config', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({ patch })
@@ -2125,7 +2125,7 @@ window.__ModuleLoader__.load({
           const applyPreset = async (key) => {
             setBusy(true); setError(''); setNote('')
             try {
-              const res = await api('/xiyoungtools/config', {
+              const res = await api('/auris-oculi/config', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({ preset: key })
@@ -2146,7 +2146,7 @@ window.__ModuleLoader__.load({
           const reset = async () => {
             setBusy(true); setError(''); setNote('')
             try {
-              await api('/xiyoungtools/config', {
+              await api('/auris-oculi/config', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({ reset: true })
@@ -3254,10 +3254,10 @@ window.__ModuleLoader__.load({
             try {
               // 四个任务家族一起拉，合并成一个列表，按创建时间倒序
               const [a, c, p, d] = await Promise.all([
-                api('/xiyoungtools/analyzes').catch(() => ({ analyzes: [] })),
-                api('/xiyoungtools/clips').catch(() => ({ clips: [] })),
-                api('/xiyoungtools/prosodies').catch(() => ({ prosodies: [] })),
-                api('/xiyoungtools/diarizes').catch(() => ({ diarizes: [] })),
+                api('/auris-oculi/analyzes').catch(() => ({ analyzes: [] })),
+                api('/auris-oculi/clips').catch(() => ({ clips: [] })),
+                api('/auris-oculi/prosodies').catch(() => ({ prosodies: [] })),
+                api('/auris-oculi/diarizes').catch(() => ({ diarizes: [] })),
               ])
               const rows = []
               for (const x of (a.analyzes || [])) rows.push(Object.assign({ __kind: 'analyze' }, x))
@@ -3434,7 +3434,7 @@ window.__ModuleLoader__.load({
 
           const refreshCache = async () => {
             try {
-              const res = await api('/xiyoungtools/cache')
+              const res = await api('/auris-oculi/cache')
               setCache(res.stats || null)
             } catch {
               /* cache info is optional */
@@ -3448,7 +3448,7 @@ window.__ModuleLoader__.load({
           const alive = useRef(true)
           const reloadHealth = async () => {
             try {
-              const h = await api('/xiyoungtools/health')
+              const h = await api('/auris-oculi/health')
               if (alive.current) {
                 setHealth(h)
                 setHealthError('')
@@ -3471,7 +3471,7 @@ window.__ModuleLoader__.load({
             setError('')
             setNotice('')
             try {
-              const res = await api('/xiyoungtools/cache-clean', {
+              const res = await api('/auris-oculi/cache-clean', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify(options || {})

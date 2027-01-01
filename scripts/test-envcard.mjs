@@ -108,7 +108,7 @@ check('配置页同时保留 ConfigCard', () => {
 })
 
 check('安装调用走 install-deps 路由', () => {
-  return src.includes("'/xiyoungtools/install-deps'") ? true : '找不到路由调用'
+  return src.includes("'/auris-oculi/install-deps'") ? true : '找不到路由调用'
 })
 
 check('严格判 true（不用宽松判断）', () => {
@@ -216,7 +216,7 @@ check('health 返回 pythonDeps', () => {
 })
 
 check('install-deps 路由存在', () => {
-  return routes.includes("installDeps: '/xiyoungtools/install-deps'") ? true : '路由不存在'
+  return routes.includes("installDeps: '/auris-oculi/install-deps'") ? true : '路由不存在'
 })
 
 check('install-deps 校验 origin', () => {

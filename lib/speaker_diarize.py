@@ -484,6 +484,8 @@ def find_diar_models():
     home = os.environ.get("DSH_HOME") or os.path.join(os.path.expanduser("~"), ".dsh")
     cands = [
         os.path.join(root, "models"),
+        # 0.40.0 起数据目录是 auris-oculi；旧 xiyoungtools 兼容一个版本
+        os.path.join(home, "auris-oculi", "speaker-models"),
         os.path.join(home, "xiyoungtools", "speaker-models"),
         os.path.join(root, "..", "datasets", "speaker-models"),
         os.path.join(root, "..", "..", "datasets", "speaker-models"),
@@ -525,8 +527,8 @@ def diarize_pyannote(y, sr, num_speakers=None, threshold=0.5, threads=2, max_spe
         return None, ("找不到 diarization 模型。需要两个文件："
                       "pyannote-segmentation-3-0/model.onnx（fp32，不是 int8）"
                       " 和 一个说话人嵌入模型（如 3dspeaker eres2net）。"
-                      "放在插件 models/ 或 DSH_HOME/xiyoungtools/speaker-models/"
-                      "（默认 ~/.dsh/xiyoungtools/speaker-models/）")
+                      "放在插件 models/ 或 DSH_HOME/auris-oculi/speaker-models/"
+                      "（默认 ~/.dsh/auris-oculi/speaker-models/；旧 ~/.dsh/xiyoungtools/speaker-models/ 仍兼容）")
 
     try:
         cfg = sherpa_onnx.OfflineSpeakerDiarizationConfig(

@@ -35,7 +35,7 @@ module.exports = function createToolboxPage(ctx) {
 
     const refreshCache = async () => {
       try {
-        const res = await api('/xiyoungtools/cache')
+        const res = await api('/auris-oculi/cache')
         setCache(res.stats || null)
       } catch {
         /* cache info is optional */
@@ -49,7 +49,7 @@ module.exports = function createToolboxPage(ctx) {
     const alive = useRef(true)
     const reloadHealth = async () => {
       try {
-        const h = await api('/xiyoungtools/health')
+        const h = await api('/auris-oculi/health')
         if (alive.current) {
           setHealth(h)
           setHealthError('')
@@ -72,7 +72,7 @@ module.exports = function createToolboxPage(ctx) {
       setError('')
       setNotice('')
       try {
-        const res = await api('/xiyoungtools/cache-clean', {
+        const res = await api('/auris-oculi/cache-clean', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(options || {})

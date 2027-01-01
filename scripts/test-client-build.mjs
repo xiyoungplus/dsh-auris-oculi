@@ -75,17 +75,17 @@ check('所有 src/client 模块按清单顺序各组装一次，plugin 最后返
 
 check('API 路径、localStorage 键、关键 UI 文案都保留', () => {
   const endpoints = [
-    '/xiyoungtools/analyzes', '/xiyoungtools/jobs', '/xiyoungtools/analyze-result',
-    '/xiyoungtools/analyze', '/xiyoungtools/job', '/xiyoungtools/report', '/xiyoungtools/sheet',
-    '/xiyoungtools/clips', '/xiyoungtools/clip-cancel', '/xiyoungtools/clip-preview',
-    '/xiyoungtools/clip-file', '/xiyoungtools/clip',
-    '/xiyoungtools/prosody-curves', '/xiyoungtools/prosody-audio', '/xiyoungtools/prosody-cancel',
-    '/xiyoungtools/prosodies', '/xiyoungtools/prosody',
-    '/xiyoungtools/speaker-compare',
-    '/xiyoungtools/cache-clean', '/xiyoungtools/cache',
-    '/xiyoungtools/model-probe', '/xiyoungtools/models', '/xiyoungtools/config',
-    '/xiyoungtools/health', '/xiyoungtools/install-deps', '/xiyoungtools/download-models',
-    '/xiyoungtools/diarizes'
+    '/auris-oculi/analyzes', '/auris-oculi/jobs', '/auris-oculi/analyze-result',
+    '/auris-oculi/analyze', '/auris-oculi/job', '/auris-oculi/report', '/auris-oculi/sheet',
+    '/auris-oculi/clips', '/auris-oculi/clip-cancel', '/auris-oculi/clip-preview',
+    '/auris-oculi/clip-file', '/auris-oculi/clip',
+    '/auris-oculi/prosody-curves', '/auris-oculi/prosody-audio', '/auris-oculi/prosody-cancel',
+    '/auris-oculi/prosodies', '/auris-oculi/prosody',
+    '/auris-oculi/speaker-compare',
+    '/auris-oculi/cache-clean', '/auris-oculi/cache',
+    '/auris-oculi/model-probe', '/auris-oculi/models', '/auris-oculi/config',
+    '/auris-oculi/health', '/auris-oculi/install-deps', '/auris-oculi/download-models',
+    '/auris-oculi/diarizes'
   ]
   for (const endpoint of endpoints) expectIncludes(output, endpoint)
   const storageKeys = [
@@ -151,7 +151,7 @@ check('配置页：health 有 loading/error 占位，minGapSec 默认 5.0，dens
 
 check('环境卡：可选后端、漏查依赖、标点 DSH_HOME 说明', () => {
   expectIncludes(output, '核心就绪')
-  expectIncludes(output, 'DSH_HOME/xiyoungtools/models/punct-ct-transformer')
+  expectIncludes(output, 'DSH_HOME/auris-oculi/models/punct-ct-transformer')
   expectIncludes(output, 'sherpa_onnx')
   expectIncludes(output, 'zhconv')
   expectIncludes(output, 'speakerModelAvailable')
@@ -323,7 +323,7 @@ for (const scenario of scenarios) {
   }
   let message = ''
   try {
-    await loadApi({ message: 'pip 装包失败：真实原因' })('/xiyoungtools/install-deps')
+    await loadApi({ message: 'pip 装包失败：真实原因' })('/auris-oculi/install-deps')
   } catch (error) {
     message = error && error.message
   }

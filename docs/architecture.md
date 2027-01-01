@@ -86,7 +86,7 @@ src/host/index.js（装配）
   └─→ src/contracts/*
 
 src/modules/* ─→ src/core/* ─→ src/contracts/*
-src/client/* ─→ HTTP /xiyoungtools/*（经 api.js）
+src/client/* ─→ HTTP /auris-oculi/*（经 api.js）
 lib/*.py 入口 ─→ auris.*（analysis/report/cli/…）─→ auris.features / content_class / transcription / anchors / changes ─→ auris.audio_io
 ```
 
@@ -110,9 +110,9 @@ lib/*.py 入口 ─→ auris.*（analysis/report/cli/…）─→ auris.features
 
 这些是插件对 DSH、工具调用方和已有数据的“导出表”：
 
-- DSH Host 入口导出形状：根 `index.js` 的 `name` / `inject` / `apply` 行为（实现来自 `src/contracts/plugin.js` 与 `src/host/index.js`）。
+- DSH Host 入口导出形状：根 `index.js` 的 `name`（0.40.0 起为 `dsh-auris-oculi`，与包名一致）/ `inject` / `apply` 行为（实现来自 `src/contracts/plugin.js` 与 `src/host/index.js`）。
 - 工具名（`src/contracts/tools.js`，共 8 个）、参数名、回执字段、错误语义。
-- HTTP 路由（`src/contracts/routes.js`，共 39 条，前缀 `/xiyoungtools/`）、配置键（`src/contracts/config-schema.js`，共 53 项）、环境变量（包括历史 `XIYOUNG_*`）。
+- HTTP 路由（`src/contracts/routes.js`，共 39 条，前缀 `/auris-oculi/`；旧前缀 `/xiyoungtools/` 在 0.40.0 作为 deprecated 兼容别名再挂一版，下个版本移除）、配置键（`src/contracts/config-schema.js`，共 53 项）、环境变量（`XIYOUNG_*` 在 0.40.0 迁移中不改名，继续兼容）。
 - Python 脚本的 CLI 参数、输出文件路径和 JSON/Markdown 字段。
 - `lib/prosody.py` 等兼容 facade 的公开函数（`speaker_diarize.py` / `speaker_compare.py` 仍会 `import prosody as P`）。
 - 缓存复用键：Python 源码拆分后必须对**整个 Python 源码包**做指纹（`lib/prosody.py` + `lib/auris/**/*.py`），不能只 hash `prosody.py` 入口。

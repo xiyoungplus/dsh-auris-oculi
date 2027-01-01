@@ -15,7 +15,7 @@ import { tmpdir, homedir as osHomedir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 import vm from 'node:vm'
-import { ROUTES } from '../src/contracts/routes.js'
+import { ROUTES, CANONICAL_ROUTE_PREFIX, LEGACY_ROUTE_PREFIX } from '../src/contracts/routes.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
@@ -51,10 +51,10 @@ const check = (name, fn) => {
 // 任何服务，所以导入是安全的。
 //
 // ⚠️ 关键：所有数据目录都指向临时目录。cache-clean 会删任务目录，绝不能让它
-// 对着 ~/.dsh/xiyoungtools 跑——那里有唯一不可再生的 labels.json。
+// 对着 ~/.dsh/auris-oculi 跑——那里有唯一不可再生的 labels.json。
 // ---------------------------------------------------------------------------
 
-const SANDBOX = mkdtempSync(path.join(tmpdir(), 'xiyoungtools-test-'))
+const SANDBOX = mkdtempSync(path.join(tmpdir(), 'auris-oculi-test-'))
 process.env.DSH_HOME = SANDBOX
 process.env.XIYOUNG_CONFIG = path.join(SANDBOX, 'config.json')
 
@@ -90,7 +90,7 @@ host.apply(fakeCtx)
 // 在沙箱里造几组假任务，用来验证清理真的会删、也真的不会多删
 // ---------------------------------------------------------------------------
 
-const HOME = path.join(SANDBOX, 'xiyoungtools')
+const HOME = path.join(SANDBOX, 'auris-oculi')
 
 /**
  * 每个 kind 的真实产出清单 —— 直接照抄 python 源码里写盘的名字。
@@ -177,6 +177,7 @@ function makeRes() {
     statusCode: 0,
     headers: {},
     body: '',
+    setHeader(name, value) { this.headers[name] = value },
     writeHead(code, headers) { this.statusCode = code; Object.assign(this.headers, headers || {}) },
     end(chunk) { if (chunk !== undefined) this.body += chunk },
   }
@@ -187,7 +188,7 @@ async function call(method, routePath, { query, body } = {}) {
   const handler = routes.get(routePath)
   if (!handler) throw new Error('路由未注册: ' + routePath)
   const res = makeRes()
-  let url = 'http://127.0.0.1/xiyoungtools/x'
+  let url = 'http://127.0.0.1/auris-oculi/x'
   if (query) url += '?' + new URLSearchParams(query).toString()
   const chunks = []
   if (body !== undefined) chunks.push(Buffer.from(JSON.stringify(body), 'utf8'))
@@ -205,7 +206,7 @@ async function call(method, routePath, { query, body } = {}) {
   await handler(req, res)
   let json = null
   try { json = JSON.parse(res.body) } catch { /* 非 JSON */ }
-  return { status: res.statusCode, json, body: res.body }
+  return { status: res.statusCode, json, body: res.body, headers: res.headers }
 }
 
 // ---------------------------------------------------------------------------
@@ -213,29 +214,49 @@ async function call(method, routePath, { query, body } = {}) {
 // ---------------------------------------------------------------------------
 
 console.log('\n=== 路由注册 ===')
-check('路由全部注册（前缀统一）', () => {
+// 0.40.0：canonical 前缀 /auris-oculi，旧 /xiyoungtools 前缀保留一个版本的兼容别名。
+const legacyOf = (p) => LEGACY_ROUTE_PREFIX + p.slice(CANONICAL_ROUTE_PREFIX.length)
+check('路由全部注册（canonical + legacy 两套前缀）', () => {
   // 不写死数量：加一条路由就要改断言，改忘了永远红，顺手改了又验证不到什么。
-  // 改成三条有意义的检查。
-  if (routes.size < 30) return `只注册了 ${routes.size} 条，明显不对`
-  const bad = [...routes.keys()].filter((p) => !p.startsWith('/xiyoungtools/'))
+  if (routes.size < 60) return `只注册了 ${routes.size} 条，明显不对`
+  const bad = [...routes.keys()].filter((p) => !p.startsWith(CANONICAL_ROUTE_PREFIX + '/')
+    && !p.startsWith(LEGACY_ROUTE_PREFIX + '/'))
   if (bad.length) return `${bad.length} 条前缀不对：${bad.slice(0, 3).join(', ')}`
   return true
 })
-check('路由数量与契约声明一致', () => {
-  // 路由契约（src/contracts/routes.js）里的每条都注册了、也没有多余的路由；
+check('路由数量与契约声明一致（39 canonical + 39 legacy 别名）', () => {
+  // 路由契约（src/contracts/routes.js）里的每条都注册了，且每条都多注册了一条旧前缀别名；
   // 条数不一致说明某个 register 被异常跳过了（或注册后又删了）。
   const declared = new Set(Object.values(ROUTES))
-  const missing = [...declared].filter((p) => !routes.has(p))
-  const extra = [...routes.keys()].filter((p) => !declared.has(p))
+  const legacy = new Set([...declared].map(legacyOf))
+  const missing = [...declared, ...legacy].filter((p) => !routes.has(p))
+  const extra = [...routes.keys()].filter((p) => !declared.has(p) && !legacy.has(p))
   if (missing.length || extra.length) {
-    return `契约 ${declared.size} 条，运行时 ${routes.size} 条；缺：${missing.slice(0, 3).join(', ')}；多：${extra.slice(0, 3).join(', ')}`
+    return `契约 ${declared.size} 条（+${legacy.size} legacy），运行时 ${routes.size} 条；缺：${missing.slice(0, 3).join(', ')}；多：${extra.slice(0, 3).join(', ')}`
   }
-  return declared.size === routes.size ? true : `契约 ${declared.size} 条，运行时注册 ${routes.size} 条`
+  return routes.size === declared.size + legacy.size
+    ? true : `契约 ${declared.size}+${legacy.size} 条，运行时注册 ${routes.size} 条`
 })
+{
+  const legacyHealth = await call('GET', '/xiyoungtools/health')
+  check('旧 /xiyoungtools/health 兼容别名可用', () => (
+    legacyHealth.status === 200 && legacyHealth.json && typeof legacyHealth.json === 'object'
+      ? true : '状态 ' + legacyHealth.status))
+  check('旧别名响应带 Deprecation / X-Auris-Deprecated 头', () => (
+    legacyHealth.headers && legacyHealth.headers['Deprecation'] === 'true'
+      && legacyHealth.headers['X-Auris-Deprecated'] === 'use /auris-oculi/*'
+      ? true : JSON.stringify(legacyHealth.headers)))
+  const canonicalHealth = await call('GET', '/auris-oculi/health')
+  check('新路由响应不带 deprecation 头', () => (
+    canonicalHealth.status === 200
+      && canonicalHealth.headers['Deprecation'] === undefined
+      && canonicalHealth.headers['X-Auris-Deprecated'] === undefined
+      ? true : JSON.stringify(canonicalHealth.headers)))
+}
 
 console.log('\n=== health：模型名不能再是 null ===')
 {
-  const r = await call('GET', '/xiyoungtools/health')
+  const r = await call('GET', '/auris-oculi/health')
   check('health 返回 200', () => r.status === 200)
   check('model 是真实模型名（不是 null）', () => (r.json.model === 'qwen3.5:4b' ? true : 'model=' + JSON.stringify(r.json.model)))
   check('speakerModelAvailable 是布尔', () => typeof r.json.speakerModelAvailable === 'boolean')
@@ -243,24 +264,24 @@ console.log('\n=== health：模型名不能再是 null ===')
 
 console.log('\n=== config：字段名校验 ===')
 {
-  const good = await call('POST', '/xiyoungtools/config', { body: { patch: { video: { maxSheets: 18 } } } })
+  const good = await call('POST', '/auris-oculi/config', { body: { patch: { video: { maxSheets: 18 } } } })
   check('合法字段写入 200', () => good.status === 200)
   check('maxSheets 生效为 18', () => (good.json.config.video.maxSheets === 18 ? true : '实际 ' + good.json.config.video.maxSheets))
 
-  const typo = await call('POST', '/xiyoungtools/config', { body: { patch: { video: { maxSheet: 24 } } } })
+  const typo = await call('POST', '/auris-oculi/config', { body: { patch: { video: { maxSheet: 24 } } } })
   check('拼错字段名被拒（400）', () => typo.status === 400 || '状态 ' + typo.status)
   check('错误信息指出了字段名', () => String(typo.json && typo.json.error).includes('maxSheet'))
 
-  const badGroup = await call('POST', '/xiyoungtools/config', { body: { patch: { nope: { a: 1 } } } })
+  const badGroup = await call('POST', '/auris-oculi/config', { body: { patch: { nope: { a: 1 } } } })
   check('未知分组被拒（400）', () => badGroup.status === 400)
 
   // 还原
-  await call('POST', '/xiyoungtools/config', { body: { patch: { video: { maxSheets: 24 } } } })
+  await call('POST', '/auris-oculi/config', { body: { patch: { video: { maxSheets: 24 } } } })
 
   // apiKey 掩码（2026-12-10 安全底线）：GET 只回「是否已设置」，不回显明文
   const SECRET = 'super-secret-key-12345'
-  await call('POST', '/xiyoungtools/config', { body: { patch: { model: { apiKey: SECRET } } } })
-  const masked = await call('GET', '/xiyoungtools/config')
+  await call('POST', '/auris-oculi/config', { body: { patch: { model: { apiKey: SECRET } } } })
+  const masked = await call('GET', '/auris-oculi/config')
   const maskedModel = (masked.json && masked.json.config && masked.json.config.model) || {}
   check('GET /config 不回显 apiKey 明文（apiKey=null）', () => (
     maskedModel.apiKey === null ? true : 'apiKey=' + JSON.stringify(maskedModel.apiKey)))
@@ -269,12 +290,12 @@ console.log('\n=== config：字段名校验 ===')
   check('GET /config 响应体不含明文 key', () => (
     !JSON.stringify(masked.json).includes(SECRET) ? true : '响应体里出现了明文 key'))
   // 还原：清掉测试写入的 key
-  await call('POST', '/xiyoungtools/config', { body: { patch: { model: { apiKey: '' } } } })
+  await call('POST', '/auris-oculi/config', { body: { patch: { model: { apiKey: '' } } } })
 }
 
 console.log('\n=== cache：5 个目录都要统计 ===')
 {
-  const r = await call('GET', '/xiyoungtools/cache')
+  const r = await call('GET', '/auris-oculi/cache')
   check('cache 返回 200', () => r.status === 200)
   const stats = r.json.stats || {}
   const expected = ['runs', 'clips', 'prosody', 'analyze', 'diarize', 'labels']
@@ -287,7 +308,7 @@ console.log('\n=== cache：5 个目录都要统计 ===')
 console.log('\n=== cache-clean：maxAgeDays 必须真的生效 ===')
 {
   // 10 天前的任务 + 刚建的任务，问「只清 7 天以前的」
-  const r = await call('POST', '/xiyoungtools/cache-clean', { body: { kind: 'runs', all: true, maxAgeDays: 7 } })
+  const r = await call('POST', '/auris-oculi/cache-clean', { body: { kind: 'runs', all: true, maxAgeDays: 7 } })
   check('cache-clean 返回 200', () => r.status === 200)
   check('只删了 1 个（旧的）', () => (r.json.removedJobs === 1 ? true : '删了 ' + r.json.removedJobs + ' 个'))
   check('新任务还在', () => existsSync(newRun))
@@ -297,7 +318,7 @@ console.log('\n=== cache-clean：maxAgeDays 必须真的生效 ===')
 console.log('\n=== cache-clean：不删中间产物 vs 删中间产物 ===')
 {
   // 先只清「中间产物」，此时所有任务目录都该留着
-  const r = await call('POST', '/xiyoungtools/cache-clean', { body: { all: false } })
+  const r = await call('POST', '/auris-oculi/cache-clean', { body: { all: false } })
   check('cache-clean 返回 200', () => r.status === 200)
 
   check('runs/video.mp4 已删', () => !existsSync(path.join(HOME, 'runs', 'test-new-run', 'video.mp4')))
@@ -316,17 +337,17 @@ console.log('\n=== cache-clean：不删中间产物 vs 删中间产物 ===')
 
 console.log('\n=== cache-clean：all=true 才删任务目录 ===')
 {
-  const r = await call('POST', '/xiyoungtools/cache-clean', { body: { kind: 'runs', all: true } })
+  const r = await call('POST', '/auris-oculi/cache-clean', { body: { kind: 'runs', all: true } })
   check('剩下的新任务被删掉', () => !existsSync(newRun))
 
-  const r2 = await call('POST', '/xiyoungtools/cache-clean', { body: { kind: 'clips', all: true, includeOutputs: true } })
+  const r2 = await call('POST', '/auris-oculi/cache-clean', { body: { kind: 'clips', all: true, includeOutputs: true } })
   check('clips 给了 includeOutputs 后被删', () => !existsSync(path.join(HOME, 'clips', 'test-clips')))
   check('removedJobs 记了 1', () => (r2.json.removedJobs === 1 ? true : String(r2.json.removedJobs)))
 }
 
 console.log('\n=== labels 在任何清理下都完好 ===')
 {
-  const r = await call('POST', '/xiyoungtools/cache-clean', { body: { kind: 'labels', all: true, includeOutputs: true } })
+  const r = await call('POST', '/auris-oculi/cache-clean', { body: { kind: 'labels', all: true, includeOutputs: true } })
   check('清理 labels 被拒绝', () => r.json.ok === false)
   check('labels.json 内容一字未变', () => (readFileSync(LABELS, 'utf8') === labelsBefore ? true : '内容被改了!'))
   check('labels.json 仍然存在', () => existsSync(LABELS))
@@ -348,7 +369,7 @@ console.log('\n=== 说话人嵌入：多后端可切换 ===')
   })
 
   // 配置项要能被读到（SPEC 表里有，才会出现在 /config 的返回里）
-  const cfg = await call('GET', '/xiyoungtools/config')
+  const cfg = await call('GET', '/auris-oculi/config')
   const spk = (cfg.json && cfg.json.config && cfg.json.config.speaker) || {}
   check('配置里有 speaker.backend', () => ('backend' in spk ? true : Object.keys(spk).join(',')))
   check('配置里有 speaker.modelPath', () => ('modelPath' in spk ? true : '缺'))
@@ -524,7 +545,7 @@ console.log('\n=== /analyze：必须返回字符串 analyzeId（2026-12-02 405 �
   const fakeVideo = path.join(SANDBOX, 'fake.mp4')
   writeFileSync(fakeVideo, Buffer.from('not a real video'))
 
-  const r = await call('POST', '/xiyoungtools/analyze', { body: { source: fakeVideo, only: 'audio' } })
+  const r = await call('POST', '/auris-oculi/analyze', { body: { source: fakeVideo, only: 'audio' } })
   check('/analyze 返回 200 或 409（已有任务在跑）', () => (
     r.status === 200 || r.status === 409 ? true : 'status=' + r.status + ' ' + JSON.stringify(r.json || {}).slice(0, 120)))
 
@@ -554,24 +575,24 @@ console.log('\n=== anchors-use / anchors：used_flag 回填 ===')
 {
   // ---- A 层：参数校验与 404（不依赖真实分析） ----
 
-  const noArg = await call('GET', '/xiyoungtools/anchors')
+  const noArg = await call('GET', '/auris-oculi/anchors')
   check('两个都不给时 404', () => (noArg.status === 404 ? true : 'status=' + noArg.status))
   check('404 说明要 prosodyId 或 source', () => (
     String((noArg.json || {}).error || '').includes('prosodyId')
       ? true
       : 'error=' + JSON.stringify((noArg.json || {}).error).slice(0, 90)))
 
-  const badId = await call('GET', '/xiyoungtools/anchors', { query: { id: 'not-exist-xyz' } })
+  const badId = await call('GET', '/auris-oculi/anchors', { query: { id: 'not-exist-xyz' } })
   check('未知 prosodyId 返回 404', () => (badId.status === 404 ? true : 'status=' + badId.status))
   check('404 说明了缺的是哪个 prosodyId', () => (
     String((badId.json || {}).error || '').includes('not-exist-xyz')
       ? true
       : 'error 里没带 id：' + String((badId.json || {}).error || '').slice(0, 80)))
 
-  const badSrc = await call('GET', '/xiyoungtools/anchors', { query: { source: '/no/such.wav' } })
+  const badSrc = await call('GET', '/auris-oculi/anchors', { query: { source: '/no/such.wav' } })
   check('未知 source 返回 404', () => (badSrc.status === 404 ? true : 'status=' + badSrc.status))
 
-  const postBad = await call('POST', '/xiyoungtools/anchors-use', { body: { unit_ids: ['u1'] } })
+  const postBad = await call('POST', '/auris-oculi/anchors-use', { body: { unit_ids: ['u1'] } })
   check('POST 不给 prosodyId/source 时 404', () => (
     postBad.status === 404 ? true : 'status=' + postBad.status))
 
@@ -599,7 +620,7 @@ console.log('\n=== anchors-use / anchors：used_flag 回填 ===')
     ],
   }, null, 2), 'utf8')
 
-  const byPath = await call('GET', '/xiyoungtools/anchors', {
+  const byPath = await call('GET', '/auris-oculi/anchors', {
     query: { prosodyPath: fixturePath },
   })
   check('按 prosodyPath 能读到锚点表', () => (
@@ -614,7 +635,7 @@ console.log('\n=== anchors-use / anchors：used_flag 回填 ===')
   })
 
   // 标记 u1、u3
-  const mark2 = await call('POST', '/xiyoungtools/anchors-use', {
+  const mark2 = await call('POST', '/auris-oculi/anchors-use', {
     body: { prosodyPath: fixturePath, prosodyId: 'fixture-anchors-01', unit_ids: ['u1', 'u3'] },
   })
   check('POST 用 prosodyPath 回填成功', () => (
@@ -623,7 +644,7 @@ console.log('\n=== anchors-use / anchors：used_flag 回填 ===')
 
   // 读写必须用同一个 id：used 记录是按 prosodyId 存盘的，
   // 只给路径时 GET 会用路径哈希另算一个 id，读到的就不是刚写的那份。
-  const after2 = await call('GET', '/xiyoungtools/anchors', {
+  const after2 = await call('GET', '/auris-oculi/anchors', {
     query: { prosodyPath: fixturePath, id: 'fixture-anchors-01' },
   })
   const l2 = (after2.json || {}).anchors || []
@@ -646,14 +667,14 @@ console.log('\n=== anchors-use / anchors：used_flag 回填 ===')
   })
 
   // 不存在的 unit_id 要报错
-  const badUnit = await call('POST', '/xiyoungtools/anchors-use', {
+  const badUnit = await call('POST', '/auris-oculi/anchors-use', {
     body: { prosodyPath: fixturePath, prosodyId: 'fixture-anchors-01', unit_ids: ['u_not_exist'] },
   })
   check('回填不存在的 unit_id 返回 400', () => (
     badUnit.status === 400 ? true : 'status=' + badUnit.status))
 
   // 按不存在的路径查
-  const badPath = await call('GET', '/xiyoungtools/anchors', {
+  const badPath = await call('GET', '/auris-oculi/anchors', {
     query: { prosodyPath: path.join(SANDBOX, 'no-such.json') },
   })
   check('prosodyPath 不存在返回 404', () => (
@@ -893,7 +914,7 @@ console.log('\n=== 下载主机白名单：非 B 站直链默认拒绝 ===')
 // ---------------------------------------------------------------------
 console.log('\n=== H1 下载白名单：speaker_compare / speaker_diarize / prosody compare ===')
 {
-  const tmp = mkdtempSync(path.join(tmpdir(), 'xiyoungtools-h1-'))
+  const tmp = mkdtempSync(path.join(tmpdir(), 'auris-oculi-h1-'))
   const localA = path.join(tmp, 'a.wav')
   const localB = path.join(tmp, 'b.wav')
   const missing = path.join(tmp, 'missing.wav')
@@ -1111,7 +1132,7 @@ console.log('\n=== labels.json：损坏时拒绝写入，不吞错 ===')
   const broken = '[{"id":"a","note":"断在半截'
   writeFileSync(LABELS, broken, 'utf8')
 
-  const post = await call('POST', '/xiyoungtools/labels', { body: { note: '新笔记' } })
+  const post = await call('POST', '/auris-oculi/labels', { body: { note: '新笔记' } })
   check('损坏时 POST 不返回 200', () => (
     post.status !== 200 ? true : '接口假装成功了（200）—— 这正是丢数据的那条路'))
   check('损坏时返回 400 而不是 500', () => (
@@ -1135,7 +1156,7 @@ console.log('\n=== labels.json：损坏时拒绝写入，不吞错 ===')
   })
 
   // ---- B：cacheStats 不能被拖垮，但错误要看得见 ----
-  const cache = await call('GET', '/xiyoungtools/cache')
+  const cache = await call('GET', '/auris-oculi/cache')
   check('损坏时 /cache 仍返回 200（页面要能打开去修）', () => (
     cache.status === 200 ? true : 'status=' + cache.status))
   check('损坏时 /cache 的 labels.count 是 null 而不是 0', () => {
@@ -1149,7 +1170,7 @@ console.log('\n=== labels.json：损坏时拒绝写入，不吞错 ===')
 
   // ---- C：顶层不是数组 → 也算损坏 ----
   writeFileSync(LABELS, '{"labels":[]}', 'utf8')
-  const objPost = await call('POST', '/xiyoungtools/labels', { body: { note: '新笔记' } })
+  const objPost = await call('POST', '/auris-oculi/labels', { body: { note: '新笔记' } })
   check('顶层是对象时也拒绝写入', () => (
     objPost.status === 400 ? true : 'status=' + objPost.status))
   check('顶层是对象时文件没被改写', () => (
@@ -1159,9 +1180,9 @@ console.log('\n=== labels.json：损坏时拒绝写入，不吞错 ===')
   // 首次使用就是这个状态，必须照常能存下第一条
   rmSync(LABELS, { force: true })
   // 先量一次「文件不存在」时的统计：必须是 0 条 + 无 error，而不是报错
-  const cacheMissing = await call('GET', '/xiyoungtools/cache')
+  const cacheMissing = await call('GET', '/auris-oculi/cache')
 
-  const first = await call('POST', '/xiyoungtools/labels', { body: { note: '第一条笔记' } })
+  const first = await call('POST', '/auris-oculi/labels', { body: { note: '第一条笔记' } })
   check('文件不存在时 POST 返回 200', () => (
     first.status === 200 ? true : 'status=' + first.status + ' ' + JSON.stringify(first.json || {}).slice(0, 100)))
   check('文件不存在时读成空列表并写下 1 条', () => {
@@ -1181,10 +1202,10 @@ console.log('\n=== labels.json：损坏时拒绝写入，不吞错 ===')
 }
 
 // P0 配置开关：走真实 POST/GET 与 Python 环境白名单，不碰用户配置。
-const pp = await call('POST', '/xiyoungtools/config', { body: { patch: { audio: { postprocess: false } } } })
+const pp = await call('POST', '/auris-oculi/config', { body: { patch: { audio: { postprocess: false } } } })
 check('P0 配置接口接受关闭并持久化', () => (
   pp.status === 200 && pp.json?.config?.audio?.postprocess === false ? true : JSON.stringify(pp.json).slice(0, 160)))
-const ppDefault = await call('POST', '/xiyoungtools/config', { body: { patch: { audio: { postprocess: true } } } })
+const ppDefault = await call('POST', '/auris-oculi/config', { body: { patch: { audio: { postprocess: true } } } })
 check('P0 配置接口重新开启并持久化', () => (
   ppDefault.status === 200 && ppDefault.json?.config?.audio?.postprocess === true ? true : JSON.stringify(ppDefault.json).slice(0, 160)))
 check('P0 audio.postprocess 内置默认开启', () => (
@@ -1281,7 +1302,7 @@ console.log('\n=== B5 toolbox_doctor：返回值必须是无损 JSON ===')
     })
 
     // 配置成 webrtcvad 但只有 silero 时，Python 会回退 rms —— doctor 不能报可用。
-    const setVadBackend = async (value) => call('POST', '/xiyoungtools/config', {
+    const setVadBackend = async (value) => call('POST', '/auris-oculi/config', {
       body: { patch: { audio: { vadBackend: value } } },
     })
     await setVadBackend('webrtcvad')
@@ -1398,7 +1419,7 @@ console.log('\n=== B4 SenseVoice 模型候选目录 / yt-dlp 环境变量 ===')
     (svLegacy.checked || []).some((c) => c.dir === legacySv)
       ? true : 'checked=' + JSON.stringify((svLegacy.checked || []).map((c) => c.dir))))
 
-  // 用户手动放到 ~/.dsh/xiyoungtools/speech-to-text/... 的模型必须能识别（优先于 legacy）
+  // 用户手动放到 ~/.dsh/auris-oculi/speech-to-text/... 的模型必须能识别（优先于 legacy）
   const toolboxSv = path.join(HOME, 'speech-to-text', 'sensevoice', 'models', 'sensevoice-onnx')
   mkdirSync(toolboxSv, { recursive: true })
   writeFileSync(path.join(toolboxSv, 'model.int8.onnx'), 'x')
@@ -1412,6 +1433,17 @@ console.log('\n=== B4 SenseVoice 模型候选目录 / yt-dlp 环境变量 ===')
     return dirs.includes(wantDsh) && dirs.includes(toolboxSv) && dirs.includes(legacySv)
       ? true : 'checked=' + JSON.stringify(dirs)
   })
+  // 0.40.0：旧数据目录 xiyoungtools 作为 legacy 候选仍被探测，但新目录优先
+  const legacyHomeSv = path.join(SANDBOX, 'xiyoungtools', 'speech-to-text', 'sensevoice', 'models', 'sensevoice-onnx')
+  mkdirSync(legacyHomeSv, { recursive: true })
+  writeFileSync(path.join(legacyHomeSv, 'model.int8.onnx'), 'x')
+  writeFileSync(path.join(legacyHomeSv, 'tokens.txt'), 'x')
+  const svBoth = probeSenseVoiceModel()
+  check('legacy xiyoungtools 目录在 checked 候选里', () => (
+    (svBoth.checked || []).some((c) => c.dir === legacyHomeSv)
+      ? true : 'checked=' + JSON.stringify((svBoth.checked || []).map((c) => c.dir))))
+  check('新 auris-oculi 目录优先于 legacy xiyoungtools', () => (
+    svBoth.ok && svBoth.dir === toolboxSv ? true : JSON.stringify(svBoth)))
   // 显式环境变量仍然最优先
   const envSv = path.join(SANDBOX, 'custom-sensevoice')
   mkdirSync(envSv, { recursive: true })
@@ -1591,7 +1623,7 @@ console.log('\n=== B3 模型下载源：多文件 / 内置 ModelScope 镜像 / �
       && p.files[1].name === 'tokens.json' && p.files[1].size === 4207480
       && p.files[0].urls[0] === base + '/model.onnx'
       && p.files[1].urls[0] === base + '/tokens.json'
-      && p.to(SANDBOX) === path.join(SANDBOX, 'xiyoungtools', 'models', 'punct-ct-transformer')
+      && p.to(SANDBOX) === path.join(SANDBOX, 'auris-oculi', 'models', 'punct-ct-transformer')
       ? true : JSON.stringify(p.files)
   })
   check('pyannoteSeg：远端 model.onnx 落盘改名，官方 GitHub tar 兜底并改名', () => {
@@ -1738,7 +1770,7 @@ console.log('\n=== B3 模型下载源：多文件 / 内置 ModelScope 镜像 / �
       ? true : JSON.stringify({ error: failed.error })))
 
   // ---- 多文件 / 校验 / 换源 / 整包兜底：假 fetch + 临时目录（不下载大文件） ----
-  const tmpRoot = mkdtempSync(path.join(tmpdir(), 'xiyoungtools-dl-'))
+  const tmpRoot = mkdtempSync(path.join(tmpdir(), 'auris-oculi-dl-'))
   const fakeDir = path.join(tmpRoot, 'multi')
   mkdirSync(fakeDir)
   const okResp = (text) => new Response(text, { status: 200 })
@@ -1989,7 +2021,7 @@ console.log('\n=== H2/M10 模型整包：SenseVoice 顶层目录兜底 + tar 安
   })
 
   if (realPython) {
-    const root = mkdtempSync(path.join(tmpdir(), 'xiyoungtools-tar-'))
+    const root = mkdtempSync(path.join(tmpdir(), 'auris-oculi-tar-'))
     const sv = DOWNLOADABLE_MODELS.sensevoice
 
     // ---- H2：官方 tar 带顶层目录，解包后应递归找到并搬平到目标目录 ----
@@ -2131,7 +2163,7 @@ console.log('\n=== B13 config.json 带 UTF-8 BOM 也能读 ===')
   const cfgPath = process.env.XIYOUNG_CONFIG
   const backup = existsSync(cfgPath) ? readFileSync(cfgPath, 'utf8') : null
   writeFileSync(cfgPath, '\uFEFF' + JSON.stringify({ video: { maxSheets: 17 } }), 'utf8')
-  const r = await call('GET', '/xiyoungtools/config')
+  const r = await call('GET', '/auris-oculi/config')
   check('带 BOM 的 config.json 能读到用户设置（maxSheets=17）', () => (
     r.json && r.json.config && r.json.config.video && r.json.config.video.maxSheets === 17
       ? true : 'maxSheets=' + JSON.stringify(r.json && r.json.config && r.json.config.video && r.json.config.video.maxSheets)))
@@ -2139,7 +2171,7 @@ console.log('\n=== B13 config.json 带 UTF-8 BOM 也能读 ===')
     r.json && r.json.configError === null ? true : 'configError=' + JSON.stringify(r.json && r.json.configError)))
   // 坏 JSON 仍要记录错误（不能把错误也一起吞了）
   writeFileSync(cfgPath, '{ broken', 'utf8')
-  const bad = await call('GET', '/xiyoungtools/config')
+  const bad = await call('GET', '/auris-oculi/config')
   check('坏 JSON 仍记录 configError', () => (
     bad.json && typeof bad.json.configError === 'string' && bad.json.configError.length > 0
       ? true : 'configError=' + JSON.stringify(bad.json && bad.json.configError)))
@@ -2153,7 +2185,7 @@ console.log('\n=== B8 dsh 只支持文字：doctor 的 dshModel / 视频逐帧�
   const { collectHealth } = await import(pathToFileURL(path.join(ROOT, 'src/core/health.js')).href)
   const { resetConfigCache } = await import(pathToFileURL(path.join(ROOT, 'src/core/config.js')).href)
   const setProvider = async (provider) => {
-    await call('POST', '/xiyoungtools/config', { body: { patch: { model: { provider } } } })
+    await call('POST', '/auris-oculi/config', { body: { patch: { model: { provider } } } })
     resetConfigCache()
   }
   check('toolbox_doctor 已注册（B8）', () => (doctor ? true : '没找到'))
@@ -2161,7 +2193,7 @@ console.log('\n=== B8 dsh 只支持文字：doctor 的 dshModel / 视频逐帧�
     const v = await doctor.execute({})
     const dsh = (v.dependencies || {}).dshModel || {}
     const h = await collectHealth()
-    const providerNow = String(((await call('GET', '/xiyoungtools/config')).json.config.model || {}).provider || '').toLowerCase()
+    const providerNow = String(((await call('GET', '/auris-oculi/config')).json.config.model || {}).provider || '').toLowerCase()
     check('dshModel.ok 只在当前后端是 DSH 且能列出模型时为 true（M14）', () => {
       const want = Boolean(h.dshLlmAvailable && Array.isArray(h.dshModels) && h.dshModels.length > 0
         && providerNow === 'dsh')
@@ -2194,7 +2226,7 @@ console.log('\n=== B8 dsh 只支持文字：doctor 的 dshModel / 视频逐帧�
     // provider=openai：配了 host/name 视为可用（前提 ffmpeg+ytdlp 都在）
     await setProvider('openai')
     const vOpenai = await doctor.execute({})
-    const ocfg = ((await call('GET', '/xiyoungtools/config')).json.config.model || {})
+    const ocfg = ((await call('GET', '/auris-oculi/config')).json.config.model || {})
     check('provider=openai 时「视频逐帧观看」按 host/model 判断（本地文件不要求 yt-dlp）', () => {
       const want = Boolean(vOpenai.dependencies.ffmpeg.ok) && Boolean(ocfg.host && ocfg.name)
       return vOpenai.features['视频逐帧观看'] === want
@@ -2499,9 +2531,9 @@ console.log('\n=== M1 HTTP 取消统一走 cancelJob ===')
     error: null, log: [], child: null, logStream: null, finalized: false,
   }, extra || {})
   const cases = [
-    { kind: 'video', route: '/xiyoungtools/cancel', map: jobs, root: 'runs', meta: 'job.json' },
-    { kind: 'prosody', route: '/xiyoungtools/prosody-cancel', map: prosodies, root: 'prosody', meta: 'job.json' },
-    { kind: 'clip', route: '/xiyoungtools/clip-cancel', map: clips, root: 'clips', meta: 'clip.json' },
+    { kind: 'video', route: '/auris-oculi/cancel', map: jobs, root: 'runs', meta: 'job.json' },
+    { kind: 'prosody', route: '/auris-oculi/prosody-cancel', map: prosodies, root: 'prosody', meta: 'job.json' },
+    { kind: 'clip', route: '/auris-oculi/clip-cancel', map: clips, root: 'clips', meta: 'clip.json' },
   ]
   for (const c of cases) {
     const id = 'test-m1-' + c.kind
@@ -2658,7 +2690,7 @@ console.log('\n=== M4 diarize 历史恢复 ===')
     job && job.status === 'done' && job.stage === '已完成' && job.speakerCount === 2
       && job.log.length === 2 && job.source === 'a.wav'
       ? true : JSON.stringify(job && { status: job.status, stage: job.stage, speakerCount: job.speakerCount, log: job.log, source: job.source })))
-  const list = await call('GET', '/xiyoungtools/diarizes')
+  const list = await call('GET', '/auris-oculi/diarizes')
   check('M4 GET /diarizes 重启后能列出历史', () => (
     list.status === 200 && Array.isArray(list.json.diarizes) && list.json.diarizes.some((d) => d.id === id)
       ? true : JSON.stringify(((list.json && list.json.diarizes) || []).map((d) => d.id))))
@@ -2668,13 +2700,13 @@ console.log('\n=== M4 diarize 历史恢复 ===')
 
 console.log('\n=== M6 /_selfcheck 校验来源/Content-Type 与 maxTokens 上限 ===')
 {
-  const handler = routes.get('/xiyoungtools/_selfcheck')
+  const handler = routes.get('/auris-oculi/_selfcheck')
   const rawCall = async (headers, body) => {
     const res = makeRes()
     const chunks = body === undefined ? [] : [Buffer.from(JSON.stringify(body), 'utf8')]
     const req = {
       method: 'POST',
-      url: 'http://127.0.0.1/xiyoungtools/_selfcheck',
+      url: 'http://127.0.0.1/auris-oculi/_selfcheck',
       headers,
       on(event, cb) {
         if (event === 'data') chunks.forEach(cb)
@@ -2727,7 +2759,7 @@ console.log('\n=== M7 /clip 并发守卫 ===')
   }
   clips.set(id, running)
   const beforeKeys = new Set(clips.keys())
-  const r = await call('POST', '/xiyoungtools/clip', { body: { source: LABELS, start: 0, duration: 1 } })
+  const r = await call('POST', '/auris-oculi/clip', { body: { source: LABELS, start: 0, duration: 1 } })
   check('M7 已有截取在跑时 /clip 返回 409 + clipId', () => (
     r.status === 409 && r.json && r.json.clipId === id ? true : r.status + ' ' + JSON.stringify(r.json)))
   check('M7 409 时没有再启动新任务（clips 里没有新增条目）', () => {
@@ -2761,13 +2793,13 @@ console.log('\n=== M10 cache-clean maxAgeDays 对 clips 默认保留成品 ===')
     return dir
   }
   const keepDir = mkOldClip('test-m10-keep')
-  await call('POST', '/xiyoungtools/cache-clean', { body: { kind: 'clips', maxAgeDays: 7 } })
+  await call('POST', '/auris-oculi/cache-clean', { body: { kind: 'clips', maxAgeDays: 7 } })
   check('M10 maxAgeDays 清理 clips 时默认保留成品 mp4', () => (
     existsSync(path.join(keepDir, 'out.mp4')) ? true : '成品被删了'))
   check('M10 maxAgeDays 仍清掉 clips 的中间产物 source.mp4', () => (
     !existsSync(path.join(keepDir, 'source.mp4')) ? true : 'source.mp4 还在'))
   const dropDir = mkOldClip('test-m10-drop')
-  const r2 = await call('POST', '/xiyoungtools/cache-clean', { body: { kind: 'clips', maxAgeDays: 7, includeOutputs: true } })
+  const r2 = await call('POST', '/auris-oculi/cache-clean', { body: { kind: 'clips', maxAgeDays: 7, includeOutputs: true } })
   check('M10 includeOutputs=true 时 maxAgeDays 才删整个 clips 目录', () => (
     !existsSync(dropDir) && r2.json.removedJobs === 1
       ? true : JSON.stringify({ exists: existsSync(dropDir), removedJobs: r2.json && r2.json.removedJobs })))
@@ -2778,18 +2810,18 @@ console.log('\n=== M13 labels.json 带 UTF-8 BOM 可读、损坏仍拒绝 ===')
 {
   const archived = readFileSync(LABELS, 'utf8')
   writeFileSync(LABELS, '\uFEFF' + '[{"id":"bom-1","label":"催","note":"x"}]', 'utf8')
-  const get = await call('GET', '/xiyoungtools/labels')
+  const get = await call('GET', '/auris-oculi/labels')
   check('M13 带 BOM 的 labels.json 能读出（count=1）', () => (
     get.status === 200 && get.json && get.json.count === 1 && get.json.labels[0].id === 'bom-1'
       ? true : get.status + ' ' + JSON.stringify(get.json && { count: get.json.count, error: get.json.error })))
-  const post = await call('POST', '/xiyoungtools/labels', { body: { note: 'BOM 后新增' } })
+  const post = await call('POST', '/auris-oculi/labels', { body: { note: 'BOM 后新增' } })
   check('M13 带 BOM 时 POST 新增成功且写入 2 条', () => {
     const list = JSON.parse(readFileSync(LABELS, 'utf8'))
     return post.status === 200 && Array.isArray(list) && list.length === 2
       ? true : post.status + ' ' + JSON.stringify(list).slice(0, 100)
   })
   writeFileSync(LABELS, '\uFEFF' + '[{"id":"broken"', 'utf8')
-  const bad = await call('POST', '/xiyoungtools/labels', { body: { note: '坏文件' } })
+  const bad = await call('POST', '/auris-oculi/labels', { body: { note: '坏文件' } })
   check('M13 带 BOM 的损坏 labels.json 仍拒绝写入（400）', () => (
     bad.status === 400 && readFileSync(LABELS, 'utf8') === '\uFEFF' + '[{"id":"broken"'
       ? true : bad.status + ' ' + JSON.stringify(bad.json).slice(0, 120)))
@@ -2829,17 +2861,17 @@ console.log('\n=== M14 doctor dshModel 只在 provider=dsh 时算可用 ===')
   })
   _dshModelsCache.value = null
   _dshModelsCache.at = 0
-  await call('POST', '/xiyoungtools/config', { body: { patch: { model: { provider: 'ollama' } } } })
+  await call('POST', '/auris-oculi/config', { body: { patch: { model: { provider: 'ollama' } } } })
   resetConfigCache()
   const vOllama = await doctor.execute({})
   check('M14 DSH 服务可用但 provider=ollama 时 dshModel.ok=false', () => (
     vOllama.dependencies.dshModel.ok === false ? true : 'ok=' + vOllama.dependencies.dshModel.ok))
-  await call('POST', '/xiyoungtools/config', { body: { patch: { model: { provider: 'dsh' } } } })
+  await call('POST', '/auris-oculi/config', { body: { patch: { model: { provider: 'dsh' } } } })
   resetConfigCache()
   const vDsh = await doctor.execute({})
   check('M14 provider=dsh 且模型列表非空时 dshModel.ok=true', () => (
     vDsh.dependencies.dshModel.ok === true ? true : 'ok=' + vDsh.dependencies.dshModel.ok))
-  await call('POST', '/xiyoungtools/config', { body: { patch: { model: { provider: 'ollama' } } } })
+  await call('POST', '/auris-oculi/config', { body: { patch: { model: { provider: 'ollama' } } } })
   resetConfigCache()
   setDshLlm(null)
   _dshModelsCache.value = null
@@ -2894,6 +2926,111 @@ console.log('\n=== M8 diarize 人数来源：startDiarize 传 --count-source ===
     /resolveDiarizeCount\(options,\s*\{/.test(startBlock) ? true : '没有复用 resolveDiarizeCount'))
   check('M8 job.speakerConstraint.countSource 与来源一致', () => (
     /countSource:\s*count\.source/.test(startBlock) ? true : 'speakerConstraint 没记录来源'))
+}
+
+console.log('\n=== 数据目录命名迁移（0.40.0：xiyoungtools → auris-oculi）===')
+{
+  // paths.js 在 import 时读 DSH_HOME，所以迁移测试用子进程 + 独立 DSH_HOME 跑真实代码。
+  const migrateUrl = pathToFileURL(path.join(ROOT, 'src/core/migrate.js')).href
+  const runMigrate = (dshHome) => {
+    const code = [
+      'const { migrateLegacyHome, fixLegacyPathsInRecords } = await import(' + JSON.stringify(migrateUrl) + ')',
+      'migrateLegacyHome()',
+      'fixLegacyPathsInRecords()',
+    ].join('\n')
+    return spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+      env: { ...process.env, DSH_HOME: dshHome },
+      encoding: 'utf8',
+    })
+  }
+  const makeHome = (prefix) => mkdtempSync(path.join(tmpdir(), prefix))
+
+  // 1) 旧 xiyoungtools 存在、新目录不存在 → 整体迁移，labels 不丢，记录路径被修正
+  {
+    const base = makeHome('auris-oculi-migrate1-')
+    const oldDir = path.join(base, 'xiyoungtools')
+    mkdirSync(path.join(oldDir, 'labels'), { recursive: true })
+    mkdirSync(path.join(oldDir, 'clips', 'c1'), { recursive: true })
+    const labelsRaw = '[{"id":"keep-me","label":"催"}]'
+    writeFileSync(path.join(oldDir, 'labels', 'labels.json'), labelsRaw, 'utf8')
+    writeFileSync(path.join(oldDir, 'clips', 'c1', 'clip.json'),
+      JSON.stringify({ id: 'c1', source: path.join(oldDir, 'clips', 'c1', 'out.mp4') }), 'utf8')
+    const res = runMigrate(base)
+    const newDir = path.join(base, 'auris-oculi')
+    check('旧 xiyoungtools → 新 auris-oculi 迁移成功', () => (
+      res.status === 0 && existsSync(newDir) && !existsSync(oldDir)
+        ? true : `status=${res.status} new=${existsSync(newDir)} old=${existsSync(oldDir)} ${res.stderr || ''}`))
+    check('迁移保留 labels.json 且内容不变', () => {
+      const p = path.join(newDir, 'labels', 'labels.json')
+      if (!existsSync(p)) return 'labels.json 丢了'
+      return readFileSync(p, 'utf8') === labelsRaw ? true : 'labels 内容变了'
+    })
+    check('迁移后记录里的旧路径前缀改成 auris-oculi', () => {
+      const p = path.join(newDir, 'clips', 'c1', 'clip.json')
+      if (!existsSync(p)) return 'clip.json 丢了'
+      const rec = JSON.parse(readFileSync(p, 'utf8'))
+      return rec.source === path.join(newDir, 'clips', 'c1', 'out.mp4') ? true : 'source=' + rec.source
+    })
+    check('迁移日志写明 migrated', () => (
+      String(res.stdout || '').includes('migrated data from') ? true : 'stdout=' + res.stdout))
+  }
+
+  // 2) 新旧目录同时存在 → 不迁移、不删旧数据，只 warn
+  {
+    const base = makeHome('auris-oculi-migrate2-')
+    const oldDir = path.join(base, 'xiyoungtools')
+    const newDir = path.join(base, 'auris-oculi')
+    mkdirSync(path.join(oldDir, 'labels'), { recursive: true })
+    mkdirSync(path.join(newDir, 'labels'), { recursive: true })
+    writeFileSync(path.join(oldDir, 'labels', 'labels.json'), '[{"id":"old"}]', 'utf8')
+    writeFileSync(path.join(newDir, 'labels', 'labels.json'), '[{"id":"new"}]', 'utf8')
+    const res = runMigrate(base)
+    check('新旧目录都存在时保留两者（不删旧数据）', () => (
+      existsSync(oldDir) && existsSync(newDir)
+        && readFileSync(path.join(oldDir, 'labels', 'labels.json'), 'utf8') === '[{"id":"old"}]'
+        && readFileSync(path.join(newDir, 'labels', 'labels.json'), 'utf8') === '[{"id":"new"}]'
+        ? true : '旧目录或旧数据被动了'))
+    check('新旧目录都存在时给出警告且不报告迁移', () => (
+      String(res.stderr || '').includes('already exists')
+        && String(res.stderr || '').includes('kept untouched')
+        && !String(res.stdout || '').includes('migrated data from')
+        ? true : `stdout=${res.stdout} stderr=${res.stderr}`))
+  }
+
+  // 3) 更老的 xiyoung-toolbox → 新目录，记录里的旧前缀同样修正
+  {
+    const base = makeHome('auris-oculi-migrate3-')
+    const oldDir = path.join(base, 'xiyoung-toolbox')
+    mkdirSync(path.join(oldDir, 'labels'), { recursive: true })
+    mkdirSync(path.join(oldDir, 'clips', 'c2'), { recursive: true })
+    writeFileSync(path.join(oldDir, 'labels', 'labels.json'), '[{"id":"older"}]', 'utf8')
+    writeFileSync(path.join(oldDir, 'clips', 'c2', 'clip.json'),
+      JSON.stringify({ id: 'c2', source: path.join(oldDir, 'clips', 'c2', 'out.mp4') }), 'utf8')
+    const res = runMigrate(base)
+    const newDir = path.join(base, 'auris-oculi')
+    check('更老的 xiyoung-toolbox → 新 auris-oculi 迁移成功', () => (
+      res.status === 0 && existsSync(newDir) && !existsSync(oldDir)
+        ? true : `status=${res.status} ${res.stderr || ''}`))
+    check('xiyoung-toolbox 记录里的旧路径前缀也被修正', () => {
+      const rec = JSON.parse(readFileSync(path.join(newDir, 'clips', 'c2', 'clip.json'), 'utf8'))
+      return rec.source === path.join(newDir, 'clips', 'c2', 'out.mp4') ? true : 'source=' + rec.source
+    })
+  }
+
+  // 4) 两个旧目录都在、新目录不在 → 优先迁 xiyoungtools，另一个留着
+  {
+    const base = makeHome('auris-oculi-migrate4-')
+    mkdirSync(path.join(base, 'xiyoungtools', 'labels'), { recursive: true })
+    mkdirSync(path.join(base, 'xiyoung-toolbox', 'labels'), { recursive: true })
+    writeFileSync(path.join(base, 'xiyoungtools', 'labels', 'labels.json'), '[{"id":"from-xiyoungtools"}]', 'utf8')
+    writeFileSync(path.join(base, 'xiyoung-toolbox', 'labels', 'labels.json'), '[{"id":"from-older"}]', 'utf8')
+    runMigrate(base)
+    check('两个旧目录都在时优先迁移 xiyoungtools', () => (
+      existsSync(path.join(base, 'auris-oculi', 'labels', 'labels.json'))
+        && readFileSync(path.join(base, 'auris-oculi', 'labels', 'labels.json'), 'utf8').includes('from-xiyoungtools')
+        && existsSync(path.join(base, 'xiyoung-toolbox', 'labels', 'labels.json'))
+        ? true : '迁移优先级或保留旧目录不对'))
+  }
 }
 
 // 收拾临时目录

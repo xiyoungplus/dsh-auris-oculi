@@ -26,10 +26,10 @@ module.exports = function createLogCard(ctx) {
       try {
         // 四个任务家族一起拉，合并成一个列表，按创建时间倒序
         const [a, c, p, d] = await Promise.all([
-          api('/xiyoungtools/analyzes').catch(() => ({ analyzes: [] })),
-          api('/xiyoungtools/clips').catch(() => ({ clips: [] })),
-          api('/xiyoungtools/prosodies').catch(() => ({ prosodies: [] })),
-          api('/xiyoungtools/diarizes').catch(() => ({ diarizes: [] })),
+          api('/auris-oculi/analyzes').catch(() => ({ analyzes: [] })),
+          api('/auris-oculi/clips').catch(() => ({ clips: [] })),
+          api('/auris-oculi/prosodies').catch(() => ({ prosodies: [] })),
+          api('/auris-oculi/diarizes').catch(() => ({ diarizes: [] })),
         ])
         const rows = []
         for (const x of (a.analyzes || [])) rows.push(Object.assign({ __kind: 'analyze' }, x))

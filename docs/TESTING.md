@@ -101,7 +101,7 @@ python -c "import ast,glob; [ast.parse(open(f,encoding='utf-8').read()) for f in
 
 - **`scripts/test_requirements.py`**：2026-12-29 诊断已修复 fixture 缺 `state` 与无 testdata 时的误计失败；在带齐依赖的 venv 下当前全部通过（2026-12-30 复跑仍全部通过）。缺 `testdata/` 音频时相关用例按 SKIP，不再算失败。
 - **`testdata/` 不在仓库**（约 44 MB）：`regression_content_class.py` 依赖它；没有数据时相关用例跳过、脚本 exit 0，但 **`testdata/nonverbal` 与 `testdata/noise` 两个数据集都会 skip，实际没有跑内容分类回归**，不能把 exit 0 当作回归通过。`test_requirements.py` 中依赖音频的用例同样会跳过。
-- **缺标点模型 / `zhconv`**：`~/.dsh/xiyoungtools/models/punct-ct-transformer/`（`model.onnx` + `tokens.json`）或 `zhconv` 缺失时，转写后处理会降级为 `transcriptPostprocess.status = "degraded"` 并保留原转写，**不会中断分析**。`scripts/test_postprocess.py` 的主用例要求真实标点模型（断言 `status=applied`），缺模型时按设计降级会让主用例失败，属已知环境限制；降级分支由 mock 子用例覆盖。模型位置可用 `XIYOUNG_PUNCTUATION_DIR` 覆盖。另：该脚本的部分 mock 用例 patch 在 `prosody` facade 上而非 `auris.transcription`，模块拆分后 mock 不生效（既有测试缺陷，本轮未改测试）；判断后处理是否正常以真实模型下的主用例为准。
+- **缺标点模型 / `zhconv`**：`~/.dsh/auris-oculi/models/punct-ct-transformer/`（`model.onnx` + `tokens.json`）或 `zhconv` 缺失时，转写后处理会降级为 `transcriptPostprocess.status = "degraded"` 并保留原转写，**不会中断分析**。`scripts/test_postprocess.py` 的主用例要求真实标点模型（断言 `status=applied`），缺模型时按设计降级会让主用例失败，属已知环境限制；降级分支由 mock 子用例覆盖。模型位置可用 `XIYOUNG_PUNCTUATION_DIR` 覆盖。另：该脚本的部分 mock 用例 patch 在 `prosody` facade 上而非 `auris.transcription`，模块拆分后 mock 不生效（既有测试缺陷，本轮未改测试）；判断后处理是否正常以真实模型下的主用例为准。
 - **CAM++ 模型不在仓库**：`speaker_compare` 的 campplus 后端、E2E 的 `speaker_compare_campplus` 步骤与 `check_after_restart.py` 的 CAM++ 检查都需要真实 `.onnx` 模型（`XIYOUNG_SPEAKER_MODEL` 或插件 `models/`）；缺模型时该 E2E 步骤 SKIP、`check_after_restart` 对应项 FAIL，均为环境限制，不是回归。
 - **Python 可选依赖缺失**：`librosa`/`numpy`/`scipy` 是韵律分析必需；`sherpa-onnx` + SenseVoice 模型是转写后端之一；`openai-whisper` + 模型是另一转写后端；`resemblyzer` + `webrtcvad-wheels` 是声纹后端之一；`sherpa-onnx` + CAM++ `.onnx` 是更准的声纹后端。缺哪个，对应功能不可用或测试跳过，不是静默通过。
 - **外部程序缺失**：`ffmpeg`/`ffprobe` 是音视频工具必需；`yt-dlp` 仅下载 B 站/直链需要；Ollama 或远程模型仅画面理解/语义分析需要。
@@ -118,7 +118,7 @@ python -c "import ast,glob; [ast.parse(open(f,encoding='utf-8').read()) for f in
 | `npm run audit:market` | npm 发布清单/声明审计 |
 | `node scripts/test-client-build.mjs` | Client 构建一致性与渲染诊断 |
 | `python scripts/check_after_restart.py` | 重启后自检（编码/运行时修复/后端可用性）；2026-12-30 复跑 5/6（缺 CAM++ 模型），另有 1 项 WARN（无活 DSH，不算通过） |
-| 工具 `toolbox_doctor` / 路由 `GET /xiyoungtools/health` | 依赖、模型文件、磁盘占用体检 |
+| 工具 `toolbox_doctor` / 路由 `GET /auris-oculi/health` | 依赖、模型文件、磁盘占用体检 |
 
 ### 4.2 诊断任务报告（由诊断任务生成）
 

@@ -40,8 +40,8 @@ module.exports = function createReportCard(ctx) {
     const refreshHistory = async () => {
       try {
         const [a, b] = await Promise.all([
-          api('/xiyoungtools/analyzes').catch(() => ({ analyzes: [] })),
-          api('/xiyoungtools/jobs').catch(() => ({ jobs: [] }))
+          api('/auris-oculi/analyzes').catch(() => ({ analyzes: [] })),
+          api('/auris-oculi/jobs').catch(() => ({ jobs: [] }))
         ])
         // 新建的 analyze 任务都在 /analyzes 里，查询走 analyze 路径；
         // 只有旧 jobs 表里的遗留条目才走 bili 的 /report 路径。
@@ -68,7 +68,7 @@ module.exports = function createReportCard(ctx) {
 
     const poll = async (id, jobKind) => {
       try {
-        const endpoint = jobKind === 'local' ? '/xiyoungtools/analyze?id=' : '/xiyoungtools/job?id='
+        const endpoint = jobKind === 'local' ? '/auris-oculi/analyze?id=' : '/auris-oculi/job?id='
         const next = await api(endpoint + encodeURIComponent(id))
         if (!alive.current || activeId.current !== id) return
         const j = next.job || next
@@ -80,7 +80,7 @@ module.exports = function createReportCard(ctx) {
         }
         setBusy(false)
         if (j.status === 'done') {
-          const resEndpoint = jobKind === 'local' ? '/xiyoungtools/analyze-result?id=' : '/xiyoungtools/report?id='
+          const resEndpoint = jobKind === 'local' ? '/auris-oculi/analyze-result?id=' : '/auris-oculi/report?id='
           const res = await api(resEndpoint + encodeURIComponent(id))
           if (alive.current && activeId.current === id) setResult(Object.assign({ __kind: jobKind }, res))
         } else {
@@ -197,7 +197,7 @@ module.exports = function createReportCard(ctx) {
               }
             },
               h('img', {
-                src: '/xiyoungtools/sheet?id=' + encodeURIComponent(job ? job.id : '') + '&file=' + encodeURIComponent(s.file),
+                src: '/auris-oculi/sheet?id=' + encodeURIComponent(job ? job.id : '') + '&file=' + encodeURIComponent(s.file),
                 alt: s.range || s.file,
                 style: { width: '100%', display: 'block' },
                 loading: 'lazy'

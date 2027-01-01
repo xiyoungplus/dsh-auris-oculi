@@ -394,7 +394,7 @@ const prosodyAnalyzeTool = {
           lines.push('  …还有 ' + (anchorList.length - 8) + ' 个，见 anchors 字段')
         }
         lines.push('  注：unit_id + 秒数可用于回指原音频；used_flag=null 表示还没判定用没用上，')
-        lines.push('      不是「没用上」。回填用 POST /xiyoungtools/anchors-use。')
+        lines.push('      不是「没用上」。回填用 POST /auris-oculi/anchors-use。')
       }
 
       // 内容类型：一个明确结论，替代两个字段自己猜

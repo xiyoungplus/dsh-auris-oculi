@@ -15,17 +15,20 @@ def _sensevoice_dirs():
     """SenseVoice 模型候选目录（与 src/core/health.js 的 probeSenseVoiceModel 对齐）。
 
     2026-12-30（B4）：之前只查 ~/.dsh/speech-to-text/...；用户手动把模型
-    解压到 ~/.dsh/xiyoungtools/speech-to-text/... 时 doctor 认不出。
+    解压到数据目录下的 speech-to-text/... 时 doctor 认不出。
+    0.40.0 命名迁移：数据目录改为 ~/.dsh/auris-oculi，旧的 xiyoungtools 保留兼容。
     现在 JS 探测与 Python 实际转写都查这几处（XIYOUNG_SENSEVOICE_DIR 仍由
     find_sensevoice_model() 排在最前）：
       1. DSH_HOME/speech-to-text/...
-      2. DSH_HOME/xiyoungtools/speech-to-text/...
-      3. ~/.dsh/speech-to-text/...（旧位置兜底，DSH_HOME 被改过也兼容）
+      2. DSH_HOME/auris-oculi/speech-to-text/...（0.40.0 起的数据目录）
+      3. DSH_HOME/xiyoungtools/speech-to-text/...（旧数据目录，兼容一个版本）
+      4. ~/.dsh/speech-to-text/...（旧位置兜底，DSH_HOME 被改过也兼容）
     """
     home = os.path.expanduser("~")
     dsh = os.environ.get("DSH_HOME") or os.path.join(home, ".dsh")
     dirs = [
         os.path.join(dsh, "speech-to-text", "sensevoice", "models", "sensevoice-onnx"),
+        os.path.join(dsh, "auris-oculi", "speech-to-text", "sensevoice", "models", "sensevoice-onnx"),
         os.path.join(dsh, "xiyoungtools", "speech-to-text", "sensevoice", "models", "sensevoice-onnx"),
     ]
     legacy = os.path.join(home, ".dsh", "speech-to-text", "sensevoice", "models", "sensevoice-onnx")
@@ -562,8 +565,10 @@ def _postprocess_punct():
     import sherpa_onnx
     dirs = [os.environ.get("XIYOUNG_PUNCTUATION_DIR") or ""]
     # 显式路径优先，但缺失时仍查用户目录（doctor 与推理走同一顺序）。
-    dirs.append(os.path.join(os.environ.get("DSH_HOME") or os.path.expanduser("~/.dsh"),
-                             "xiyoungtools", "models", "punct-ct-transformer"))
+    # 0.40.0 起数据目录是 auris-oculi；旧 xiyoungtools 目录仍兜底（兼容一个版本）。
+    dsh_home = os.environ.get("DSH_HOME") or os.path.expanduser("~/.dsh")
+    dirs.append(os.path.join(dsh_home, "auris-oculi", "models", "punct-ct-transformer"))
+    dirs.append(os.path.join(dsh_home, "xiyoungtools", "models", "punct-ct-transformer"))
     for directory in dirs:
         model = os.path.join(directory, "model.onnx")
         if not os.path.isfile(model):

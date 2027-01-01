@@ -192,8 +192,8 @@ async function cachedDshModels() {
 /**
  * 枚举 DSH 里已配置的模型。
  *
- * canSeeImage 是关键：画面理解要视觉模型，语义分析只要文字模型。
- * 分开之后，用户配的「纯文字模型」也能用于语义那一半。
+ * canSeeImage 仍采集并随模型列表返回（能力探测 / 旧配置展示用）。
+ * B8 起 DSH 只用于文字语义分析，画面走 Ollama / OpenAI 兼容端点。
  */
 async function listDshModels() {
   if (!dshLlmAvailable()) return []
@@ -283,7 +283,7 @@ async function dshProviderId() {
 /**
  * 用 DSH 的模型生成一段文字（2026-11-29）。
  *
- * 只用于文字任务（语义分析）。画面照旧走 Ollama——
+ * 只用于文字任务（语义分析）。画面走 Ollama / OpenAI 兼容端点——
  * 把抽帧循环从 Python 搬到 JS 是另一次重构，不能和这件事混在一起。
  *
  * 返回 { ok, text, error, provider, model }
@@ -346,12 +346,12 @@ async function dshGenerate(prompt, options = {}) {
   }
   // 按角色选模型（2026-11-29）。
   //
-  // options.role 有两种：
+  // options.role：
   //   'text'   —— 语义分析这类纯文字任务，用 dshTextModel（没配就用 dshModel）
-  //   'vision' —— 画面理解，用 dshVisionModel（没配就用 dshModel）
+  //   'vision' —— 仅为兼容旧配置保留（B8 起 DSH 只做文字，画面不再走 DSH）
   //
   // 为什么分：语义分析只要文字能力，便宜的模型就够；
-  // 画面必须能看图片。用贵模型做纯文字活不划算。
+  // 画面帧不发给 DSH，视频/画面走 Ollama 或 OpenAI 兼容端点。
   const role = String(options.role || 'text')
   const fieldOf = role === 'vision' ? 'dshVisionModel' : 'dshTextModel'
   const byRole = String(cfg('model', fieldOf, '') || '')
@@ -360,22 +360,23 @@ async function dshGenerate(prompt, options = {}) {
   // provider 为空有两种可能，别混成一句「还没选模型」（2026-12-01）：
   //   一、用户没配 DSH 路由，该去配置页选；
   //   二、用户把 model.provider 选成了 ollama / openai，
-  //       语义分析和画面理解这两件事本来就不走 DSH，本实例上不可用。
+  //       语义分析本来就不走 DSH，本实例上不可用。
   // 第二种情况如果也报「还没选模型」，用户会一直去配置页找，找不到。
   if (!provider || !model) {
     const backend = String(cfg('model', 'provider', 'ollama') || 'ollama').trim()
     if (!provider && backend && backend !== 'dsh') {
       return {
         ok: false,
-        error: '当前后端是 ' + backend + '，语义分析和画面理解要走 DSH 模型服务；'
-          + '请把「模型后端」切到 DSH 再选一个模型（配置页 → 模型服务）。',
+        error: '当前后端是 ' + backend + '，语义分析要走 DSH 模型服务；'
+          + '视频/画面请用 Ollama 或 OpenAI 兼容端点。'
+          + '要跑语义分析请把「模型后端」切到 DSH 再选一个模型（配置页 → 模型服务）。',
         text: null,
       }
     }
     return {
       ok: false,
       error: role === 'vision'
-        ? '还没选「画面理解」用的模型（配置页 → 模型服务）'
+        ? '「画面理解」的 DSH 模型已停用；视频/画面请用 Ollama 或 OpenAI 兼容端点（配置页 → 模型服务）'
         : '还没选「语义分析」用的模型（配置页 → 模型服务）',
       text: null,
     }

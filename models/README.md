@@ -42,7 +42,7 @@ pip install sherpa-onnx
 1. 配置里的 `speaker.modelPath`
 2. **本目录**（`models/`）
 3. `datasets/speaker-models/`（工作区上一级或上两级）
-4. `~/.dsh/xiyoungtools/speaker-models/`
+4. `~/.dsh/auris-oculi/speaker-models/`（0.40.0 改名前的 `~/.dsh/xiyoungtools/speaker-models/` 仍作为兼容兜底查一次）
 
 优先选中文模型（文件名含 `zh-cn`），其次 `3dspeaker`，最后任意 `.onnx`。
 

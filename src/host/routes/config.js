@@ -269,10 +269,10 @@ export function registerConfigRoutes(register) {
   // 模型能力探测路由（2026-11-29）
   //
   // 三个端点：
-  //   GET  /xiyoungtools/model-probe          查缓存 + 进行中的进度
-  //   POST /xiyoungtools/model-probe          开始探测
+  //   GET  /auris-oculi/model-probe          查缓存 + 进行中的进度
+  //   POST /auris-oculi/model-probe          开始探测
   //        body: { provider?, model? }  给一个 → 只测它；不给 → 测全部
-  //   POST /xiyoungtools/model-probe/cancel   停止
+  //   POST /auris-oculi/model-probe/cancel   停止
   //
   // 「测全部」会消耗 token（171 个 × 约 1400 字），所以前端要二次确认。
   // ---------------------------------------------------------------------

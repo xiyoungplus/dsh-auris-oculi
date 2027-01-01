@@ -114,7 +114,7 @@ module.exports = function createEnvCard(ctx) {
         affects: '转写后处理（简体 + 标点；缺它原转写仍可用，回执会标明降级）',
         mode: 'download',
         model: 'punct',
-        how: '点下载（约 280 MB，ModelScope 源：model.onnx + tokens.json），装到 DSH_HOME/xiyoungtools/models/punct-ct-transformer'
+        how: '点下载（约 280 MB，ModelScope 源：model.onnx + tokens.json），装到 DSH_HOME/auris-oculi/models/punct-ct-transformer'
           + (health.dshHome ? '（当前 DSH_HOME = ' + health.dshHome + '）' : '')
       })
       items.push({
@@ -175,7 +175,7 @@ module.exports = function createEnvCard(ctx) {
       setErr('')
       setLog(['正在安装 ' + item.name + '…'])
       try {
-        const res = await api('/xiyoungtools/install-deps', {
+        const res = await api('/auris-oculi/install-deps', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ packages: item.packages })
@@ -204,7 +204,7 @@ module.exports = function createEnvCard(ctx) {
       setErr('')
       setLog(['开始下载 ' + item.name + '…'])
       try {
-        const res = await api('/xiyoungtools/download-models', {
+        const res = await api('/auris-oculi/download-models', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ model: item.model })

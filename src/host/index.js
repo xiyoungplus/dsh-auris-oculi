@@ -6,6 +6,7 @@
  */
 import { mkdirSync } from 'node:fs'
 import { name, inject } from '../contracts/plugin.js'
+import { CANONICAL_ROUTE_PREFIX, LEGACY_ROUTE_PREFIX } from '../contracts/routes.js'
 import { configureModelServices } from '../core/models.js'
 import { migrateLegacyHome, fixLegacyPathsInRecords } from '../core/migrate.js'
 import { WORK_ROOT, CLIP_ROOT, PROSODY_ROOT, LABEL_ROOT, DIARIZE_ROOT, ANALYZE_ROOT } from '../core/paths.js'
@@ -84,9 +85,32 @@ export function apply(ctx) {
   loadAnalyzes()
   loadDiarizes()
 
+  // 0.40.0 起路由前缀从 /xiyoungtools 改为 /auris-oculi。旧前缀保留一个版本的
+  // 兼容别名：每条 canonical 路由都额外挂一条 exact 的旧路径，新路径优先，
+  // 旧路径仍可调用（deprecated，下个版本移除）。两条都由 ctx.effect 清理。
   const register = (routePath, handler, label) => {
-    const dispose = webServer.register({ kind: 'exact', path: routePath, handler })
-    if (typeof ctx.effect === 'function') ctx.effect(() => dispose, label)
+    const mount = (p, mountedHandler, effectLabel) => {
+      const dispose = webServer.register({ kind: 'exact', path: p, handler: mountedHandler })
+      if (typeof ctx.effect === 'function') ctx.effect(() => dispose, effectLabel)
+    }
+    mount(routePath, handler, label)
+    if (typeof routePath === 'string' && routePath.startsWith(CANONICAL_ROUTE_PREFIX + '/')) {
+      const legacyPath = LEGACY_ROUTE_PREFIX + routePath.slice(CANONICAL_ROUTE_PREFIX.length)
+      // 旧别名响应带 deprecation 头，提示调用方迁到新前缀；
+      // 只有 legacy 路径设置，新路由响应不加。mock res 没有 setHeader 时跳过。
+      const legacyHandler = (req, res) => {
+        try {
+          if (res && typeof res.setHeader === 'function') {
+            res.setHeader('Deprecation', 'true')
+            res.setHeader('X-Auris-Deprecated', 'use /auris-oculi/*')
+          }
+        } catch {
+          /* 头只是提示，失败不影响路由本身 */
+        }
+        return handler(req, res)
+      }
+      mount(legacyPath, legacyHandler, (label || 'route') + ' (legacy alias)')
+    }
   }
 
   registerConfigRoutes(register)

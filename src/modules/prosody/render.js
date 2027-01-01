@@ -333,8 +333,8 @@ function prosodyToolResult(job, includeCurves, curveStep = 1, includeRawSpeaker 
     })(),
     anchorsHint: ((data && Array.isArray(data.anchors) && data.anchors.length)
       || (summary && Array.isArray(summary.anchors) && summary.anchors.length))
-      ? '生成后可用 POST /xiyoungtools/anchors-use { prosodyId, unit_ids } 回填 used_flag；'
-        + 'GET /xiyoungtools/anchors?id=<prosodyId> 读回带 used_flag 的锚点表（未回填仍是 null）'
+      ? '生成后可用 POST /auris-oculi/anchors-use { prosodyId, unit_ids } 回填 used_flag；'
+        + 'GET /auris-oculi/anchors?id=<prosodyId> 读回带 used_flag 的锚点表（未回填仍是 null）'
       : null,
     // 统一裁决：解决 musicLike / suspectedNonSpeech 指方向相反时谁算数的问题
     contentClass: (data && (data.contentClass || (data.summary && data.summary.contentClass))) || null,

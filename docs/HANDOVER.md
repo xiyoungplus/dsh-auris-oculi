@@ -5,6 +5,8 @@
 >
 > 0.32.5 已完成结构切分：文中提到的 `index.js` / `client.js` / `lib/prosody.py` 是**当时**的实现文件，现已分别拆到 `src/`、`src/client/`（构建出 `client.js`）、`lib/auris/`（`prosody.py` 为 facade），见 [架构说明](architecture.md)。文中「36 条路由 / 7 个分组 / 51 个配置项」等也是当时数字，当前为 39 条路由 / 8 个分组 / 53 个配置项。
 >
+> 0.40.0 命名迁移：插件 `name`、路由前缀、数据目录都改为新名（`dsh-auris-oculi`、`/auris-oculi/*`、`~/.dsh/auris-oculi/`），旧路由 `/xiyoungtools/*` 保留一版 deprecated 兼容别名，旧数据目录首次启动自动迁移，`XIYOUNG_*` 环境变量不改名。本文里出现的 `/xiyoungtools/*` 与 `~/.dsh/xiyoungtools/` 多为当时名称；当前口径见 [CHANGELOG](../CHANGELOG.md) 的 0.40.0「品牌与路径迁移」与 [CONFIG](CONFIG.md)。
+>
 > 交接日期：2026-11-29
 > 当时版本：**0.26.0**（semantic-first 分支）
 > 上一位负责人：lead（AI agent）
@@ -129,7 +131,7 @@ node scripts/test-envcard.mjs                   # 安装卡片
 ### 用户数据（不要手动改）
 
 ```text
-%USERPROFILE%\.dsh\xiyoungtools\
+%USERPROFILE%\.dsh\auris-oculi\
 ├── config.json      用户配置（可删，删了回默认）
 ├── runs\            视频分析任务
 ├── clips\           截取任务
@@ -143,6 +145,8 @@ node scripts/test-envcard.mjs                   # 安装卡片
 ```
 
 ⚠️ `labels\labels.json` 是用户长期手工标注的样本，**不可再生**。打包时会被包含，任何清理逻辑都跳过了它。
+
+> 0.40.0 起数据目录是 `~/.dsh/auris-oculi/`（0.20.2 改名时仍叫 `xiyoungtools`）。首次启动若新目录不存在，会自动把旧的 `~/.dsh/xiyoungtools/`（或更早的 `~/.dsh/xiyoung-toolbox/`）整体搬过来；新旧并存时保留旧数据并警告。详见 [CHANGELOG](../CHANGELOG.md) 的 0.40.0「品牌与路径迁移」。
 
 ### 文件结构
 
@@ -238,7 +242,7 @@ sys.path.insert(0, HERE)   # import prosody
 
 `_status` 工具已全部合并进 `toolbox_job({ id })`，按 id 自动判断类型。
 
-### 路由（36 条，都在 `/xiyoungtools/` 下）
+### 路由（36 条，都在 `/auris-oculi/` 下）
 
 配置类：`models` `config` `health`
 视频：`analyze` `analyze-result` `analyzes` `video-watch` `cancel` `job` `jobs` `report` `sheet` `file`
@@ -251,8 +255,8 @@ sys.path.insert(0, HERE)   # import prosody
 **已删**：批量（`batch*`）、聚类（`cluster*`）、评测（`bench*`）、
 笔记类（`labels` / `label-*`）——对应已砍的工具。
 
-> ⚠️ `client.js` 里仍残留对已删路由的调用（`/xiyoungtools/batch`、
-> `/xiyoungtools/cluster` 等），这些是死引用，界面上不再暴露入口。
+> ⚠️ `client.js` 里仍残留对已删路由的调用（`/auris-oculi/batch`、
+> `/auris-oculi/cluster` 等），这些是死引用，界面上不再暴露入口。
 > 清理时注意不要误删仍在用的路由。
 
 ### 界面（3 个主 tab + 5 个音频子标签）
@@ -430,11 +434,13 @@ DSH 模型只用于文字：`dshTextModel`（语义，留空走 `dshModel`）。
 
 ## 改名的兼容性决定
 
-插件原名 `xiyoungtools`，0.20.2 起改为 **`dsh-auris-oculi`**。
+插件原名 `xiyoungtools`，0.20.2 起对外名改为 **`dsh-auris-oculi`**。
 
-但有三类东西**故意没有跟着改**。这不是遗漏，是为了不破坏已有数据：
+### 0.20.2 当时故意没改的（历史）
 
-| 保留什么 | 现在还是 | 为什么不能改 |
+当时有三类东西**故意没有跟着改**。这不是遗漏，是为了不破坏已有数据：
+
+| 保留什么 | 0.20.2 时还是 | 为什么当时不能改 |
 |---|---|---|
 | 数据目录 | `~/.dsh/xiyoungtools/` | 里面有 **1212 条不可再生标注**。改了路径，用户的 `labels.json` 就找不到了 |
 | 路由前缀 | `/xiyoungtools/*` | `client.js` 有 50 处引用，`index.js` 有若干处。改了要动大量处，而且对用户没有任何好处 |
@@ -447,15 +453,28 @@ DSH 模型只用于文字：`dshTextModel`（语义，留空走 `dshModel`）。
 - 界面显示名：`Auris Oculi 感知工具箱`
 - 所有文档标题
 
+### 0.40.0 命名迁移（当前口径）
+
+0.40.0 把这笔账结了，原则是**先迁移、再改名**：
+
+| 项 | 0.40.0 起 | 兼容做法 |
+|---|---|---|
+| 插件导出 `name` | `dsh-auris-oculi` | 与包名、client 模块 id 一致 |
+| 路由前缀 | `/auris-oculi/*` | 旧 `/xiyoungtools/*` 保留一版 deprecated 兼容别名，下个版本移除 |
+| 数据目录 | `~/.dsh/auris-oculi/` | 首次启动自动迁移 `~/.dsh/xiyoungtools/` 与更早的 `~/.dsh/xiyoung-toolbox/`；新旧并存时保留旧数据并警告 |
+| 环境变量 | `XIYOUNG_*` 不变 | `XIYOUNG_CONFIG` 等继续可用，不引入 `AURIS_*` |
+
+实现位置：`src/core/migrate.js`（目录迁移 + 任务记录里的旧路径前缀改写）、`src/core/paths.js`（`AURIS_HOME` 指向新目录，`TOOLBOX_HOME` 导出名保留）、`src/contracts/routes.js`（`CANONICAL_ROUTE_PREFIX` / `LEGACY_ROUTE_PREFIX`）。
+
 ### 以后要改的注意事项
 
-如果将来真要统一命名，必须**先做数据迁移**：
+如果将来还要统一命名，必须**先做数据迁移**：
 
-1. 读旧目录 `~/.dsh/xiyoungtools/`，把内容搬到新目录
+1. 读旧目录，把内容搬到新目录
 2. 确认搬完再删旧目录
 3. 环境变量要保留一段时间的双读（新键优先，旧键兜底）
 
-**绝对不能只改路径不迁移** —— 那等于删了用户的数据。
+**绝对不能只改路径不迁移** —— 那等于删了用户的数据。0.40.0 的目录迁移照这个原则做：只搬一次，搬之前先看新目录是否已存在，并存时宁可不搬也不删。
 
 ---
 
@@ -540,7 +559,7 @@ const [busy, setBusy] = useState(false)
 `index.js` 的改动必须重启 DSH 才生效，但重启会打断当前会话。更稳的顺序：
 
 1. 先跑 `node scripts/test-host.mjs`（进程外、隔离目录，直接打真实路由函数）
-2. 确认通过后再重启，重启后手动打一次 `/xiyoungtools/health` 和 `toolbox_analyze`
+2. 确认通过后再重启，重启后手动打一次 `/auris-oculi/health` 和 `toolbox_analyze`
 
 只靠重启验证的话，一次失败就得再来一轮，很慢。
 

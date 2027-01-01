@@ -26,7 +26,7 @@ module.exports = function createConfigCard(ctx) {
     // 拉探测缓存
     const loadProbe = async () => {
       try {
-        const d = await api('/xiyoungtools/model-probe')
+        const d = await api('/auris-oculi/model-probe')
         setProbeState(d)
         return d
       } catch {
@@ -39,7 +39,7 @@ module.exports = function createConfigCard(ctx) {
       setProbing('one')
       setProbeMsg('正在检测 ' + model + '…')
       try {
-        const d = await api('/xiyoungtools/model-probe', {
+        const d = await api('/auris-oculi/model-probe', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ provider, model }),
@@ -71,7 +71,7 @@ module.exports = function createConfigCard(ctx) {
       setProbing('all')
       setProbeMsg('正在检测全部…')
       try {
-        const d = await api('/xiyoungtools/model-probe', {
+        const d = await api('/auris-oculi/model-probe', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({}),
@@ -144,7 +144,7 @@ module.exports = function createConfigCard(ctx) {
 
     const load = async () => {
       try {
-        const res = await api('/xiyoungtools/config')
+        const res = await api('/auris-oculi/config')
         if (alive.current) setData(res)
       } catch (err) {
         if (alive.current) setError(String(err && err.message ? err.message : err))
@@ -154,7 +154,7 @@ module.exports = function createConfigCard(ctx) {
     const scanModels = async () => {
       setScanning(true)
       try {
-        const res = await api('/xiyoungtools/models')
+        const res = await api('/auris-oculi/models')
         if (alive.current) setModels(res)
       } catch (err) {
         if (alive.current) setModels({ ok: false, models: [], error: String(err && err.message ? err.message : err) })
@@ -178,7 +178,7 @@ module.exports = function createConfigCard(ctx) {
     const save = async (patch, okNote) => {
       setBusy(true); setError(''); setNote('')
       try {
-        const res = await api('/xiyoungtools/config', {
+        const res = await api('/auris-oculi/config', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ patch })
@@ -203,7 +203,7 @@ module.exports = function createConfigCard(ctx) {
     const applyPreset = async (key) => {
       setBusy(true); setError(''); setNote('')
       try {
-        const res = await api('/xiyoungtools/config', {
+        const res = await api('/auris-oculi/config', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ preset: key })
@@ -224,7 +224,7 @@ module.exports = function createConfigCard(ctx) {
     const reset = async () => {
       setBusy(true); setError(''); setNote('')
       try {
-        await api('/xiyoungtools/config', {
+        await api('/auris-oculi/config', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ reset: true })

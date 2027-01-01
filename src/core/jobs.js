@@ -406,7 +406,7 @@ function startJob(input, options) {
   if (options.duration !== undefined && options.duration !== null && String(options.duration).trim() !== '') {
     args.push('--duration', String(options.duration).trim())
   }
-  // 2026-11-27 补丁（社区贡献）：跨任务下载缓存。默认落到 $DSH_HOME/xiyoungtools/cache/video，
+  // 2026-11-27 补丁（社区贡献）：跨任务下载缓存。默认落到 $DSH_HOME/auris-oculi/cache/video，
   // 同一视频看第二段时按「视频id + 短边 + 时间段」命中，不再重下整条。
   const cacheDir = options.cacheDir
     ? String(options.cacheDir)

@@ -9,7 +9,7 @@
 | `constants.js` | 面板 id（`PANEL_ID`）与 localStorage 键（保留旧前缀） |
 | `styles.js` | 主题颜色变量 `C` 与内联样式表 `S` |
 | `storage.js` | localStorage 读写（不可用时静默降级） |
-| `api.js` | `/xiyoungtools/*` 接口的薄封装（非 2xx 抛错） |
+| `api.js` | `/auris-oculi/*` 接口的薄封装（非 2xx 抛错）；旧前缀 `/xiyoungtools/*` 仅 0.40.0 一版 deprecated 兼容别名 |
 | `utils.js` | 展示辅助：URL 缩写、状态颜色/文案、时间、字节、时钟 |
 | `components/ToolboxIcon.js` | 工具箱图标（内联 SVG） |
 | `components/ClipCard.js` | 音频页 · 截取 |

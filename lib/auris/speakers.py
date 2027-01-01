@@ -105,7 +105,8 @@ def _campplus_model_path():
         # 开发时常见的位置：工作区上一级或上两级下的 datasets/speaker-models
         os.path.join(root, "..", "datasets", "speaker-models"),
         os.path.join(root, "..", "..", "datasets", "speaker-models"),
-        # 用户数据目录
+        # 用户数据目录（0.40.0 起 auris-oculi；旧 xiyoungtools 兼容一个版本）
+        os.path.join(home, "auris-oculi", "speaker-models"),
         os.path.join(home, "xiyoungtools", "speaker-models"),
     ]
     for d in candidates:

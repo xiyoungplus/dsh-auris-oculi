@@ -254,7 +254,7 @@ CASIA 实测里 `liuchanhg` 与 `zhaoquanyin` 之间就有 0.717，比前者自�
 - 声纹/分人：`sherpa_onnx`、`zhconv`、声纹嵌入（Resemblyzer / CAM++）、CAM++ 模型、pyannote bundle。
 - 模型服务：Ollama 与本地视觉模型按当前 `model.provider` 标为「可选」——DSH 仅做文字语义分析、OpenAI 兼容端点走远端时，不再一律提示缺本地画面模型。
 
-顶部状态区分「全部就绪」与「核心就绪 · N 项可选」；缺可选后端时不会误报全部就绪。模型路径提示按 `DSH_HOME` 显示（如 `DSH_HOME/xiyoungtools/models/punct-ct-transformer`），不再写死 `~/.dsh`。
+顶部状态区分「全部就绪」与「核心就绪 · N 项可选」；缺可选后端时不会误报全部就绪。模型路径提示按 `DSH_HOME` 显示（如 `DSH_HOME/auris-oculi/models/punct-ct-transformer`），不再写死 `~/.dsh`。
 
 ### 缓存（在「运行」标签页）
 

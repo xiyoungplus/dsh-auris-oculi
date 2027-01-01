@@ -139,7 +139,7 @@ toolbox_analyze({ source: "movie.mp4", only: "audio", soundMap: true })
 
 **值得先看 / 参考区间**：`highlights[]` 按偏离参考区间中点的程度排序，不是异常诊断；`why` 给出参考区间（启发式，不是诊断阈值）和实际值。只有值超出区间时才写“低于/高于参考区间”，区间内写“位于参考区间内、偏低侧/偏高侧”，不再用“语调平/声音偏低/很稳”这类结论词。音域亮点带 `localPitch`（局部滑移计数/方向/最大半音），`detail:"full"` 回执同时显示 `why` 和局部滑移；完整时间点仍在 `pitchGlides`。
 
-**结果复用（P2）**：默认对**同一条本地文件（同路径、内容未变）、同一组有效参数、同一 `prosody.py` 脚本、同一 Python/依赖版本与模型文件状态**的结果做复用，不重跑 Python；回执 `reused: true` 并带 `reuseKey`（内容安全键）和 `reuseFromJob`（来源任务）。`reuse: false` 强制重新分析；换文件内容、区间/语言/f0/变化阈值、compare/baseline、脚本或模型条件会自动失效。compare/baseline 没有本地内容指纹时宁可不复用。`semantic:true` 的语言模型分析是独立步骤，仍按需执行。复用仍创建新的 `prosodyId` 目录，复制 `prosody.json`/`prosody.md`/`transcript.raw.json`/`anchors.json`，不把旧 id 冒充当新任务。索引在 `$DSH_HOME/xiyoungtools/cache/prosody/reuse-index.json`（`XIYOUNG_PROSODY_CACHE_DIR` 可改），旧任务被 `toolbox_cache_clean` 删除后失效条目会被修剪。`prosody_analyze` 的直链/ B 站链接不按 URL 文本复用（先下载到本地）；`toolbox_analyze` 下载后的实际文件可按内容命中声音侧复用，回执 `audioReused`/`audio.reused` 标出来源。换模型或参数若指纹未覆盖，仍可显式 `reuse:false` 强制重算。
+**结果复用（P2）**：默认对**同一条本地文件（同路径、内容未变）、同一组有效参数、同一 `prosody.py` 脚本、同一 Python/依赖版本与模型文件状态**的结果做复用，不重跑 Python；回执 `reused: true` 并带 `reuseKey`（内容安全键）和 `reuseFromJob`（来源任务）。`reuse: false` 强制重新分析；换文件内容、区间/语言/f0/变化阈值、compare/baseline、脚本或模型条件会自动失效。compare/baseline 没有本地内容指纹时宁可不复用。`semantic:true` 的语言模型分析是独立步骤，仍按需执行。复用仍创建新的 `prosodyId` 目录，复制 `prosody.json`/`prosody.md`/`transcript.raw.json`/`anchors.json`，不把旧 id 冒充当新任务。索引在 `$DSH_HOME/auris-oculi/cache/prosody/reuse-index.json`（`XIYOUNG_PROSODY_CACHE_DIR` 可改），旧任务被 `toolbox_cache_clean` 删除后失效条目会被修剪。`prosody_analyze` 的直链/ B 站链接不按 URL 文本复用（先下载到本地）；`toolbox_analyze` 下载后的实际文件可按内容命中声音侧复用，回执 `audioReused`/`audio.reused` 标出来源。换模型或参数若指纹未覆盖，仍可显式 `reuse:false` 强制重算。
 
 **同时会做**：转写（SenseVoice / Whisper，按 `audio.transcribeBackend`）、变化点检测、内容类型判断（含非言语）、说话人嵌入。
 
@@ -202,10 +202,10 @@ Whisper 模型名由 `audio.whisperModel` 配（small/medium/large-v3，默认 m
 **标记用过的单元**
 
 ```
-POST /xiyoungtools/anchors-use
+POST /auris-oculi/anchors-use
   { prosodyId: "2026...", unit_ids: ["u1", "u3"] }
 
-GET /xiyoungtools/anchors?id=2026...
+GET /auris-oculi/anchors?id=2026...
   -> { anchors: [...], marked: 2, unjudged: 16 }
 ```
 
@@ -332,7 +332,7 @@ pyannote 候选成功时还会返回 `overlaps[]`（和 `overlapCount`）：不�
 | `pairSpan` | 所有窗两两相似度的分布宽度（窄 = 分不开）|
 | `caveats` | 不可信时逐条说原因 |
 
-**直接结果路由 `GET /xiyoungtools/diarize-result?id=…` 只供诊断**：不可信的会话输出不因
+**直接结果路由 `GET /auris-oculi/diarize-result?id=…` 只供诊断**：不可信的会话输出不因
 换路由重新出现；诊断里的原始候选也标 `needs_review` 而不是已核实。`diarization.md`
 和旧产物是参考记录，不当最终结论。默认不变，旧结果在重新读取时同样受新规则约束。
 

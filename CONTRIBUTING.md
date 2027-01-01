@@ -125,17 +125,20 @@ python -c "import ast,glob; [ast.parse(open(f,encoding='utf-8').read()) for f in
 
 ---
 
-### 改名后为什么有些名字没变
+### 命名：哪些已改、哪些还留着旧名
 
-插件叫 `dsh-auris-oculi`，但你会看到 `XIYOUNG_*` 环境变量、
-`/xiyoungtools/*` 路由、`~/.dsh/xiyoungtools/` 数据目录。
+0.40.0 起插件叫 `dsh-auris-oculi`，对外标识统一为新名：
 
-**这些是刻意保留的**：
-- 数据目录里有用户不可再生的标注，改路径等于删数据
-- 路由和工具名被前端和调用方写死
-- 环境变量在用户的 `config.json` 里
+- 插件导出 `name` = `dsh-auris-oculi`
+- 路由前缀 `/auris-oculi/*`（旧 `/xiyoungtools/*` 保留一版 deprecated 兼容别名，**新代码一律用新前缀**）
+- 数据目录 `~/.dsh/auris-oculi/`（首次启动自动迁移旧目录，迁移逻辑见 `src/core/migrate.js`）
+- 文档里的当前示例都用新名
 
-**不要「顺手」把它们改统一**，那会破坏兼容性。详见 `docs/HANDOVER.md`。
+**长期保留旧名的只有 `XIYOUNG_*` 环境变量**（含 `XIYOUNG_CONFIG`、`XIYOUNG_MODEL_*`、`XIYOUNG_FFMPEG` 等）。
+它们出现在用户 `config.json` 与 Python 侧约定里，0.40.0 不改名，也不引入 `AURIS_*`。
+旧路由别名和旧目录读取兜底只是**一版**的过渡兼容，不在此列。
+
+写代码时不要「顺手」把环境变量也改掉，那会让现有配置全部失效。路由别名只保留一版，别在新代码里继续用旧前缀。详见 `docs/HANDOVER.md` 的「改名的兼容性决定」。
 
 ---
 
@@ -163,16 +166,16 @@ if (semitoneRange > 18) { ... }
 
 | 保留 | 原因 |
 |---|---|
-| `XIYOUNG_*` 环境变量 | 用户的 `config.json` 在用 |
-| `~/.dsh/xiyoungtools/` | 里面有 **1212 条不可再生的标注** |
+| `XIYOUNG_*` 环境变量 | 用户的 `config.json` 在用（0.40.0 起仍不改名） |
 | `toolbox_*` 工具名 | 调用方写死了 |
-| `/xiyoungtools/*` 路由 | `client.js` 有 50 处引用（含已删工具的残留调用） |
+| `~/.dsh/xiyoungtools/` 的读取兜底 | 0.40.0 迁移后的旧目录仍要能识别（模型、声纹兜底查一次；数据目录本身搬到 `~/.dsh/auris-oculi/`） |
+| `/xiyoungtools/*` 兼容别名 | 0.40.0 起只是 deprecated 别名，一版后移除；新代码用 `/auris-oculi/*` |
 
-改名只改「对外标识」（包名、插件 id、显示名）。
+改名只改「对外标识」（包名、插件 id、显示名）。0.40.0 的迁移清单与迁移策略见 `docs/HANDOVER.md`。
 
 ### 不许碰 labels.json
 
-`~/.dsh/xiyoungtools/labels/labels.json` 是唯一不可再生的数据。
+`~/.dsh/auris-oculi/labels/labels.json` 是唯一不可再生的数据。
 
 任何清理逻辑都要跳过它，`test-host.mjs` 有断言检查这一点。
 `writeLabels()` 每次写之前会自动存一份 `labels.bak.json`。

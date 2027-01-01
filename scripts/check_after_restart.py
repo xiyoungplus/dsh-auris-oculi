@@ -226,7 +226,7 @@ if ports:
         if found_ok:
             break
         try:
-            url = "http://127.0.0.1:%s/xiyoungtools/health" % port
+            url = "http://127.0.0.1:%s/auris-oculi/health" % port
             with urllib.request.urlopen(url, timeout=5) as r:
                 if r.status != 200:
                     failed_ports.append((port, "HTTP %d" % r.status))
@@ -255,7 +255,7 @@ if ports:
             bits.append("需要鉴权: " + ", ".join("%s(%d)" % p for p in auth_ports))
         if failed_ports:
             bits.append("其他: " + ", ".join("%s(%s)" % p for p in failed_ports))
-        warn("活实例未验证", "扫到的端口里没有 /xiyoungtools/health 返回 200；" + "；".join(bits))
+        warn("活实例未验证", "扫到的端口里没有 /auris-oculi/health 返回 200；" + "；".join(bits))
         print("        这不一定说明插件坏了：可能是插件跑在另一个")
         print("        DSH 实例上、或该实例的监听进程不是本脚本能枚举到的")
         print("        （手机端 / 反向代理 / 独立端口段都可能这样）。")

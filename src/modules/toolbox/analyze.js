@@ -528,7 +528,7 @@ function readAnalyzeImage(job) {
  * 拼图一直生成在 video/sheets/ 下，manifest 也一直在，但结果里
  * 从来没返回过——等于「眼睛的产物只有文字报告，图被丢在目录里」。
  * 这里把 manifest 转成 [{ file, range, frames:[{time, frame}] }]，
- * 前端和 agent 都能按 file 拼 /xiyoungtools/sheet 的 URL。
+ * 前端和 agent 都能按 file 拼 /auris-oculi/sheet 的 URL。
  */
 /**
  * 读画面活跃度（liveness.json，2026-12-05 起由 video_watch.py 落盘）。

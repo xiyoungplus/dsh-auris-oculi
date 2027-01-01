@@ -330,7 +330,7 @@ await step('client_test_build', async () => {
 
 await step('apply_mock_ctx_routes', async () => {
   const host = await import(pathToFileURL(path.join(ROOT, 'src', 'host', 'index.js')).href)
-  const { ROUTES } = await import(pathToFileURL(path.join(ROOT, 'src', 'contracts', 'routes.js')).href)
+  const { ROUTES, CANONICAL_ROUTE_PREFIX, LEGACY_ROUTE_PREFIX } = await import(pathToFileURL(path.join(ROOT, 'src', 'contracts', 'routes.js')).href)
   const routes = new Map()
   const registeredTools = []
   const effects = []
@@ -381,17 +381,17 @@ await step('apply_mock_ctx_routes', async () => {
     end(body) { this.body = body ? String(body) : '' },
   })
 
-  // GET /xiyoungtools/health
+  // GET /auris-oculi/health
   const healthRes = mockRes()
   await routes.get(ROUTES.health)({ method: 'GET', headers: {} }, healthRes)
   const health = JSON.parse(healthRes.body || '{}')
 
-  // GET /xiyoungtools/config
+  // GET /auris-oculi/config
   const configRes = mockRes()
   await routes.get(ROUTES.config)({ method: 'GET', headers: {} }, configRes)
   const cfg = JSON.parse(configRes.body || '{}')
 
-  // POST /xiyoungtools/config —— 非法字段应 400（不写盘）
+  // POST /auris-oculi/config —— 非法字段应 400（不写盘）
   const badReq = Readable.from([Buffer.from(JSON.stringify({ patch: { audio: { notAField: 1 } } }))])
   badReq.method = 'POST'
   badReq.headers = { 'content-type': 'application/json', origin: 'http://127.0.0.1:1' }
@@ -401,6 +401,10 @@ await step('apply_mock_ctx_routes', async () => {
   // 先把注册结果记下来：触发 effect 时，路由的 disposer 会把 routes 里的条目删掉。
   const routeCount = routes.size
   const missingRoutes = Object.keys(ROUTES).filter((k) => !routes.has(ROUTES[k]))
+  const expectedRouteCount = Object.keys(ROUTES).length * 2
+  const missingLegacyRoutes = Object.keys(ROUTES)
+    .map((k) => LEGACY_ROUTE_PREFIX + ROUTES[k].slice(CANONICAL_ROUTE_PREFIX.length))
+    .filter((p) => !routes.has(p))
   const toolsAtRegister = registeredTools.slice()
 
   // 触发所有 effect：每个 fn() 返回 disposer（或无返回值），再调用 disposer。
@@ -418,8 +422,9 @@ await step('apply_mock_ctx_routes', async () => {
 
   return {
     routeCount,
-    expectedRouteCount: Object.keys(ROUTES).length,
+    expectedRouteCount,
     missingRoutes,
+    missingLegacyRoutes,
     routesAfterDispose: routes.size,
     registeredTools: toolsAtRegister,
     health: {
@@ -456,7 +461,8 @@ await step('apply_mock_ctx_routes', async () => {
     effectFailures,
     effectFailureCount: effectFailures.length,
     logs: logs.slice(0, 20),
-    __check: assert(routeCount === Object.keys(ROUTES).length, 'route count ' + routeCount + ' != ' + Object.keys(ROUTES).length)
+    __check: assert(routeCount === expectedRouteCount, 'route count ' + routeCount + ' != ' + expectedRouteCount)
+      || assert(missingLegacyRoutes.length === 0, 'missing legacy routes: ' + missingLegacyRoutes.slice(0, 3).join(', '))
       || assert(toolsAtRegister.length === 8, 'registered tools ' + toolsAtRegister.length)
       || assert(healthRes.status === 200 && health.ok === true, 'health not ok')
       || assert(health.python === PYTHON, 'health python != temp python: ' + health.python)

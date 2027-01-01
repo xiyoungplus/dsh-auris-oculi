@@ -540,7 +540,7 @@ def t_timeout_while_stdout_open():
 
 
 def t_sensevoice_dirs_include_toolbox_home():
-    """B4：Python 侧模型查找也要包含 TOOLBOX_HOME（xiyoungtools）候选。
+    """B4：Python 侧模型查找要包含新数据目录 auris-oculi 与 legacy xiyoungtools 候选。
 
     需要 numpy 等核心依赖才能导入 auris 包；没有依赖时跳过（不算失败）。
     """
@@ -555,10 +555,15 @@ def t_sensevoice_dirs_include_toolbox_home():
     home = os.path.expanduser("~")
     dsh = os.environ.get("DSH_HOME") or os.path.join(home, ".dsh")
     want = os.path.normcase(os.path.normpath(
-        os.path.join(dsh, "xiyoungtools", "speech-to-text", "sensevoice", "models", "sensevoice-onnx")))
+        os.path.join(dsh, "auris-oculi", "speech-to-text", "sensevoice", "models", "sensevoice-onnx")))
     got_dirs = [os.path.normcase(os.path.normpath(d)) for d in T.SENSEVOICE_DIRS]
     if want not in got_dirs:
-        return "SENSEVOICE_DIRS 缺 xiyoungtools 候选：%r" % (T.SENSEVOICE_DIRS,)
+        return "SENSEVOICE_DIRS 缺 auris-oculi 候选：%r" % (T.SENSEVOICE_DIRS,)
+    # 0.40.0：旧数据目录 xiyoungtools 仍要作为 legacy 候选保留
+    legacy_home = os.path.normcase(os.path.normpath(
+        os.path.join(dsh, "xiyoungtools", "speech-to-text", "sensevoice", "models", "sensevoice-onnx")))
+    if legacy_home not in got_dirs:
+        return "SENSEVOICE_DIRS 缺 legacy xiyoungtools 候选：%r" % (T.SENSEVOICE_DIRS,)
     legacy = os.path.normcase(os.path.normpath(
         os.path.join(home, ".dsh", "speech-to-text", "sensevoice", "models", "sensevoice-onnx")))
     if legacy not in got_dirs:

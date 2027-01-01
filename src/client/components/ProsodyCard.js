@@ -102,7 +102,7 @@ module.exports = function createProsodyCard(ctx) {
 
     const poll = async (id) => {
       try {
-        const next = await api('/xiyoungtools/prosody?id=' + encodeURIComponent(id))
+        const next = await api('/auris-oculi/prosody?id=' + encodeURIComponent(id))
         if (!alive.current || activeId.current !== id) return
         setJob(next)
         if (next.status === 'running' || next.status === 'queued') {
@@ -112,7 +112,7 @@ module.exports = function createProsodyCard(ctx) {
         }
         setBusy(false)
         if (next.status === 'done') {
-          const curves = await api('/xiyoungtools/prosody-curves?id=' + encodeURIComponent(id))
+          const curves = await api('/auris-oculi/prosody-curves?id=' + encodeURIComponent(id))
           if (alive.current && activeId.current === id) setData(curves)
         } else {
           setError(next.error || '分析失败')
@@ -137,7 +137,7 @@ module.exports = function createProsodyCard(ctx) {
       }
       ;(async () => {
         try {
-          const res = await api('/xiyoungtools/prosodies')
+          const res = await api('/auris-oculi/prosodies')
           if (!alive.current) return
           const list = res.prosodies || []
           const latest = list.find((entry) => entry.status === 'running' || entry.status === 'queued') || list[0]
@@ -145,7 +145,7 @@ module.exports = function createProsodyCard(ctx) {
             activeId.current = latest.id
             setJob(latest)
             if (latest.status === 'done') {
-              const curves = await api('/xiyoungtools/prosody-curves?id=' + encodeURIComponent(latest.id))
+              const curves = await api('/auris-oculi/prosody-curves?id=' + encodeURIComponent(latest.id))
               if (alive.current) setData(curves)
             } else if (latest.status === 'running') {
               poll(latest.id)
@@ -173,7 +173,7 @@ module.exports = function createProsodyCard(ctx) {
       setData(null)
       setJob(null)
       try {
-        const res = await api('/xiyoungtools/prosody', {
+        const res = await api('/auris-oculi/prosody', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ source: text })
@@ -189,7 +189,7 @@ module.exports = function createProsodyCard(ctx) {
     const cancel = async () => {
       if (!job) return
       try {
-        await api('/xiyoungtools/prosody-cancel', {
+        await api('/auris-oculi/prosody-cancel', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ id: job.id })
@@ -305,7 +305,7 @@ module.exports = function createProsodyCard(ctx) {
           job ? h('audio', {
             controls: true,
             style: { width: '100%', marginTop: 12 },
-            src: '/xiyoungtools/prosody-audio?id=' + encodeURIComponent(job.id)
+            src: '/auris-oculi/prosody-audio?id=' + encodeURIComponent(job.id)
           }) : null,
           // 存笔记 / 找相似：分析完最想做的两件事
         ) : null

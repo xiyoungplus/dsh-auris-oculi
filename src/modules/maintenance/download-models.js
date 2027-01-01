@@ -111,8 +111,8 @@ const DOWNLOADABLE_MODELS = {
         sha256: 'c960ab87bccea4aa15cf49a59f71973c2c330b46668048cd8da253749ec71ee3',
       },
     ],
-    // 落盘目录与 TOOLBOX_HOME/models/punct-ct-transformer 一致（TOOLBOX_HOME = DSH_HOME/xiyoungtools）
-    to: (home) => path.join(home, 'xiyoungtools', 'models', 'punct-ct-transformer'),
+    // 落盘目录与 TOOLBOX_HOME/models/punct-ct-transformer 一致（0.40.0 起 TOOLBOX_HOME = DSH_HOME/auris-oculi）
+    to: (home) => path.join(home, 'auris-oculi', 'models', 'punct-ct-transformer'),
     // 兼容旧字段（新条目，给出第一主文件的地址）
     url: PUNCT_REPO + '/model.onnx',
     sha256: 'e93593a6dbd69a07f8734ef269dbe861a379755f8d1c8354719432116f2c44bd',

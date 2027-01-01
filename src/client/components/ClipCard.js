@@ -23,7 +23,7 @@ module.exports = function createClipCard(ctx) {
 
     const refreshHistory = async () => {
       try {
-        const data = await api('/xiyoungtools/clips')
+        const data = await api('/auris-oculi/clips')
         if (alive.current) setHistory(data.clips || [])
       } catch {
         /* history is a convenience */
@@ -32,7 +32,7 @@ module.exports = function createClipCard(ctx) {
 
     const poll = async (id) => {
       try {
-        const next = await api('/xiyoungtools/clip?id=' + encodeURIComponent(id))
+        const next = await api('/auris-oculi/clip?id=' + encodeURIComponent(id))
         if (!alive.current || activeId.current !== id) return
         setClip(next)
         if (next.status === 'running' || next.status === 'queued') {
@@ -54,7 +54,7 @@ module.exports = function createClipCard(ctx) {
       alive.current = true
       ;(async () => {
         try {
-          const data = await api('/xiyoungtools/clips')
+          const data = await api('/auris-oculi/clips')
           if (!alive.current) return
           const list = data.clips || []
           setHistory(list)
@@ -91,7 +91,7 @@ module.exports = function createClipCard(ctx) {
       setBusy(true)
       setClip(null)
       try {
-        const result = await api('/xiyoungtools/clip', {
+        const result = await api('/auris-oculi/clip', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ source: text, start: start, duration: length, mode: mode })
@@ -108,7 +108,7 @@ module.exports = function createClipCard(ctx) {
     const cancel = async () => {
       if (!clip) return
       try {
-        await api('/xiyoungtools/clip-cancel', {
+        await api('/auris-oculi/clip-cancel', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ id: clip.id })
@@ -214,12 +214,12 @@ module.exports = function createClipCard(ctx) {
           h('audio', {
             controls: true,
             style: { width: '100%' },
-            src: '/xiyoungtools/clip-preview?id=' + encodeURIComponent(clip.id)
+            src: '/auris-oculi/clip-preview?id=' + encodeURIComponent(clip.id)
           }),
           h('div', { style: Object.assign({}, S.actions, { marginTop: 10 }) },
             h('a', {
               style: S.secondaryLink,
-              href: '/xiyoungtools/clip-file?id=' + encodeURIComponent(clip.id)
+              href: '/auris-oculi/clip-file?id=' + encodeURIComponent(clip.id)
             }, '下载 ' + (clip.outputName || '片段')),
             clip.prosodyId
               ? h('button', {

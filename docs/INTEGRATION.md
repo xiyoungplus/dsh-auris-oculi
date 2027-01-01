@@ -1,18 +1,22 @@
 # 集成方接口（给别的插件接「耳朵」用）
 
-> 更新：2026-12-16；2026-12-29 文档审计更新源码位置；2026-12-30 版本同步（当前版本 0.40.0）
+> 更新：2026-12-16；2026-12-29 文档审计更新源码位置；2026-12-30 版本同步（当前版本 0.40.0）与命名迁移（路由前缀 `/auris-oculi/*`）
 > 适用：**dsh-auris-oculi** ≥ 0.30.1
 > 起因：有部署方反馈「集成时直接调 `lib/prosody.py`，能跑，但那是内部实现，
 > 插件一升级就可能断」。本文把**已有的稳定入口**写清楚——不需要你猜 CLI。
 > 说明：0.40.0 中 `lib/prosody.py` 只是兼容 facade + CLI，实现已拆到 `lib/auris/`；对外契约仍是下面的 HTTP 路由。
+> 命名迁移：0.40.0 起路由前缀为 `/auris-oculi/*`（本文所有端点都已换成新前缀）。旧前缀 `/xiyoungtools/*` 在 0.40.0 保留一版兼容别名，**已标 deprecated**，下个版本移除；新集成请直接用 `/auris-oculi/*`。
 
 ---
 
 ## 0. 一句话
 
-插件在 DSH 的 `webServer` 上挂了一组 `/xiyoungtools/*` 路由。
+插件在 DSH 的 `webServer` 上挂了一组 `/auris-oculi/*` 路由。
 **这是对外契约**（`docs/HANDOVER` 里明确写着「兼容层别动」），
 比直接调 `lib/prosody.py` 稳定得多：内部脚本怎么改，路由的入参出参不变。
+
+> 旧前缀 `/xiyoungtools/*` 在 0.40.0 仍可用（一版兼容别名，deprecated），
+> 同一条路由同时挂在两个前缀下；它只保证这一版，之后请改用 `/auris-oculi/*`。
 
 ---
 
@@ -65,7 +69,7 @@ DSH 启动时会打印实际端口（形如 `http://127.0.0.1:60981`）。**不�
 ### 2.1 提交任务
 
 ```
-POST /xiyoungtools/prosody
+POST /auris-oculi/prosody
 Content-Type: application/json
 ```
 
@@ -93,7 +97,7 @@ Content-Type: application/json
 ### 2.2 轮询状态
 
 ```
-GET /xiyoungtools/prosody?id=<prosodyId>
+GET /auris-oculi/prosody?id=<prosodyId>
 ```
 
 **返回**（`publicProsody` 的结构，字段稳定）：
@@ -109,7 +113,7 @@ GET /xiyoungtools/prosody?id=<prosodyId>
   "endedAt": null,
   "error": null,
   "summary": { "…一句话摘要…" },
-  "outDir": "C:\\Users\\<你>\\.dsh\\xiyoungtools\\prosody\\20261216143000-a1b2c3d4",
+  "outDir": "C:\\Users\\<你>\\.dsh\\auris-oculi\\prosody\\20261216143000-a1b2c3d4",
   "log": ["…最近 120 行…"]
 }
 ```
@@ -119,7 +123,7 @@ GET /xiyoungtools/prosody?id=<prosodyId>
 ### 2.3 拿完整结果（转写 + 分段 + 数字）
 
 ```
-GET /xiyoungtools/prosody-curves?id=<prosodyId>
+GET /auris-oculi/prosody-curves?id=<prosodyId>
 ```
 
 **返回**：整个 `prosody.json`，以下是**你真正要的字段**：
@@ -137,7 +141,7 @@ GET /xiyoungtools/prosody-curves?id=<prosodyId>
 ### 2.4 取消
 
 ```
-POST /xiyoungtools/prosody-cancel
+POST /auris-oculi/prosody-cancel
 Content-Type: application/json
 
 { "id": "<prosodyId>" }
@@ -150,7 +154,7 @@ Content-Type: application/json
 ### 3.1 体检
 
 ```
-GET /xiyoungtools/health
+GET /auris-oculi/health
 ```
 
 返回依赖是否齐全、模型文件在不在、磁盘占用。
@@ -159,7 +163,7 @@ GET /xiyoungtools/health
 ### 3.2 声纹比对
 
 ```
-POST /xiyoungtools/speaker-compare
+POST /auris-oculi/speaker-compare
 Content-Type: application/json
 
 { "a": "<路径或链接>", "b": "<路径或链接>", "extra": ["<可选>"] }
@@ -170,9 +174,9 @@ Content-Type: application/json
 ### 3.3 任务列表
 
 ```
-GET /xiyoungtools/prosodies     # 全部韵律分析任务
-GET /xiyoungtools/jobs          # 全部视频分析任务
-GET /xiyoungtools/job?id=<id>   # 单个视频任务
+GET /auris-oculi/prosodies     # 全部韵律分析任务
+GET /auris-oculi/jobs          # 全部视频分析任务
+GET /auris-oculi/job?id=<id>   # 单个视频任务
 ```
 
 ---
@@ -198,7 +202,7 @@ GET /xiyoungtools/job?id=<id>   # 单个视频任务
 `prosody_analyze` 的转写默认依赖 **SenseVoice 模型 + sherpa-onnx 包**；也可以配置 `audio.transcribeBackend: "whisper"` 使用 **openai-whisper + 模型**。
 这些依赖缺一个，`transcript` / `segments` 就可能是空的，但**声学数字照常出**。
 
-- 先用 `GET /xiyoungtools/health` 看 `modelFiles.sensevoice`
+- 先用 `GET /auris-oculi/health` 看 `modelFiles.sensevoice`
 - 或者调 `toolbox_doctor` 工具，它会明确告诉你缺什么、怎么装
 
 > 2026-12-16 之前，doctor 只查 python 包不查模型文件，导致要等第一次分析才报 `no_model`。
@@ -208,7 +212,7 @@ GET /xiyoungtools/job?id=<id>   # 单个视频任务
 
 ## 5. 为什么不用 `lib/prosody.py`
 
-| | 直接调 `prosody.py` | 走 `/xiyoungtools/prosody` |
+| | 直接调 `prosody.py` | 走 `/auris-oculi/prosody` |
 |---|---|---|
 | 稳定性 | ❌ 内部实现（0.40.0 起是兼容 facade + CLI），升级可能变 | ✅ 兼容层，明确「别动」 |
 | 参数 | 要自己拼 CLI（`--start` / `--outdir` …） | ✅ 固定 JSON 入参 |
@@ -242,18 +246,18 @@ def get(path):
         return json.load(r)
 
 # 1) 提交
-job = post("/xiyoungtools/prosody", {"source": r"E:\audio\meeting.m4a", "duration": 60})
+job = post("/auris-oculi/prosody", {"source": r"E:\audio\meeting.m4a", "duration": 60})
 pid = job["prosodyId"]
 
 # 2) 轮询
 while True:
-    st = get("/xiyoungtools/prosody?id=" + pid)
+    st = get("/auris-oculi/prosody?id=" + pid)
     if st["status"] in ("done", "error", "cancelled"):
         break
     time.sleep(2)
 
 # 3) 拿结果
-data = get("/xiyoungtools/prosody-curves?id=" + pid)
+data = get("/auris-oculi/prosody-curves?id=" + pid)
 print(data["transcript"])
 for seg in data["segments"]:
     print(seg["start"], seg["end"], seg["text"])

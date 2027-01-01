@@ -946,7 +946,7 @@ const toolboxDoctorTool = {
           value: ok ? '可用' : [pkg ? null : 'sherpa-onnx 包', convert ? null : 'zhconv 包', modelOK ? null : 'CT-Transformer 模型'].filter(Boolean).join('；') + '缺失',
           blocks: ok ? [] : ['转写后处理（原转写仍可用；回执会标明降级）'],
           fix: ok ? null : '安装 sherpa-onnx、zhconv；CT-Transformer 模型（约 280 MB，ModelScope 源，可用「下载模型」按钮自动下载）放到 '
-            + ((h.modelFiles && h.modelFiles.punctuationDir) || '~/.dsh/xiyoungtools/models/punct-ct-transformer') + '（model.onnx 与 tokens.json）。',
+            + ((h.modelFiles && h.modelFiles.punctuationDir) || '~/.dsh/auris-oculi/models/punct-ct-transformer') + '（model.onnx 与 tokens.json）。',
           optional: true,
         }
         // 模型缺失时告诉前端可以走 download-models 路由（punct 条目）。

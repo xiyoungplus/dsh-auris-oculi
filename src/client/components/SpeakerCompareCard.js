@@ -27,7 +27,7 @@ module.exports = function createSpeakerCompareCard(ctx) {
       if (!sa || !sb) { setError('两条音频都要填'); return }
       setError(''); setBusy(true); setResult(null)
       try {
-        const res = await api('/xiyoungtools/speaker-compare', {
+        const res = await api('/auris-oculi/speaker-compare', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({

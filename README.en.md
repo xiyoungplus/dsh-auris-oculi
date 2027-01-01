@@ -30,6 +30,8 @@ dsh plugin --profile web add dsh-auris-oculi
 
 Enable it in the DSH plugin panel. Settings and diagnostics live under **Settings → Auris Oculi**; run the environment check first. ffmpeg is the minimum media dependency; prosody analysis also needs Python + librosa. See [installation guide](docs/INSTALL.md) (Chinese).
 
+Since 0.40.0 the brand and paths use the new name: the plugin `name` is `dsh-auris-oculi`, HTTP routes live under `/auris-oculi/*`, and the data directory is `~/.dsh/auris-oculi/` (the old `~/.dsh/xiyoungtools/` is migrated automatically on first start). The old `/xiyoungtools/*` route prefix stays as a one-release deprecated alias; `XIYOUNG_*` environment variables are unchanged.
+
 Current version **0.40.0** (release candidate, not yet published to npm; the public npm version is still 0.32.5); see [CHANGELOG.md](CHANGELOG.md).
 
 ## Eight tools

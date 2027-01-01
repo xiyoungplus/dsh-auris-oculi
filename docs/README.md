@@ -48,4 +48,5 @@
 
 - 当前 npm `latest` 与 GitHub Release 以 [CHANGELOG.md](../CHANGELOG.md) 和 [GitHub Releases](https://github.com/xiyoungplus/dsh-auris-oculi/releases) 为准。
 - 当前 npm 公开版本仍为 **0.32.5**；仓库内的 **0.40.0** 是发布候选，尚未发布（未打 tag、未上线 npm）。
+- **0.40.0 命名迁移**：插件 `name` = `dsh-auris-oculi`，HTTP 路由前缀 `/auris-oculi/*`，数据目录 `~/.dsh/auris-oculi/`（首次启动自动迁移旧目录）；旧路由 `/xiyoungtools/*` 保留一版 deprecated 兼容别名，`XIYOUNG_*` 环境变量不改名。历史快照（体验报告、声音方案、HANDOVER 等）中的旧名保留为当时名称。
 - 发布前必须跑 `npm test`（含 client 构建检查）、`npm run audit:market`；发布使用 npm staged package + 维护者审核 2FA → 核实公开 → GitHub Release，不能直接 `npm publish`。详见 [INSTALL §2](INSTALL.md#二发布到-npm)。

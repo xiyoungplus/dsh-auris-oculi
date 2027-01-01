@@ -159,7 +159,7 @@ https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-mode
 约 27 MB。（URL 里 `recongition` 是官方拼错的，不是笔误）
 
 查找顺序：配置 `speaker.modelPath` → `models/` → `datasets/speaker-models/`
-→ `~/.dsh/xiyoungtools/speaker-models/`。详见 `models/README.md`。
+→ `~/.dsh/auris-oculi/speaker-models/`。详见 `models/README.md`。
 
 > **ModelScope 上没有 sherpa-onnx 可用的 CAM++ / ERes2Net ONNX**（只有 PyTorch 文件，
 > 不能直接给 sherpa-onnx 用），所以这两项没有内置镜像。
@@ -175,7 +175,7 @@ https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-mode
 
 ### 模型下载：内置 ModelScope 源（环境卡一键下载）
 
-环境检查卡片里的模型「下载」按钮走 `POST /xiyoungtools/download-models`：逐文件流式下载
+环境检查卡片里的模型「下载」按钮走 `POST /auris-oculi/download-models`：逐文件流式下载
 到临时文件、校验字节数与 SHA-256、通过后原子 rename；每个文件按顺序换源，全部失败才报错
 （错误里列出每个文件试过的源）。大文件不会整包读进内存，下载有 60 秒无数据超时，客户端
 断开即取消。
@@ -186,7 +186,7 @@ https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-mode
 | 模型（key） | 内置源 | 文件 / 大小 / SHA-256 | 落盘位置 |
 |---|---|---|---|
 | SenseVoice 转写（`sensevoice`） | ModelScope `pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue` | `model.int8.onnx` 239,233,841 B `c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51`；`tokens.txt` 315,894 B `f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc` | `%DSH_HOME%\speech-to-text\sensevoice\models\sensevoice-onnx` |
-| 标点 CT-Transformer（`punct`） | ModelScope `csukuangfj/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12` | `model.onnx` 294,372,519 B `e93593a6dbd69a07f8734ef269dbe861a379755f8d1c8354719432116f2c44bd`；`tokens.json` 4,207,480 B `c960ab87bccea4aa15cf49a59f71973c2c330b46668048cd8da253749ec71ee3` | `%DSH_HOME%\xiyoungtools\models\punct-ct-transformer` |
+| 标点 CT-Transformer（`punct`） | ModelScope `csukuangfj/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12` | `model.onnx` 294,372,519 B `e93593a6dbd69a07f8734ef269dbe861a379755f8d1c8354719432116f2c44bd`；`tokens.json` 4,207,480 B `c960ab87bccea4aa15cf49a59f71973c2c330b46668048cd8da253749ec71ee3` | `%DSH_HOME%\auris-oculi\models\punct-ct-transformer` |
 | pyannote 分段（`pyannoteSeg`） | ModelScope `pengzhendong/sherpa-onnx-pyannote-segmentation-3-0` | 远端 `model.onnx` 5,992,913 B `220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079`，**落盘改名** `pyannote-segmentation-3-0.onnx` | 插件 `models/` |
 | ERes2Net 嵌入（`eres2net`） | **无 ModelScope**，仅官方 GitHub | 官方资产 `3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx`（26,485,264 B），落盘改名 `3dspeaker-eres2net-en.onnx`（无内置 SHA-256） | 插件 `models/` |
 | CAM++ 嵌入（`campplus`） | **无 ModelScope**，仅官方 GitHub | `3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx`（28,281,139 B，无内置 SHA-256） | 插件 `models/` |
@@ -236,9 +236,11 @@ https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-mode
 
 1. `XIYOUNG_SENSEVOICE_DIR`（显式覆盖，最优先）
 2. `%DSH_HOME%\speech-to-text\sensevoice\models\sensevoice-onnx`（插件下载/DSH 语音输入插件共用）
-3. `%DSH_HOME%\xiyoungtools\speech-to-text\sensevoice\models\sensevoice-onnx`
-   （默认 `DSH_HOME=~\.dsh` 时即 `~\.dsh\xiyoungtools\...`，手动解压到这里也能识别）
-4. `~\.dsh\speech-to-text\sensevoice\models\sensevoice-onnx`（legacy 兜底；
+3. `%DSH_HOME%\auris-oculi\speech-to-text\sensevoice\models\sensevoice-onnx`
+   （默认 `DSH_HOME=~\.dsh` 时即 `~\.dsh\auris-oculi\...`，手动解压到这里也能识别）
+4. `%DSH_HOME%\xiyoungtools\speech-to-text\sensevoice\models\sensevoice-onnx`
+   （0.40.0 改名前的旧数据目录，兼容一版；首次启动的数据迁移通常会把它搬到 `auris-oculi`）
+5. `~\.dsh\speech-to-text\sensevoice\models\sensevoice-onnx`（legacy 兜底；
    `DSH_HOME` 被改到别处时，老位置里已有的模型仍能识别）
 
 目录里要有 `model.int8.onnx` 和 `tokens.txt`。`toolbox_doctor` 的「转写模型（SenseVoice）」
@@ -255,7 +257,7 @@ https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-mode
 [ModelScope 仓库](https://www.modelscope.cn/models/csukuangfj/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12)
 下载 `model.onnx`（294,372,519 字节，SHA-256 `e93593a6dbd69a07f8734ef269dbe861a379755f8d1c8354719432116f2c44bd`）和
 `tokens.json`（4,207,480 字节，SHA-256 `c960ab87bccea4aa15cf49a59f71973c2c330b46668048cd8da253749ec71ee3`）放到
-`~/.dsh/xiyoungtools/models/punct-ct-transformer/`（或 `XIYOUNG_PUNCTUATION_DIR` 指向的目录）。
+`~/.dsh/auris-oculi/models/punct-ct-transformer/`（或 `XIYOUNG_PUNCTUATION_DIR` 指向的目录）。
 也可以使用本机 `~/.dsh` 自定义的 `DSH_HOME`；`toolbox_doctor` 的「转写后处理」项查依赖与模型。
 若仍缺失，不会中断分析，回执会明确报降级并保留原转写。用 `audio.postprocess: false`
 或 `XIYOUNG_AUDIO_POSTPROCESS=0` 可关闭；模型推理不下载文件、不上传。
@@ -456,7 +458,9 @@ ollama list
 
 ## 1.4 带数据
 
-全部在 `%USERPROFILE%\.dsh\xiyoungtools\`（可用 `DSH_HOME` 改根目录）：
+全部在 `%USERPROFILE%\.dsh\auris-oculi\`（可用 `DSH_HOME` 改根目录）：
+
+> 0.40.0 改名迁移：数据目录从 `~/.dsh/xiyoungtools/` 改为 `~/.dsh/auris-oculi/`，更早的 `~/.dsh/xiyoung-toolbox/` 也会迁移。首次启动时若新目录不存在，自动把旧目录整体搬过来（标注、配置、任务记录都在内）；若新旧目录并存，**保留旧数据不动并打印警告**，不自动删除或合并。任务记录（`clip.json`/`job.json`）里写死的旧路径前缀也会改写成新目录。
 
 ```text
 runs/      视频分析（报告、拼图）
@@ -472,7 +476,7 @@ cache/     下载缓存（cache/video）与复用索引（cache/prosody/reuse-in
 只想带标注池的话，拷一个文件就够：
 
 ```text
-%USERPROFILE%\.dsh\xiyoungtools\labels\labels.json
+%USERPROFILE%\.dsh\auris-oculi\labels\labels.json
 ```
 
 ## 1.5 验证装好了
@@ -493,7 +497,7 @@ cache/     下载缓存（cache/video）与复用索引（cache/prosody/reuse-in
 | CAM++ 声纹模型 | 下载 `campplus`（约 27 MB）；还需 sherpa-onnx，模型缺失时按钮走下载 |
 | 语音活动检测（VAD） | 装 `webrtcvad-wheels`（约 1 MB，无需 torch）；缺 `silero_vad`/`webrtcvad` 时才会提示，不要装 `webrtcvad` |
 | 语音转写模型（SenseVoice） | 下载 `sensevoice`（优先 ModelScope 两个文件，失败回退官方 tar） |
-| 标点模型（CT-Transformer） | 下载 `punct`（约 280 MB，`model.onnx` + `tokens.json`，落 `DSH_HOME/xiyoungtools/models/punct-ct-transformer`，默认 `~/.dsh`） |
+| 标点模型（CT-Transformer） | 下载 `punct`（约 280 MB，`model.onnx` + `tokens.json`，落 `DSH_HOME/auris-oculi/models/punct-ct-transformer`，默认 `~/.dsh`） |
 | 说话人分离模型（pyannote 后端） | 下载 `pyannote` bundle = `pyannoteSeg` + `eres2net`（约 32 MB；分段走 ModelScope，ERes2Net 走官方 GitHub） |
 | yt-dlp / Ollama / 视觉模型 / ffmpeg | 见下方「外部程序」；Ollama 与本地视觉模型按当前后端标为「可选」（用 DSH 时只做文字、用 OpenAI 兼容端点时不需本机模型）；ffmpeg 没有一键下载，也没有内置镜像 |
 

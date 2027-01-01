@@ -7,7 +7,7 @@
 | 模块 | 位置 | 公开入口 | 职责 |
 |---|---|---|---|
 | Host 装配 | `src/host/index.js`、`src/host/tools.js`、`src/host/routes/` | 根 `index.js` re-export `name` / `inject` / `apply` | 注入 DSH 服务、建目录、恢复任务、注册工具与 39 条路由、挂清理副作用 |
-| 契约 | `src/contracts/` | `plugin.js` `tools.js` `routes.js` `config-schema.js` 等 | 插件标识、8 个工具名、39 条路由、53 个配置键与预设、回执/任务常量 |
+| 契约 | `src/contracts/` | `plugin.js` `tools.js` `routes.js` `config-schema.js` 等 | 插件标识（`name` = `dsh-auris-oculi`）、8 个工具名、39 条路由（前缀 `/auris-oculi/`，旧 `/xiyoungtools/` 仅一版 deprecated 别名）、53 个配置键与预设、回执/任务常量 |
 | 核心服务 | `src/core/` | `config.js` `models.js` `runtime.js` `jobs.js` `health.js` `labels.js` `paths.js` `sources.js` `http.js` `media.js` `migrate.js` `fs.js` `python-source-hash.js` | 配置、模型分发、Python/ffmpeg 运行时、任务、体检、标注、路径迁移、HTTP 小工具 |
 | 业务 · prosody | `src/modules/prosody/` | `index.js`（`jobs` / `reuse` / `anchors` / `render` / `tools` 的导出） | 韵律分析任务、结果复用、锚点、回执渲染、`prosody_analyze` 工具 |
 | 业务 · toolbox | `src/modules/toolbox/` | `index.js` | 一站式分析、任务查询/清理/体检工具、任务类型索引 |

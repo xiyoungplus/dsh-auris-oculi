@@ -37,13 +37,19 @@ const PROBE_SHEET = fileURLToPath(new URL('../../assets/probe-sheet.jpg', import
 // DSH 的数据根目录：优先用它自己的 DSH_HOME，回退到 ~/.dsh。
 // 写死 homedir()/.dsh 在自定义安装位置（或换了 DSH_HOME）时会指错地方。
 const DSH_HOME = process.env.DSH_HOME || path.join(homedir(), '.dsh')
-const TOOLBOX_HOME = path.join(DSH_HOME, 'xiyoungtools')
+// 0.40.0 命名迁移：数据目录 ~/.dsh/xiyoungtools → ~/.dsh/auris-oculi。
+// TOOLBOX_HOME 导出名保留，避免大量 import 改动；它现在指向 AURIS_HOME。
+const AURIS_HOME = path.join(DSH_HOME, 'auris-oculi')
+const TOOLBOX_HOME = AURIS_HOME
 
 const CONFIG_PATH = process.env.XIYOUNG_CONFIG
   ? path.resolve(process.env.XIYOUNG_CONFIG)
   : path.join(TOOLBOX_HOME, 'config.json')
 
+// 旧数据目录（按新→旧顺序迁移）：0.2.0 的 xiyoungtools 与更早的 xiyoung-toolbox。
+const LEGACY_TOOLBOX_HOME = path.join(DSH_HOME, 'xiyoungtools')
 const LEGACY_HOME = path.join(DSH_HOME, 'xiyoung-toolbox')
+const LEGACY_HOMES = [LEGACY_TOOLBOX_HOME, LEGACY_HOME]
 const WORK_ROOT = process.env.XIYOUNG_WORK_ROOT || path.join(TOOLBOX_HOME, 'runs')
 
 // ---------------------------------------------------------------------------
@@ -123,4 +129,4 @@ const COMPARE_SCRIPT = fileURLToPath(new URL('../../lib/speaker_compare.py', imp
 const DIARIZE_SCRIPT = fileURLToPath(new URL('../../lib/speaker_diarize.py', import.meta.url))
 const DIARIZE_ROOT = process.env.XIYOUNG_DIARIZE_ROOT || path.join(TOOLBOX_HOME, 'diarize')
 
-export { SCRIPT, IMAGE_SCRIPT, PROBE_SHEET, DSH_HOME, TOOLBOX_HOME, CONFIG_PATH, LEGACY_HOME, WORK_ROOT, ANALYZE_ROOT, CLIP_ROOT, PROSODY_ROOT, PROSODY_SCRIPT, PROSODY_CACHE_ROOT, PROSODY_REUSE_INDEX_PATH, ANCHOR_ROOT, LABEL_ROOT, LABELS_FILE, VIDEO_CACHE_ROOT, COMPARE_SCRIPT, DIARIZE_SCRIPT, DIARIZE_ROOT }
+export { SCRIPT, IMAGE_SCRIPT, PROBE_SHEET, DSH_HOME, AURIS_HOME, TOOLBOX_HOME, CONFIG_PATH, LEGACY_TOOLBOX_HOME, LEGACY_HOME, LEGACY_HOMES, WORK_ROOT, ANALYZE_ROOT, CLIP_ROOT, PROSODY_ROOT, PROSODY_SCRIPT, PROSODY_CACHE_ROOT, PROSODY_REUSE_INDEX_PATH, ANCHOR_ROOT, LABEL_ROOT, LABELS_FILE, VIDEO_CACHE_ROOT, COMPARE_SCRIPT, DIARIZE_SCRIPT, DIARIZE_ROOT }

@@ -721,8 +721,8 @@ def t_analyze_awaits():
     src = host_source()
     # 2026-12-29 Host 拆分：路由注册改用契约常量 ROUTES.analyze，路径值仍在
     # src/contracts/routes.js 里；在路由所在模块里从注册行截到路由结束。
-    if "analyze: '/xiyoungtools/analyze'" not in src:
-        return "路由契约里没有 /xiyoungtools/analyze"
+    if "analyze: '/auris-oculi/analyze'" not in src:
+        return "路由契约里没有 /auris-oculi/analyze"
     i = src.find("register(ROUTES.analyze")
     if i < 0:
         return "找不到 /analyze 路由"
@@ -2193,7 +2193,7 @@ def t_probe_routes():
     """探测路由必须存在，且「测全部」要有取消端点。"""
     src = host_source()
     bad = []
-    if "'/xiyoungtools/model-probe'" not in src:
+    if "'/auris-oculi/model-probe'" not in src:
         bad.append("没有 model-probe 路由")
     if "model-probe/cancel" not in src:
         bad.append("没有取消端点（测全部可能跑 30 分钟，必须能停）")
@@ -2582,10 +2582,19 @@ def t_campplus_and_diar_use_dsh_home():
     import speaker_diarize as D
     tmp = tempfile.mkdtemp(prefix="dshhome-")
     old_env = {k: os.environ.get(k) for k in ("DSH_HOME", "XIYOUNG_SPEAKER_MODEL")}
+    old_files = (S.__file__, D.__file__)
     try:
+        # 让被测模块以为插件根在临时目录里，避免仓库自己的 models/ 抢先命中，
+        # 这样这条用例验证的是 DSH_HOME/legacy 候选，而不是本机是否放了模型。
+        fake_lib = os.path.join(tmp, "plugin", "lib")
+        fake_auris = os.path.join(fake_lib, "auris")
+        os.makedirs(fake_auris)
+        S.__file__ = os.path.join(fake_auris, "speakers.py")
+        D.__file__ = os.path.join(fake_lib, "speaker_diarize.py")
         os.environ["DSH_HOME"] = tmp
         os.environ.pop("XIYOUNG_SPEAKER_MODEL", None)
-        d = os.path.join(tmp, "xiyoungtools", "speaker-models")
+        # 0.40.0：新数据目录是 auris-oculi
+        d = os.path.join(tmp, "auris-oculi", "speaker-models")
         os.makedirs(d)
         cam = os.path.join(d, "campplus-test.onnx")
         seg = os.path.join(d, "pyannote-segmentation-3-0.onnx")
@@ -2594,11 +2603,29 @@ def t_campplus_and_diar_use_dsh_home():
             with open(p, "wb") as f:
                 f.write(b"x")
         if S._campplus_model_path() != cam:
-            return "CAM++ 没查 DSH_HOME：%r" % S._campplus_model_path()
+            return "CAM++ 没查 DSH_HOME/auris-oculi：%r" % S._campplus_model_path()
         got_seg, got_emb = D.find_diar_models()
         if got_seg != seg or got_emb != emb:
-            return "diar 模型没查 DSH_HOME：%r %r" % (got_seg, got_emb)
+            return "diar 模型没查 DSH_HOME/auris-oculi：%r %r" % (got_seg, got_emb)
+        # 旧数据目录 xiyoungtools 仍是 legacy 候选
+        legacy = os.path.join(tmp, "xiyoungtools", "speaker-models")
+        os.makedirs(legacy)
+        cam_old = os.path.join(legacy, "campplus-old.onnx")
+        seg_old = os.path.join(legacy, "pyannote-segmentation-3-0.onnx")
+        emb_old = os.path.join(legacy, "3dspeaker-eres2net-en.onnx")
+        for p in (cam_old, seg_old, emb_old):
+            with open(p, "wb") as f:
+                f.write(b"x")
+        # 新目录里的文件删掉后，应回落到 legacy 目录
+        for p in (cam, seg, emb):
+            os.remove(p)
+        if S._campplus_model_path() != cam_old:
+            return "CAM++ 没回落查 legacy xiyoungtools：%r" % S._campplus_model_path()
+        got_seg, got_emb = D.find_diar_models()
+        if got_seg != seg_old or got_emb != emb_old:
+            return "diar 模型没回落查 legacy xiyoungtools：%r %r" % (got_seg, got_emb)
     finally:
+        S.__file__, D.__file__ = old_files
         for k, v in old_env.items():
             if v is None:
                 os.environ.pop(k, None)

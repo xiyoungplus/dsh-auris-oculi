@@ -1438,7 +1438,7 @@ def _gate_dir():
     if not d:
         home = os.environ.get("DSH_HOME") or os.path.join(
             os.path.expanduser("~"), ".dsh")
-        d = os.path.join(home, "xiyoungtools", "locks")
+        d = os.path.join(home, "auris-oculi", "locks")
     try:
         os.makedirs(d, exist_ok=True)
     except Exception:

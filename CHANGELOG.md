@@ -7,7 +7,16 @@
 
 ## 0.40.0
 
-**声音事件时间轴与检索、实验性匿名分人提示（重叠 / 问答冲突 / 候选组摘要）。** 本版为发布候选，尚未发布到 npm（npm 公开版本仍为 0.32.5）；重构、诊断与文档审计见下方「未发布」。
+**声音事件时间轴与检索、实验性匿名分人提示（重叠 / 问答冲突 / 候选组摘要）。** 本版为发布候选，尚未发布到 npm（npm 公开版本仍为 0.32.5）；重构、诊断与文档审计见下方「未发布」。本版同时完成**品牌与路径迁移**（插件 `name`、HTTP 路由前缀、数据目录改用 `dsh-auris-oculi` 新名），见下方「品牌与路径迁移」。
+
+### 0.40 · 品牌与路径迁移
+
+- 插件导出 `name` 由 `xiyoungtools` 改为 `dsh-auris-oculi`，与 npm 包名、client 模块 id、DSH 插件 id 一致（`src/contracts/plugin.js`）。
+- HTTP 路由前缀 `/xiyoungtools/*` → `/auris-oculi/*`（`src/contracts/routes.js` 的 `CANONICAL_ROUTE_PREFIX`）。旧前缀 `/xiyoungtools/*` 保留**一版**兼容别名（deprecated：每条 canonical 路由额外挂一条 exact 旧路径），下个版本移除。
+- 数据目录 `~/.dsh/xiyoungtools` → `~/.dsh/auris-oculi`（`src/core/paths.js` 的 `AURIS_HOME`，`TOOLBOX_HOME` 导出名保留指向新目录）。**首次启动自动迁移**：新目录不存在时把旧目录整体搬过来，更老的 `~/.dsh/xiyoung-toolbox` 也迁移；新旧目录并存时保留旧数据并警告，不自动删除或合并。任务记录（`clip.json`/`job.json`）里写死的旧路径前缀一并改写为新目录。
+- `XIYOUNG_*` 环境变量暂不改名，保留兼容：`XIYOUNG_CONFIG`、`XIYOUNG_MODEL_*`、`XIYOUNG_FFMPEG`、`XIYOUNG_YTDLP` 等继续可用，不引入 `AURIS_*`。
+- 旧数据目录的读取兜底保留一版：SenseVoice、标点模型、`speaker-models` 查找仍会查 `~/.dsh/xiyoungtools/...`。
+- 文档同步：README、README.en、CONTRIBUTING 与 docs/INTEGRATION、CONFIG、INSTALL、TOOLS、UI、architecture、TESTING、网络去向、HANDOVER 的**当前**路由示例与数据目录改用新名，旧路由标注 deprecated；历史 CHANGELOG 条目与历史快照保留当时名称（0.20.3 改名条目补了 0.40.0 迁移指引）。
 
 ### 0.40 · 稳定音调事件与实验分人提示
 
@@ -52,7 +61,7 @@
 - `toolbox_doctor` 修复 `value is not lossless JSON`：`transcribeModel` 的 `packages`/`modelKey` 不再写成值为 `undefined` 的属性；返回前统一递归清理（`toLosslessJson`：对象去掉 `undefined` 键、数组里的 `undefined` 补 `null`、`NaN`/`Infinity` 转 `null`、`bigint` 转字符串、循环引用转 `null`）。
 - `toolbox_doctor` 新增 VAD 项：按与 Python `resolve_vad_backend()` 相同的规则报告 `configured`（配置值）与 `backend`（实际后端）；`auto` 缺依赖回退 RMS 时 `ok=false` 并推荐安装 `webrtcvad-wheels`（轻量、无需 torch；不要装 `webrtcvad`），显式配置 `rms` 时 `ok=true` 但会说明是能量阈值兜底。
 - pip 权限失败自动回退 `--user`：`install_deps` 首次失败且输出命中权限特征（`Permission denied` / `Access is denied` / `WinError 5` / `拒绝访问` 等）时，用 `pip install --user --no-cache-dir` 重试一次并说明；同时修掉「先读 stdout 到 EOF 再 wait，超时分支永远走不到」的问题（改为读线程 + 带超时 wait），`--user` 也失败时保留首次失败摘要。
-- SenseVoice 模型候选目录增加 `TOOLBOX_HOME`（`%DSH_HOME%\xiyoungtools\...`）与 legacy `~/.dsh/...` 兜底，JS `probeSenseVoiceModel` 与 Python `_sensevoice_dirs()` 对齐；`checked` 始终列出全部候选目录。
+- SenseVoice 模型候选目录增加 `TOOLBOX_HOME`（数据目录；0.40.0 起为 `%DSH_HOME%\auris-oculi\...`，改名前的 `xiyoungtools` 目录仍兜底查一次）与 legacy `~/.dsh/...` 兜底，JS `probeSenseVoiceModel` 与 Python `_sensevoice_dirs()` 对齐；`checked` 始终列出全部候选目录。
 - JS `findYtDlp()` 与 `video_watch.py` 的 `which_ytdlp()` 读取 `XIYOUNG_YTDLP`（最优先）；`which_ytdlp()` 还保留 legacy `YTDLP` 与 `python -m yt_dlp` 兜底。
 - 模型下载支持 `XIYOUNG_MODEL_MIRROR`（目录前缀或完整 URL，逗号/分号/换行分隔）与 `XIYOUNG_MODEL_URL_<KEY>`（单模型完整 URL），按「单模型 URL → 镜像 → 官方」依次尝试；落盘文件名取 URL pathname 的 basename，带 `?token=...` 的地址不会把查询串当文件名。
 - `config.json` 兼容 UTF-8 BOM：解析前去掉行首 `\uFEFF`，Windows 记事本/PowerShell 写出的配置不再静默回退默认值。
@@ -86,7 +95,7 @@
 **模型下载：多文件 + 内置 ModelScope 源（`src/modules/maintenance/download-models.js`）**
 
 - 模型清单从「单 URL + 整包」升级为 `files[]` + `archive` 多文件结构，每个文件自带 `urls`（镜像）/`official`（官方兜底）/`size`/`sha256`；兼容旧字段 `url`/`sha256`/`sizeMB`/`after`。
-- 内置 ModelScope 源：SenseVoice（`model.int8.onnx` 239,233,841 B + `tokens.txt` 315,894 B，失败回退官方 GitHub tar）、标点 CT-Transformer（`model.onnx` 294,372,519 B + `tokens.json` 4,207,480 B，落 `xiyoungtools/models/punct-ct-transformer`）、pyannote 分段（ModelScope `model.onnx` 5,992,913 B，落盘改名 `pyannote-segmentation-3-0.onnx`；官方 GitHub tar 兜底，解包后只取该文件）。
+- 内置 ModelScope 源：SenseVoice（`model.int8.onnx` 239,233,841 B + `tokens.txt` 315,894 B，失败回退官方 GitHub tar）、标点 CT-Transformer（`model.onnx` 294,372,519 B + `tokens.json` 4,207,480 B，落 `<数据目录>/models/punct-ct-transformer`，0.40.0 起为 `auris-oculi`）、pyannote 分段（ModelScope `model.onnx` 5,992,913 B，落盘改名 `pyannote-segmentation-3-0.onnx`；官方 GitHub tar 兜底，解包后只取该文件）。
 - 候选顺序逐文件解析：`XIYOUNG_MODEL_URL_<KEY>` 单模型覆盖 → 内置 ModelScope → `XIYOUNG_MODEL_MIRROR` → 官方 GitHub。SenseVoice 的 `XIYOUNG_MODEL_URL_SENSEVOICE` 保持旧语义（整包 tar，设置后直接走整包）；多文件模型（`punct`）的 `XIYOUNG_MODEL_URL_PUNCT` 只支持以 `/` 结尾的目录前缀；`XIYOUNG_MODEL_MIRROR` 区分目录前缀与完整文件 URL（可改名、可带 `?token=...`）。
 - 下载路由：逐文件流式落临时文件 → 校验字节数与 SHA-256 → 通过后原子 rename；校验不符/超长即丢弃该源并换源；单文件失败不影响已成功文件（已存在且通过校验的文件跳过）；60 秒无数据超时、客户端断开即取消；全部失败时错误摘要列出每个文件试过的源。
 - CAM++ 与 ERes2Net 仍只有官方 GitHub（ModelScope 上没有 sherpa-onnx 可用的 ONNX，只有 PyTorch 文件），无内置镜像：ERes2Net 官方资产名是 `3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx`（26,485,264 B），落盘改名 `3dspeaker-eres2net-en.onnx`；CAM++ 两者同名（28,281,139 B）；两者都无内置 SHA-256，可用 `XIYOUNG_MODEL_URL_CAMPPLUS`/`XIYOUNG_MODEL_URL_ERES2NET` 指向内网镜像或手动放入插件 `models/`。
@@ -2363,6 +2372,8 @@ auris（耳）+ oculi（眼）—— 给 agent 装上耳朵和眼睛。
 - 数据目录 `~/.dsh/xiyoungtools/`（里面有 1212 条不可再生标注）
 - 路由前缀 `/xiyoungtools/*`（前端 48 处引用）
 - 环境变量 `XIYOUNG_*`（用户 config.json 在用）
+
+> 0.40.0 起已迁移：数据目录改为 `~/.dsh/auris-oculi/`（首次启动自动迁移旧目录），路由前缀改为 `/auris-oculi/*`（旧前缀保留一版 deprecated 别名），`XIYOUNG_*` 环境变量仍不改名。见 0.40.0「品牌与路径迁移」。
 
 **许可证**：LICENSE 从 MIT 改为 **GPL-3.0**。`package.json` 的 license
 字段、两份 README 的许可章节同步更新。
