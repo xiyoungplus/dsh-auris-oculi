@@ -1,7 +1,7 @@
 # Auris Oculi 感知工具箱 · 项目交接书
 
 > **历史交接资料（最后对应 0.26.0 / semantic-first，2026-11-29）。**
-> 当前版本（0.40.0，发布候选，尚未发布到 npm）的行为以 [README](../README.md)、[TOOLS](TOOLS.md)、[CONFIG](CONFIG.md)、[TESTING](TESTING.md)、[CHANGELOG](../CHANGELOG.md) 为准；本文只保留当时的实现与失败记录。
+> 当前版本（0.40.0）的行为以 [README](../README.md)、[TOOLS](TOOLS.md)、[CONFIG](CONFIG.md)、[TESTING](TESTING.md)、[CHANGELOG](../CHANGELOG.md) 为准；本文只保留当时的实现与失败记录。
 >
 > 0.32.5 已完成结构切分：文中提到的 `index.js` / `client.js` / `lib/prosody.py` 是**当时**的实现文件，现已分别拆到 `src/`、`src/client/`（构建出 `client.js`）、`lib/auris/`（`prosody.py` 为 facade），见 [架构说明](architecture.md)。文中「36 条路由 / 7 个分组 / 51 个配置项」等也是当时数字，当前为 39 条路由 / 8 个分组 / 53 个配置项。
 >

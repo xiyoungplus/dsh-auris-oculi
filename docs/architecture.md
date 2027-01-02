@@ -2,7 +2,7 @@
 
 这份文档定义插件的**长期结构边界**，并记录 0.40.0 的实际目录与已知债务。目标不是追求文件数量，而是让持续更新、局部修改和多人协作都可控。
 
-> 当前版本 **0.40.0**（发布候选，尚未发布到 npm）。新增/修改代码前先读本文和 [模块索引](modules/README.md)；测试入口见 [TESTING.md](TESTING.md)。
+> 当前版本 **0.40.0**。新增/修改代码前先读本文和 [模块索引](modules/README.md)；测试入口见 [TESTING.md](TESTING.md)。
 
 ## 1. 核心原则
 
@@ -166,12 +166,12 @@ export { prosodyAnalyzeTool } from './tools.js'
 
 ## 7. 当前状态
 
-第一轮结构切分已完成（随 0.40.0 发布候选，尚未发布到 npm）：
+第一轮结构切分已完成（随 0.40.0 发布）：
 
 - Host：根 `index.js` 为薄入口（只 re-export `src/host`），实现在 `src/contracts/`、`src/core/`、`src/modules/`、`src/host/`。
 - Python：`lib/prosody.py` 为 facade + CLI，实现在 `lib/auris/`；其余 Python 入口保持独立领域文件。
 - Client：`src/client/` 源码经 `scripts/build-client.mjs` 生成 `client.js`。
-- 计数不变：8 个工具、39 条路由、53 个配置键；当前版本 **0.40.0**（发布候选，未发布到 npm）。
+- 计数不变：8 个工具、39 条路由、53 个配置键；当前版本 **0.40.0**。
 - 0.40.0 在结构切分之上加入 P1 声音事件时间轴（`soundEvents` / `soundEventQuery` / `quiet`）与 P2 实验性分人提示（`overlaps` / `tracks` / `aligned`）；边界不变，不判断声源、真实身份或谁打断谁。详见 [CHANGELOG](../CHANGELOG.md)。
 - 测试：JS/Client/Python 回归与 Bilibili E2E 已通过（2026-12-30 E2E 24 步：**23 pass / 0 fail / 1 skip**，唯一 skip 为缺真实 CAM++ 模型；`npm test` 9 项全部通过）；`test_requirements.py` 在带齐依赖的 venv 全通过，缺 `testdata/` 的用例 SKIP。详见 [TESTING.md](TESTING.md)。
 - 已知债务见 §3.1；后续新增功能优先进入现有模块或实验层，不继续堆进入口文件。

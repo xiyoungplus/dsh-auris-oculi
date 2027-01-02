@@ -1,6 +1,6 @@
 # 测试与诊断
 
-当前版本 **0.40.0**（发布候选，尚未发布到 npm）。本文是测试矩阵、已知环境限制和诊断入口的单一入口；开发流程见 [CONTRIBUTING](../CONTRIBUTING.md)，结构见 [architecture](architecture.md)。
+当前版本 **0.40.0**。本文是测试矩阵、已知环境限制和诊断入口的单一入口；开发流程见 [CONTRIBUTING](../CONTRIBUTING.md)，结构见 [architecture](architecture.md)。
 
 > 所有测试都不应修改真实用户数据；`test-host.mjs` 等用临时目录 + `DSH_HOME` 隔离。`labels/labels.json` 是唯一不可再生数据，任何测试/清理都不得触碰。
 
